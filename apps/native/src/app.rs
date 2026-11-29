@@ -2,11 +2,11 @@
 //! reader thread and test hooks.
 
 use crate::alert::{self, Alert, Rules};
-use crate::logic::{self, ClickAction, Pending, PendingAction, Throttle, Toggle};
+use crate::logic::{self, ClickAction, OpenHook, Pending, PendingAction, Throttle, Toggle};
 use crate::notice;
 use crate::record::{self, Mods, Pressed, Step};
 use crate::tray;
-use crate::view::{self, Dot, Fold, History, RowKind};
+use crate::view::{self, Bottom, Dot, Fold, History, ListRow, Picks, RowKind};
 use crate::win::{self, Hwnd};
 use pulse_platform::hotkey::{Combo, Listener};
 use pulse_platform::{Appearance, PanelView, Settings, Sort, autostart, single};
@@ -19,7 +19,7 @@ use slint::winit_030::winit::platform::windows::WindowAttributesExtWindows;
 use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::winit_030::winit::window::Theme as WinitTheme;
 use slint::winit_030::{EventResult, WinitWindowAccessor};
-use slint::{CloseRequestResponse, ComponentHandle, Model, SharedString, VecModel};
+use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -46,8 +46,12 @@ struct Config {
     show: bool,
     theme: i32,
     selftest_report: Option<String>,
-    /// PULSE_OPEN=settings: start with the Settings screen open.
-    open_settings: bool,
+    /// PULSE_OPEN=settings|drives|cards: start with the Settings screen, the
+    /// list of drives or the list of cards open.
+    open: Option<OpenHook>,
+    /// PULSE_HIDE=graphics,drive,network,battery (or all): start with those
+    /// tiles hidden, whatever the settings file says.
+    hide: Option<String>,
     /// PULSE_VIEW=compact|expanded: start in that view whatever the settings file says.
     view: Option<PanelView>,
     /// PULSE_WSL_OPEN=0|1: start with the Linux list closed or open, in both views.
@@ -77,7 +81,10 @@ impl Config {
             },
             selftest_report: on("PULSE_SELFTEST")
                 .then(|| std::env::var("PULSE_REPORT").unwrap_or_default()),
-            open_settings: std::env::var("PULSE_OPEN").is_ok_and(|v| v == "settings"),
+            open: std::env::var("PULSE_OPEN")
+                .ok()
+                .and_then(|v| logic::parse_open(&v)),
+            hide: std::env::var("PULSE_HIDE").ok().filter(|v| !v.is_empty()),
             view: std::env::var("PULSE_VIEW")
                 .ok()
                 .and_then(|v| PanelView::parse(&v)),
@@ -220,9 +227,28 @@ struct TrayState {
     auto: CheckMenuItem,
 }
 
+/// What the UI thread tells the reader thread, as small shared numbers.
+#[derive(Clone)]
+struct Knobs {
+    /// Seconds between readings while hidden: 2, 5 or 10.
+    refresh: Arc<AtomicU8>,
+    /// The low memory alert's level; 0 is off.
+    alert_level: Arc<AtomicU8>,
+    /// The readings in use (see `logic::wanted_bits`).
+    wanted: Arc<AtomicU8>,
+}
+
 struct Panel {
     ui: PanelWindow,
     model: Rc<VecModel<AppItem>>,
+    /// The lines of the list of drives and of the list of cards.
+    drive_list: Rc<VecModel<ListItem>>,
+    gpu_list: Rc<VecModel<ListItem>>,
+    /// The Settings pickers' choices ("Automatic", then each).
+    drive_choices: Rc<VecModel<SharedString>>,
+    gpu_choices: Rc<VecModel<SharedString>>,
+    /// The drive Windows runs from, the Automatic favorite drive.
+    system_drive: Option<String>,
     hwnd: Cell<Option<Hwnd>>,
     visible: Cell<bool>,
     last_blur_hide: Cell<Option<Instant>>,
@@ -256,10 +282,8 @@ struct Panel {
     reading_at: Cell<Instant>,
     /// Counts the footer's "Updated Ns ago"; runs only while the panel is shown.
     ago: slint::Timer,
-    /// Seconds between readings while hidden, read by the reader thread.
-    refresh: Arc<AtomicU8>,
-    /// The low memory alert's level for the reader thread; 0 is off.
-    alert_level: Arc<AtomicU8>,
+    /// Read by the reader thread.
+    knobs: Knobs,
     tray: RefCell<Option<TrayState>>,
     /// At mouse-down on the tray icon: the panel counted as open.
     click_was_open: Cell<bool>,
@@ -278,6 +302,31 @@ fn with_panel(f: impl FnOnce(&Rc<Panel>)) {
     let p = PANEL.with(|p| p.borrow().clone());
     if let Some(p) = p {
         f(&p);
+    }
+}
+
+/// Puts `items` into `model`: rows are rewritten in place while the count is
+/// the same (a redraw of every row each reading is avoided), else replaced.
+fn fill<T: Clone + 'static>(model: &VecModel<T>, items: impl Iterator<Item = T>) {
+    let items: Vec<T> = items.collect();
+    if model.row_count() == items.len() {
+        for (i, r) in items.into_iter().enumerate() {
+            model.set_row_data(i, r);
+        }
+    } else {
+        model.set_vec(items);
+    }
+}
+
+fn list_item(r: &ListRow) -> ListItem {
+    ListItem {
+        name: r.name.as_str().into(),
+        tag: r.tag.as_str().into(),
+        val: r.val.as_str().into(),
+        detail: r.detail.as_str().into(),
+        frac: r.frac,
+        low: r.low,
+        star: r.star,
     }
 }
 
@@ -349,16 +398,18 @@ impl Panel {
             Instant::now(),
             l.apps_at,
         );
-        let battery = l.extra.battery.is_some();
+        let has_battery = l.extra.battery.is_some();
+        let bottom = Bottom::new(mode.shown, has_battery);
         self.reading_at.set(l.at);
         drop(guard);
         let ui = &self.ui;
-        // The view, the Linux list and the battery strip set the height; the
-        // window follows (the panel grows or shrinks upward from the corner).
+        // The view, the Linux list and the tiles that are shown set the
+        // height; the window follows (the panel grows or shrinks upward from
+        // the corner).
         self.own_h.set(view::view_height(
             mode.view,
             &v.apps,
-            battery,
+            bottom,
             self.avail_h.get(),
         ));
         self.set_height();
@@ -384,15 +435,40 @@ impl Panel {
         ui.set_drive_key(t.drive_key.into());
         ui.set_drive_big(t.drive_big.into());
         ui.set_drive_sub(t.drive_sub.into());
-        ui.set_drive_count(t.drive_count.into());
         ui.set_drive_missing(t.drive_missing);
         ui.set_drive_frac(t.drive_frac);
         ui.set_drive_low(t.drive_low);
+        ui.set_drive_more(t.drive_more);
+        ui.set_gpu_more(t.gpu_more);
+        fill(&self.drive_list, t.drive_rows.iter().map(list_item));
+        fill(&self.gpu_list, t.gpu_rows.iter().map(list_item));
+        fill(
+            &self.drive_choices,
+            t.drive_options.iter().map(|s| s.as_str().into()),
+        );
+        fill(
+            &self.gpu_choices,
+            t.gpu_options.iter().map(|s| s.as_str().into()),
+        );
+        ui.set_drive_pick(i32::try_from(t.drive_pick).unwrap_or(0));
+        ui.set_gpu_pick(i32::try_from(t.gpu_pick).unwrap_or(0));
+        // A list stays open only while it has more than one line and its tile
+        // is shown.
+        let list = ui.get_list_open();
+        if (list == 1 && !(t.drive_more && mode.shown.drive))
+            || (list == 2 && !(t.gpu_more && mode.shown.graphics))
+        {
+            ui.set_list_open(0);
+        }
+        ui.set_has_battery(has_battery);
+        ui.set_show_gpu(bottom.gpu);
+        ui.set_show_drive(bottom.drive);
+        ui.set_show_net(bottom.net);
+        ui.set_show_bat(bottom.bat);
         ui.set_net_big(t.net_big.into());
         ui.set_net_sub(t.net_sub.into());
         ui.set_net_down(t.net_down.into());
         ui.set_net_up(t.net_up.into());
-        ui.set_has_battery(t.battery.is_some());
         if let Some(b) = t.battery {
             ui.set_bat_big(b.big.into());
             ui.set_bat_sub(b.sub.into());
@@ -459,7 +535,116 @@ impl Panel {
             sort: s.sort,
             view: s.view,
             open: s.groups_open.clone(),
+            shown: s.tiles,
+            picks: Picks {
+                drive: s.favorite_drive.clone(),
+                card: s
+                    .favorite_card
+                    .as_ref()
+                    .map(|c| (c.name.clone(), c.nth as usize)),
+                system_drive: self.system_drive.clone(),
+            },
         }
+    }
+
+    /// A tile was switched on or off in Settings (0 Graphics, 1 Drive, 2
+    /// Network, 3 Battery).
+    fn set_tile(&self, which: i32, on: bool) {
+        {
+            let mut s = self.settings.borrow_mut();
+            match which {
+                0 => s.tiles.graphics = on,
+                1 => s.tiles.drive = on,
+                2 => s.tiles.network = on,
+                3 => s.tiles.battery = on,
+                _ => return,
+            }
+        }
+        self.save();
+        self.sync_settings_ui();
+        self.apply_latest();
+    }
+
+    /// The Settings picker for the drive: index 0 is Automatic, then the
+    /// drives in the order of the list.
+    fn pick_drive(&self, index: usize) {
+        let choice = {
+            let guard = self
+                .latest
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let Some(l) = guard.as_ref() else { return };
+            index
+                .checked_sub(1)
+                .and_then(|i| view::drive_choice(&l.extra.drives, i))
+        };
+        self.settings.borrow_mut().favorite_drive = choice;
+        self.after_favorite();
+    }
+
+    /// The Settings picker for the card (see [`Panel::pick_drive`]).
+    fn pick_card(&self, index: usize) {
+        let choice = {
+            let guard = self
+                .latest
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let Some(l) = guard.as_ref() else { return };
+            index
+                .checked_sub(1)
+                .and_then(|i| view::card_choice(&l.extra.gpus, i))
+        };
+        self.settings.borrow_mut().favorite_card =
+            choice.map(|(name, nth)| pulse_platform::CardChoice {
+                name,
+                nth: u32::try_from(nth).unwrap_or(0),
+            });
+        self.after_favorite();
+    }
+
+    /// A star in the list of drives (`cards` false) or cards was clicked.
+    fn star_clicked(&self, cards: bool, index: usize) {
+        let list = if cards {
+            &self.gpu_list
+        } else {
+            &self.drive_list
+        };
+        let Some(row) = list.row_data(index) else {
+            return;
+        };
+        if cards {
+            let choice = {
+                let guard = self
+                    .latest
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let Some(l) = guard.as_ref() else { return };
+                view::card_choice(&l.extra.gpus, index)
+            };
+            self.settings.borrow_mut().favorite_card = choice
+                .and_then(|c| view::after_star(row.star, c))
+                .map(|(name, nth)| pulse_platform::CardChoice {
+                    name,
+                    nth: u32::try_from(nth).unwrap_or(0),
+                });
+        } else {
+            let choice = {
+                let guard = self
+                    .latest
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let Some(l) = guard.as_ref() else { return };
+                view::drive_choice(&l.extra.drives, index)
+            };
+            self.settings.borrow_mut().favorite_drive =
+                choice.and_then(|c| view::after_star(row.star, c));
+        }
+        self.after_favorite();
+    }
+
+    fn after_favorite(&self) {
+        self.save();
+        self.apply_latest();
     }
 
     /// Gives the window the height for the view (Settings has a compact form
@@ -484,6 +669,7 @@ impl Panel {
             let mut s = self.settings.borrow_mut();
             s.view = s.view.other();
         }
+        self.ui.set_list_open(0);
         self.save();
         self.sync_settings_ui();
         self.apply_latest();
@@ -567,7 +753,14 @@ impl Panel {
         ui.set_refresh(refresh_index(s.hidden_refresh_s));
         ui.set_low_mem(s.low_mem_alert);
         ui.set_low_mem_level(alert::index_of(s.low_mem_level));
-        self.alert_level.store(
+        ui.set_tile_gpu(s.tiles.graphics);
+        ui.set_tile_drive(s.tiles.drive);
+        ui.set_tile_net(s.tiles.network);
+        ui.set_tile_bat(s.tiles.battery);
+        self.knobs
+            .wanted
+            .store(logic::wanted_bits(s.tiles), Ordering::Relaxed);
+        self.knobs.alert_level.store(
             if s.low_mem_alert { s.low_mem_level } else { 0 },
             Ordering::Relaxed,
         );
@@ -709,7 +902,7 @@ impl Panel {
             .copied()
             .unwrap_or(2);
         self.settings.borrow_mut().hidden_refresh_s = secs;
-        self.refresh.store(secs, Ordering::Relaxed);
+        self.knobs.refresh.store(secs, Ordering::Relaxed);
         self.save();
         self.sync_settings_ui();
     }
@@ -728,6 +921,7 @@ impl Panel {
 
     fn open_settings(&self) {
         self.show_real_autostart();
+        self.ui.set_list_open(0);
         self.ui.set_settings_open(true);
     }
 
@@ -855,7 +1049,10 @@ impl Panel {
             return true;
         }
         if ev.logical_key == Key::Named(NamedKey::Escape) {
-            if self.ui.get_settings_open() {
+            if self.ui.get_list_open() != 0 {
+                // The list of drives or cards closes first.
+                self.ui.set_list_open(0);
+            } else if self.ui.get_settings_open() {
                 self.close_settings();
             } else {
                 self.hide(false);
@@ -942,6 +1139,7 @@ impl Panel {
         self.visible.set(false);
         self.shown.store(false, Ordering::Relaxed);
         self.ago.stop();
+        self.ui.set_list_open(0);
         self.close_settings();
         if from_blur {
             self.last_blur_hide.set(Some(Instant::now()));
@@ -1000,12 +1198,16 @@ fn spawn_reader(
     sample: bool,
     latest: Arc<Mutex<Option<Latest>>>,
     shown: Arc<AtomicBool>,
-    refresh: Arc<AtomicU8>,
-    alert_level: Arc<AtomicU8>,
+    knobs: Knobs,
     forced_pct: Option<u8>,
     rx: mpsc::Receiver<ReaderCmd>,
 ) {
     std::thread::spawn(move || {
+        let Knobs {
+            refresh,
+            alert_level,
+            wanted,
+        } = knobs;
         // A development knob: 0, 1 or 2 made-up graphics cards.
         let cards = std::env::var("PULSE_GPUS")
             .ok()
@@ -1049,6 +1251,8 @@ fn spawn_reader(
         }
         loop {
             let visible = shown.load(Ordering::Relaxed);
+            // A reading nobody looks at is not taken (a hidden tile).
+            src.want(logic::wanted_from(wanted.load(Ordering::Relaxed)));
             let mut snap = src.read(visible || force_apps);
             if snap.apps.is_empty() {
                 snap.apps.clone_from(&rows.0);
@@ -1184,6 +1388,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             settings.groups_open.set(view, view::GROUP_WSL, open);
         }
     }
+    if let Some(hide) = cfg.hide.as_deref() {
+        settings.tiles = logic::apply_hide(settings.tiles, hide);
+    }
 
     // Owns the panel so it is never a taskbar or Alt+Tab window, not even
     // while Slint shows it once to create it (see `win::create_owner`).
@@ -1243,21 +1450,36 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let model = Rc::new(VecModel::<AppItem>::default());
     ui.set_apps(model.clone().into());
     // Until the first reading: the panel as high as the view is with no rows.
-    let first_h = view::view_height(settings.view, &[], false, f32::MAX);
+    let first_h = view::view_height(
+        settings.view,
+        &[],
+        Bottom::new(settings.tiles, false),
+        f32::MAX,
+    );
     ui.set_panel_h(first_h);
     ui.set_compact(settings.view == PanelView::Compact);
+    let drive_list = Rc::new(VecModel::<ListItem>::default());
+    let gpu_list = Rc::new(VecModel::<ListItem>::default());
+    let drive_choices = Rc::new(VecModel::<SharedString>::default());
+    let gpu_choices = Rc::new(VecModel::<SharedString>::default());
+    ui.set_drive_list(ModelRc::from(drive_list.clone()));
+    ui.set_gpu_list(ModelRc::from(gpu_list.clone()));
+    ui.set_drive_choices(ModelRc::from(drive_choices.clone()));
+    ui.set_gpu_choices(ModelRc::from(gpu_choices.clone()));
 
     let latest = Arc::new(Mutex::new(None));
     let shown = Arc::new(AtomicBool::new(false));
-    let refresh = Arc::new(AtomicU8::new(settings.hidden_refresh_s));
-    let alert_level = Arc::new(AtomicU8::new(0));
+    let knobs = Knobs {
+        refresh: Arc::new(AtomicU8::new(settings.hidden_refresh_s)),
+        alert_level: Arc::new(AtomicU8::new(0)),
+        wanted: Arc::new(AtomicU8::new(logic::wanted_bits(settings.tiles))),
+    };
     let (tx, rx) = mpsc::channel();
     spawn_reader(
         cfg.sample,
         latest.clone(),
         shown.clone(),
-        refresh.clone(),
-        alert_level.clone(),
+        knobs.clone(),
         cfg.mem_pct,
         rx,
     );
@@ -1285,6 +1507,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let panel = Rc::new(Panel {
         ui,
         model,
+        drive_list,
+        gpu_list,
+        drive_choices,
+        gpu_choices,
+        system_drive: pulse_readings::system_drive(),
         hwnd: Cell::new(None),
         visible: Cell::new(false),
         last_blur_hide: Cell::new(None),
@@ -1309,8 +1536,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         note_warn: Cell::new(false),
         reading_at: Cell::new(Instant::now()),
         ago: slint::Timer::default(),
-        refresh,
-        alert_level,
+        knobs,
         tray: RefCell::new(None),
         click_was_open: Cell::new(false),
     });
@@ -1369,6 +1595,18 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     panel
         .ui
         .on_low_mem_level_picked(|i| with_panel(|p| p.set_low_mem_level(i)));
+    panel
+        .ui
+        .on_tile_toggled(|which, on| with_panel(|p| p.set_tile(which, on)));
+    panel.ui.on_drive_picked(|i| {
+        with_panel(|p| p.pick_drive(usize::try_from(i).unwrap_or(0)));
+    });
+    panel.ui.on_card_picked(|i| {
+        with_panel(|p| p.pick_card(usize::try_from(i).unwrap_or(0)));
+    });
+    panel.ui.on_star_clicked(|cards, i| {
+        with_panel(|p| p.star_clicked(cards, usize::try_from(i).unwrap_or(0)));
+    });
     panel.ui.on_field_clicked(|| {
         with_panel(|p| match record::click(p.recording.get()) {
             record::Click::Start => p.start_recording(),
@@ -1482,7 +1720,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let timer = Rc::new(slint::Timer::default());
     let t2 = timer.clone();
     let start_shown = cfg.show;
-    let open_settings = cfg.open_settings;
+    let open_hook = cfg.open;
     let demo_shortcut = cfg.demo_shortcut.clone();
     let selftest = cfg.selftest_report.clone();
     let selftest_tx = tx;
@@ -1558,11 +1796,21 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 } else if p.trim {
                     win::trim_working_set();
                 }
-                if open_settings {
-                    p.open_settings();
-                    if let Some(demo) = demo_shortcut.as_deref() {
-                        p.demo_shortcut(demo);
+                match open_hook {
+                    Some(OpenHook::Settings) => {
+                        p.open_settings();
+                        if let Some(demo) = demo_shortcut.as_deref() {
+                            p.demo_shortcut(demo);
+                        }
                     }
+                    Some(OpenHook::SettingsEnd) => {
+                        p.open_settings();
+                        // The sheet stays scrolled to its end as rows come in.
+                        p.ui.set_scroll_end(true);
+                    }
+                    Some(OpenHook::Drives) => p.ui.set_list_open(1),
+                    Some(OpenHook::Cards) => p.ui.set_list_open(2),
+                    None => {}
                 }
                 if let Some(report) = selftest.clone() {
                     spawn_selftest(report, selftest_tx.clone());

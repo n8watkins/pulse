@@ -20,6 +20,16 @@ pub(crate) fn letters(mask: u32) -> Vec<String> {
         .collect()
 }
 
+/// A drive name from the environment ("c:", "C:\\", " C: ") as the reader
+/// names drives ("C:"); `None` when it is not a drive letter with a colon.
+pub(crate) fn normalize_name(text: &str) -> Option<String> {
+    let t = text.trim().trim_end_matches(['\\', '/']);
+    let mut chars = t.chars();
+    let (letter, colon, rest) = (chars.next()?, chars.next()?, chars.next());
+    (letter.is_ascii_alphabetic() && colon == ':' && rest.is_none())
+        .then(|| format!("{}:", letter.to_ascii_uppercase()))
+}
+
 /// The drives to show, in letter order: fixed drives whose size could be
 /// read. `kind` is asked first and `space` (free, total) only for a fixed
 /// drive; a drive whose size fails, or reads as zero or as more free than
@@ -180,6 +190,9 @@ mod win {
         list: Vec<Drive>,
         listed: Option<Instant>,
         meters: Meters<Query>,
+        /// Whether the speed counters are open (they are closed while the
+        /// Drive tile is hidden: only the space is needed then).
+        speeds: bool,
     }
 
     impl Drives {
@@ -188,11 +201,14 @@ mod win {
                 list: Vec::new(),
                 listed: None,
                 meters: Meters::default(),
+                speeds: true,
             }
         }
 
-        pub(crate) fn read(&mut self) -> Vec<Drive> {
-            if self.listed.is_none_or(|t| t.elapsed() >= LIST_EVERY) {
+        /// Reads the list and the space; the speeds too when `speeds` is true.
+        pub(crate) fn read(&mut self, speeds: bool) -> Vec<Drive> {
+            let changed = std::mem::replace(&mut self.speeds, speeds) != speeds;
+            if changed || self.listed.is_none_or(|t| t.elapsed() >= LIST_EVERY) {
                 // SAFETY: no arguments.
                 let mask = unsafe { GetLogicalDrives() };
                 // A label is read once, when the drive first shows up.
@@ -202,7 +218,11 @@ mod win {
                         .find(|d| d.name == name)
                         .map_or_else(|| label(name), |d| d.label.clone())
                 });
-                let names: Vec<&str> = self.list.iter().map(|d| d.name.as_str()).collect();
+                let names: Vec<&str> = if speeds {
+                    self.list.iter().map(|d| d.name.as_str()).collect()
+                } else {
+                    Vec::new()
+                };
                 self.meters.sync(&names, |name| {
                     let [r, w] = counter_paths(name);
                     Query::new(&[&r, &w])
@@ -345,6 +365,39 @@ mod tests {
     }
 
     #[test]
+    fn syncing_with_no_names_closes_every_meter_which_is_how_speeds_are_skipped() {
+        let alive = Rc::new(Cell::new(0));
+        let open = |_: &str| {
+            alive.set(alive.get() + 1);
+            Some(Fake(alive.clone(), 5))
+        };
+        let mut m: Meters<Fake> = Meters::default();
+        m.sync(&["C:", "D:"], open);
+        assert_eq!(alive.get(), 2);
+        m.sync(&[], open);
+        assert_eq!((m.len(), alive.get()), (0, 0));
+        m.update(|f| Some((f.1, 1)));
+        assert_eq!(m.rates("C:"), (0, 0));
+    }
+
+    #[test]
+    fn the_system_drive_variable_becomes_a_drive_name() {
+        for (text, want) in [
+            ("C:", Some("C:")),
+            ("c:", Some("C:")),
+            (" D:\\ ", Some("D:")),
+            ("E:/", Some("E:")),
+            ("", None),
+            ("C", None),
+            ("CC:", None),
+            ("1:", None),
+            ("C:\\Windows", None),
+        ] {
+            assert_eq!(normalize_name(text).as_deref(), want, "{text:?}");
+        }
+    }
+
+    #[test]
     fn a_meter_that_failed_to_open_is_tried_again_and_failed_reads_keep_the_last_rate() {
         let tries = Cell::new(0);
         let mut m: Meters<u64> = Meters::default();
@@ -366,14 +419,14 @@ mod tests {
     #[test]
     fn the_system_drive_is_listed_and_its_counters_open() {
         let mut d = Drives::new();
-        let first = d.read();
+        let first = d.read(true);
         let c = first.iter().find(|x| x.name == "C:").expect("C: is listed");
         assert!(c.total > 0 && c.free <= c.total);
         let [r, w] = counter_paths("C:");
         assert!(crate::perf::Query::new(&[&r, &w]).is_some());
         std::thread::sleep(std::time::Duration::from_millis(300));
         // A second read inside the listing pace keeps the same drives.
-        let again = d.read();
+        let again = d.read(true);
         let names = |v: &[Drive]| v.iter().map(|x| x.name.clone()).collect::<Vec<_>>();
         assert_eq!(names(&first), names(&again));
     }

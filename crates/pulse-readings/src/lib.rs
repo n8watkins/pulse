@@ -145,6 +145,53 @@ pub fn fullest(drives: &[Drive]) -> Option<&Drive> {
         })
 }
 
+/// The name of the drive the system runs from ("C:" normally), or `None` when
+/// it is not known (off Windows). It is the Automatic favorite drive.
+#[must_use]
+pub fn system_drive() -> Option<String> {
+    #[cfg(windows)]
+    {
+        std::env::var("SystemDrive")
+            .ok()
+            .and_then(|v| drives::normalize_name(&v))
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// The drive the tile shows when none is nearly full: the favorite when it is
+/// listed (`chosen`, by name), else the system drive (`system`), else C:, else
+/// the first listed. Names compare without regard to case.
+#[must_use]
+pub fn favorite_drive<'a>(
+    drives: &'a [Drive],
+    chosen: Option<&str>,
+    system: Option<&str>,
+) -> Option<&'a Drive> {
+    let find = |n: &str| drives.iter().find(|d| d.name.eq_ignore_ascii_case(n));
+    chosen
+        .and_then(find)
+        .or_else(|| system.and_then(find))
+        .or_else(|| find("C:"))
+        .or_else(|| drives.first())
+}
+
+/// The drive the tile shows: the fullest one when any is under `low_pct`
+/// percent free (it overrides the favorite, as a warning), else the favorite.
+#[must_use]
+pub fn shown_drive<'a>(
+    drives: &'a [Drive],
+    chosen: Option<&str>,
+    system: Option<&str>,
+    low_pct: u8,
+) -> Option<&'a Drive> {
+    fullest(drives)
+        .filter(|d| d.free_under(low_pct))
+        .or_else(|| favorite_drive(drives, chosen, system))
+}
+
 /// Extra made-up drives after the real ones, up to `count` drives in all
 /// (`PULSE_DRIVES=<count>`, a development knob for a PC with one drive). The
 /// first one added is nearly full; they take the next free letters.
@@ -239,6 +286,41 @@ pub fn busiest_gpu(gpus: &[Gpu]) -> Option<&Gpu> {
             best
         }
     })
+}
+
+/// The card the tile shows when no favorite is chosen: the one with the most
+/// dedicated video memory (the discrete card; a built-in one shares system
+/// memory and has little), a tie going to the busier one, then to the first
+/// listed. A card whose memory is unknown counts as having none.
+#[must_use]
+pub fn automatic_gpu(gpus: &[Gpu]) -> Option<&Gpu> {
+    let key = |g: &Gpu| (g.mem_total.unwrap_or(0), g.busy_pct.unwrap_or(-1.0));
+    gpus.iter().reduce(|best, g| {
+        let (a, b) = (key(best), key(g));
+        if b.0 > a.0 || (b.0 == a.0 && b.1 > a.1) {
+            g
+        } else {
+            best
+        }
+    })
+}
+
+/// Which of the cards that share a name this one is (0 for the first listed).
+/// With the name it tells two identical cards apart without the adapter id,
+/// which changes between boots.
+#[must_use]
+pub fn gpu_ordinal(gpus: &[Gpu], index: usize) -> usize {
+    let Some(g) = gpus.get(index) else { return 0 };
+    gpus[..index].iter().filter(|o| o.name == g.name).count()
+}
+
+/// The card the tile shows: the chosen one (`name` and which of that name)
+/// when it is listed, otherwise [`automatic_gpu`].
+#[must_use]
+pub fn favorite_gpu<'a>(gpus: &'a [Gpu], chosen: Option<(&str, usize)>) -> Option<&'a Gpu> {
+    chosen
+        .and_then(|(name, nth)| gpus.iter().filter(|g| g.name == name).nth(nth))
+        .or_else(|| automatic_gpu(gpus))
 }
 
 /// Made-up cards for the sample data and for `PULSE_GPUS` (0 to 2 of them).
@@ -441,10 +523,37 @@ impl Drop for IconThread {
     }
 }
 
+/// Which readings the panel uses now. A reading nobody looks at is not taken:
+/// a source may skip what is false here and leave that part of the snapshot
+/// empty. The Drive tile's space is never skipped (the header warns about a
+/// nearly full drive whether or not the tile is shown), only its speeds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Wanted {
+    /// The graphics cards (the engine and video memory counters).
+    pub graphics: bool,
+    /// The drives' read and write speeds.
+    pub drive_speed: bool,
+}
+
+impl Default for Wanted {
+    fn default() -> Self {
+        Self {
+            graphics: true,
+            drive_speed: true,
+        }
+    }
+}
+
 /// A source of snapshots. `with_apps` is false while the panel is hidden, so
 /// the per-process scan is skipped.
 pub trait Source: Send {
     fn read(&mut self, with_apps: bool) -> Snapshot;
+
+    /// Tells the source which readings are used (see [`Wanted`]); a source
+    /// that has nothing to skip ignores it.
+    fn want(&mut self, wanted: Wanted) {
+        let _ = wanted;
+    }
 }
 
 /// The reader for this machine: real figures on Windows, [`Sample`] elsewhere.
@@ -731,6 +840,123 @@ mod tests {
             },
         ];
         assert_eq!(fullest(&big).unwrap().name, "B");
+    }
+
+    #[test]
+    fn the_favorite_drive_is_chosen_then_the_system_drive_then_c_then_the_first() {
+        let v = [
+            drive("C:", 300, 1000),
+            drive("D:", 500, 1000),
+            drive("E:", 500, 1000),
+        ];
+        let name = |d: Option<&Drive>| d.map(|d| d.name.clone());
+        assert_eq!(
+            name(favorite_drive(&v, Some("D:"), Some("C:"))).unwrap(),
+            "D:"
+        );
+        assert_eq!(name(favorite_drive(&v, Some("d:"), None)).unwrap(), "D:");
+        // Automatic: the system drive, even when it is not C:.
+        assert_eq!(name(favorite_drive(&v, None, Some("E:"))).unwrap(), "E:");
+        assert_eq!(name(favorite_drive(&v, None, None)).unwrap(), "C:");
+        // A favorite that is gone falls back to Automatic.
+        assert_eq!(
+            name(favorite_drive(&v, Some("Q:"), Some("E:"))).unwrap(),
+            "E:"
+        );
+        // A system drive that is not listed, and no C:: the first one.
+        let w = [drive("D:", 1, 2), drive("E:", 1, 2)];
+        assert_eq!(name(favorite_drive(&w, None, Some("C:"))).unwrap(), "D:");
+        assert_eq!(favorite_drive(&[], Some("D:"), Some("C:")), None);
+    }
+
+    #[test]
+    fn a_nearly_full_drive_overrides_the_favorite_until_it_has_room() {
+        let mut v = vec![
+            drive("C:", 300, 1000),
+            drive("D:", 500, 1000),
+            drive("E:", 90, 1000),
+        ];
+        let shown = |v: &[Drive]| shown_drive(v, Some("D:"), Some("C:"), 8).map(|d| d.name.clone());
+        assert_eq!(shown(&v).as_deref(), Some("D:"), "9% free is not low");
+        v[2].free = 70 * GB;
+        assert_eq!(shown(&v).as_deref(), Some("E:"));
+        // Two low drives: the fullest of them, not the favorite.
+        v[0].free = 30 * GB;
+        assert_eq!(shown(&v).as_deref(), Some("C:"));
+        // Room again: back to the favorite.
+        v[0].free = 300 * GB;
+        v[2].free = 90 * GB;
+        assert_eq!(shown(&v).as_deref(), Some("D:"));
+        assert_eq!(shown_drive(&[], None, None, 8), None);
+    }
+
+    #[test]
+    fn automatic_card_is_the_one_with_the_most_video_memory_not_the_busiest() {
+        let card = |name: &str, busy: Option<f32>, total: Option<u64>| Gpu {
+            name: name.into(),
+            busy_pct: busy,
+            mem_total: total,
+            ..Gpu::default()
+        };
+        // The built-in card is busier, the discrete one has the memory.
+        let v = [
+            card("AMD Radeon Graphics", Some(60.0), Some(512 * MB)),
+            card("AMD Radeon RX 7800 XT", Some(2.0), Some(16 * GB)),
+        ];
+        assert_eq!(automatic_gpu(&v).unwrap().name, "AMD Radeon RX 7800 XT");
+        // Same memory: the busier; same busy: the first listed.
+        let tie = [
+            card("A", Some(1.0), Some(8 * GB)),
+            card("B", Some(9.0), Some(8 * GB)),
+            card("C", Some(9.0), Some(8 * GB)),
+        ];
+        assert_eq!(automatic_gpu(&tie).unwrap().name, "B");
+        // Unknown memory counts as none; nothing known at all: the first.
+        let odd = [card("A", None, None), card("B", None, Some(GB))];
+        assert_eq!(automatic_gpu(&odd).unwrap().name, "B");
+        let blank = [card("A", None, None), card("B", None, None)];
+        assert_eq!(automatic_gpu(&blank).unwrap().name, "A");
+        assert_eq!(automatic_gpu(&[]), None);
+    }
+
+    #[test]
+    fn a_chosen_card_is_found_by_name_and_order_and_a_missing_one_means_automatic() {
+        let card = |name: &str, total: u64| Gpu {
+            name: name.into(),
+            mem_total: Some(total),
+            ..Gpu::default()
+        };
+        let v = [
+            card("Twin", 8 * GB),
+            card("Built in", GB),
+            card("Twin", 8 * GB),
+        ];
+        assert_eq!(
+            (gpu_ordinal(&v, 0), gpu_ordinal(&v, 1), gpu_ordinal(&v, 2)),
+            (0, 0, 1)
+        );
+        assert_eq!(gpu_ordinal(&v, 9), 0);
+        let idx = |g: Option<&Gpu>| v.iter().position(|x| g.is_some_and(|g| std::ptr::eq(x, g)));
+        assert_eq!(idx(favorite_gpu(&v, Some(("Twin", 1)))), Some(2));
+        assert_eq!(idx(favorite_gpu(&v, Some(("Built in", 0)))), Some(1));
+        // The second twin is gone: Automatic (the first twin, on a tie).
+        assert_eq!(idx(favorite_gpu(&v[..2], Some(("Twin", 1)))), Some(0));
+        assert_eq!(idx(favorite_gpu(&v, Some(("Gone", 0)))), Some(0));
+        assert_eq!(idx(favorite_gpu(&v, None)), Some(0));
+        assert_eq!(favorite_gpu(&[], Some(("Twin", 0))), None);
+    }
+
+    #[test]
+    fn nothing_is_skipped_unless_asked_and_a_plain_source_ignores_the_request() {
+        let w = Wanted::default();
+        assert!(w.graphics && w.drive_speed);
+        let mut s = Sample::default();
+        s.want(Wanted {
+            graphics: false,
+            drive_speed: false,
+        });
+        let x = s.read(false);
+        assert_eq!(x.gpus.len(), 1, "the sample has nothing to skip");
     }
 
     #[test]

@@ -9,8 +9,8 @@ pub mod single;
 mod settings;
 
 pub use settings::{
-    Appearance, DEFAULT_LOW_MEM_LEVEL, GroupsOpen, LOW_MEM_LEVELS, PanelView, Settings, Sort,
-    settings_path,
+    Appearance, CardChoice, DEFAULT_LOW_MEM_LEVEL, GroupsOpen, LOW_MEM_LEVELS, PanelView, Settings,
+    Sort, TilesShown, settings_path,
 };
 
 /// Whether the user wants animations (Windows "Animation effects" setting).

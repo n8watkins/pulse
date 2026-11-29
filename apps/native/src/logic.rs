@@ -1,7 +1,7 @@
 //! Small decisions of the tray app as plain functions, with no toolkit or
 //! Windows types, so they are unit tested on any machine.
 
-use pulse_platform::Appearance;
+use pulse_platform::{Appearance, TilesShown};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -173,9 +173,129 @@ pub fn parse_battery(v: &str) -> Option<(u8, bool)> {
     Some((pct, plugged))
 }
 
+/// What `PULSE_OPEN` opens at start (a test hook, for screenshots).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenHook {
+    Settings,
+    /// Settings, scrolled to its end.
+    SettingsEnd,
+    /// The list of drives over the tiles.
+    Drives,
+    /// The list of graphics cards over the tiles.
+    Cards,
+}
+
+/// `PULSE_OPEN=settings|settings-end|drives|cards` (any case); anything else
+/// opens nothing.
+pub fn parse_open(v: &str) -> Option<OpenHook> {
+    match v.trim().to_ascii_lowercase().as_str() {
+        "settings" => Some(OpenHook::Settings),
+        "settings-end" => Some(OpenHook::SettingsEnd),
+        "drives" => Some(OpenHook::Drives),
+        "cards" => Some(OpenHook::Cards),
+        _ => None,
+    }
+}
+
+/// `PULSE_HIDE=graphics,drive,network,battery` (a test hook): hides those
+/// tiles on top of `shown`, whatever the settings file says. `all` hides all
+/// four; unknown words are ignored.
+pub fn apply_hide(shown: TilesShown, v: &str) -> TilesShown {
+    let mut out = shown;
+    for word in v.split([',', ' ', ';']) {
+        match word.trim().to_ascii_lowercase().as_str() {
+            "graphics" => out.graphics = false,
+            "drive" => out.drive = false,
+            "network" => out.network = false,
+            "battery" => out.battery = false,
+            "all" => {
+                out = TilesShown {
+                    graphics: false,
+                    drive: false,
+                    network: false,
+                    battery: false,
+                };
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Which readings the reader thread may skip, as the bits it reads: 1 the
+/// graphics cards (they are read only while the Graphics tile is shown), 2
+/// the drives' speeds (only while the Drive tile is shown).
+pub fn wanted_bits(shown: TilesShown) -> u8 {
+    u8::from(shown.graphics) | (u8::from(shown.drive) << 1)
+}
+
+/// The inverse of [`wanted_bits`].
+pub fn wanted_from(bits: u8) -> pulse_readings::Wanted {
+    pulse_readings::Wanted {
+        graphics: bits & 1 != 0,
+        drive_speed: bits & 2 != 0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_open_hook_parses() {
+        assert_eq!(parse_open("settings"), Some(OpenHook::Settings));
+        assert_eq!(parse_open("Settings-End"), Some(OpenHook::SettingsEnd));
+        assert_eq!(parse_open(" Drives "), Some(OpenHook::Drives));
+        assert_eq!(parse_open("CARDS"), Some(OpenHook::Cards));
+        for bad in ["", "1", "list", "drive"] {
+            assert_eq!(parse_open(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_hide_hook_hides_what_it_names_and_nothing_else() {
+        let all = TilesShown::default();
+        assert_eq!(apply_hide(all, ""), all);
+        assert_eq!(apply_hide(all, "nonsense"), all);
+        let t = apply_hide(all, "graphics, Network");
+        assert!(!t.graphics && t.drive && !t.network && t.battery);
+        let t = apply_hide(all, "drive;battery");
+        assert!(t.graphics && !t.drive && t.network && !t.battery);
+        let t = apply_hide(all, "all");
+        assert!(!t.graphics && !t.drive && !t.network && !t.battery);
+        // It only hides: a tile the file hid stays hidden.
+        let file = TilesShown {
+            drive: false,
+            ..all
+        };
+        assert!(!apply_hide(file, "graphics").drive);
+    }
+
+    #[test]
+    fn the_reader_is_told_what_is_used() {
+        let all = TilesShown::default();
+        assert_eq!(wanted_bits(all), 3);
+        assert_eq!(wanted_from(3), pulse_readings::Wanted::default());
+        let t = TilesShown {
+            graphics: false,
+            ..all
+        };
+        let w = wanted_from(wanted_bits(t));
+        assert!(!w.graphics && w.drive_speed);
+        let t = TilesShown {
+            drive: false,
+            ..all
+        };
+        let w = wanted_from(wanted_bits(t));
+        assert!(w.graphics && !w.drive_speed);
+        // Network and Battery have nothing to skip.
+        let t = TilesShown {
+            network: false,
+            battery: false,
+            ..all
+        };
+        assert_eq!(wanted_bits(t), 3);
+    }
 
     #[test]
     fn the_test_override_wins_over_the_appearance_setting() {
