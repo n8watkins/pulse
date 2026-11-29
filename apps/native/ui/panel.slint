@@ -65,6 +65,19 @@ export struct AppItem {
     mark-ring: bool,
 }
 
+// One line of the list of drives or of graphics cards (see `ListRow` in
+// src/view.rs): the name and a muted word after it, the figure at the right,
+// a muted line under the name with a thin bar, and whether it is the favorite.
+export struct ListItem {
+    name: string,
+    tag: string,
+    val: string,
+    detail: string,
+    frac: float,
+    low: bool,
+    star: bool,
+}
+
 // A keyboard-focus ring, drawn over a control while it has focus.
 component Ring inherits Rectangle {
     in property <bool> active;
@@ -537,7 +550,8 @@ component MiniTile inherits Rectangle {
     }
 }
 
-// Expanded view: the bottom tiles (Graphics, Drive, Network), 114 x 83.
+// Expanded view: the bottom tiles (Graphics, Drive, Network), 114 x 83 when
+// three share the row (wider when fewer do).
 component Tile inherits Rectangle {
     in property <string> k;
     in property <string> v;
@@ -546,13 +560,48 @@ component Tile inherits Rectangle {
     in property <float> frac;
     in property <color> accent;
     // A muted word after the value, on the same line; empty for none
-    // (Graphics: the kind of work; Drive: "1 of 3").
+    // (Graphics: the kind of work).
     in property <string> tag;
     // No reading: the value text is smaller so "Not reported" fits.
     in property <bool> small-v: false;
+    // More than one drive or card: the tile is a button that opens the list
+    // of them, with a small chevron (down closed, up open) to say so.
+    in property <bool> more: false;
+    in property <bool> open: false;
+    // The button's accessible name.
+    in property <string> label;
+    callback clicked;
     height: 83px;
     border-radius: 12px;
-    background: Theme.soft;
+    background: root.more && ta.has-hover ? Theme.line : Theme.soft;
+
+    // Only a tile with more to show is a button for assistive technology.
+    if root.more: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        accessible-role: AccessibleRole.button;
+        accessible-label: root.label;
+        accessible-expanded: root.open;
+        accessible-action-default => {
+            root.clicked();
+        }
+    }
+
+    if root.more: Path {
+        x: parent.width - 9px - 14px + 2px;
+        y: 10px;
+        width: 14px;
+        height: 14px;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.open ? "M6 15 L12 9 L18 15" : "M6 9 L12 15 L18 9";
+        stroke: Theme.mute;
+        stroke-width: 1.8px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
 
     Rectangle {
         x: 9px;
@@ -639,6 +688,29 @@ component Tile inherits Rectangle {
                 easing: cubic-bezier(0.25, 0.1, 0.25, 1);
             }
         }
+    }
+
+    fs := FocusScope {
+        enabled: root.more;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    ta := TouchArea {
+        enabled: root.more;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    Ring {
+        active: fs.has-focus && root.more;
+        radius: 12px;
     }
 }
 
@@ -1299,6 +1371,348 @@ component SRow inherits Rectangle {
     }
 }
 
+// The small list over the bottom tiles: every drive or every card, one line
+// each, with a star to make one the favorite and a close button.
+component ListCard inherits Rectangle {
+    in property <string> title;
+    in property <string> count;
+    in property <[ListItem]> items;
+    in property <color> accent;
+    // Never taller than this: the lines scroll when there are more.
+    in property <length> max-h;
+    // The star of the line (its index) was clicked.
+    callback star-clicked(int);
+    callback closed;
+    property <length> row-h: 46px;
+    property <length> body-h: min(root.items.length * root.row-h, max(root.row-h, root.max-h - 38px));
+    height: 36px + root.body-h + 2px;
+    background: Theme.bg;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: Theme.line;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 8px;
+    drop-shadow-color: #00000040;
+    accessible-role: AccessibleRole.groupbox;
+    accessible-label: root.title;
+    // Swallow clicks so nothing underneath reacts.
+    TouchArea { }
+
+    Text {
+        x: 12px;
+        y: 0;
+        height: 36px;
+        text: root.title;
+        font-family: "Inter";
+        font-size: 13.5px;
+        font-weight: 600;
+        color: Theme.ink;
+        vertical-alignment: center;
+    }
+
+    Text {
+        x: 12px + 8px + title-measure.preferred-width;
+        y: 0;
+        height: 36px;
+        text: root.count;
+        font-family: "Inter";
+        font-size: 12.5px;
+        color: Theme.mute;
+        vertical-alignment: center;
+    }
+
+    title-measure := Text {
+        visible: false;
+        text: root.title;
+        font-family: "Inter";
+        font-size: 13.5px;
+        font-weight: 600;
+    }
+
+    IconBtn {
+        x: root.width - 28px - 5px;
+        y: 4px;
+        size: 28px;
+        source: @image-url("close.svg");
+        label: "Close the list";
+        clicked => {
+            root.closed();
+        }
+    }
+
+    Rectangle {
+        x: 1px;
+        y: 36px;
+        width: root.width - 2px;
+        height: 1px;
+        background: Theme.line;
+    }
+
+    body := Scroll {
+        x: 1px;
+        y: 37px;
+        width: root.width - 2px;
+        height: root.body-h;
+        content-h: root.items.length * root.row-h;
+        for item[i] in root.items: Rectangle {
+            y: i * root.row-h;
+            height: root.row-h;
+            width: body.width - (root.items.length * root.row-h > body.height + 0.5px ? 8px : 0px);
+            property <length> right: self.width - 44px;
+
+            Rectangle {
+                x: 12px;
+                y: 13px;
+                width: 8px;
+                height: 8px;
+                border-radius: 2px;
+                background: item.low ? Theme.warn : root.accent;
+            }
+
+            val-t := Text {
+                x: parent.right - self.preferred-width;
+                y: 4px;
+                height: 19px;
+                text: item.val;
+                font-family: "Inter";
+                font-size: 13px;
+                font-weight: 600;
+                color: item.low ? Theme.warn : Theme.ink;
+                vertical-alignment: center;
+            }
+
+            name-t := Text {
+                x: 26px;
+                y: 4px;
+                height: 19px;
+                width: min(self.preferred-width, max(0px, parent.right - val-t.preferred-width - 8px - 26px - (item.tag != "" ? tag-t.preferred-width + 6px : 0px)));
+                text: item.name;
+                font-family: "Inter";
+                font-size: 13px;
+                font-weight: 600;
+                color: Theme.ink;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            tag-t := Text {
+                x: name-t.x + name-t.width + 6px;
+                y: 4px;
+                height: 19px;
+                width: max(0px, parent.right - val-t.preferred-width - 8px - self.x);
+                text: item.tag;
+                font-family: "Inter";
+                font-size: 12px;
+                color: Theme.mute;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            Text {
+                x: 26px;
+                y: 24px;
+                width: 164px;
+                height: 17px;
+                text: item.detail;
+                font-family: "Inter";
+                font-size: 12px;
+                color: Theme.mute;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            Rectangle {
+                x: 26px + 164px + 8px;
+                y: 31px;
+                width: max(0px, parent.right - self.x);
+                height: 4px;
+                border-radius: 2px;
+                background: Theme.line;
+                clip: true;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * item.frac;
+                    height: parent.height;
+                    border-radius: 2px;
+                    background: item.low ? Theme.warn : root.accent;
+                }
+            }
+
+            // The star: filled on the favorite; clicking the filled one goes
+            // back to Automatic.
+            Rectangle {
+                x: parent.width - 36px;
+                y: 8px;
+                width: 30px;
+                height: 30px;
+                border-radius: 8px;
+                background: star-ta.has-hover ? Theme.soft : transparent;
+                accessible-role: AccessibleRole.button;
+                accessible-label: item.star ? "Favorite: " + item.name + ". Back to Automatic" : "Make " + item.name + " the favorite";
+                accessible-action-default => {
+                    root.star-clicked(i);
+                }
+                Image {
+                    width: 16px;
+                    height: 16px;
+                    x: 7px;
+                    y: 7px;
+                    source: item.star ? @image-url("star-filled.svg") : @image-url("star.svg");
+                    colorize: item.star ? Theme.c-gpu : (star-ta.has-hover ? Theme.ink : Theme.mute);
+                }
+
+                star-fs := FocusScope {
+                    key-pressed(e) => {
+                        if (e.text == " " || e.text == "\n") {
+                            root.star-clicked(i);
+                            return accept;
+                        }
+                        return reject;
+                    }
+                }
+
+                star-ta := TouchArea {
+                    clicked => {
+                        root.star-clicked(i);
+                    }
+                }
+
+                Ring {
+                    active: star-fs.has-focus;
+                }
+            }
+
+            if i < root.items.length - 1: Rectangle {
+                x: 12px;
+                y: root.row-h - 1px;
+                width: parent.width - 24px;
+                height: 1px;
+                background: Theme.line;
+            }
+        }
+    }
+}
+
+// One of the four small toggles of the "Show" row in Settings: an icon that
+// reads as pressed (colored, tinted) or not.
+component IconToggle inherits Rectangle {
+    in property <image> source;
+    in property <bool> on;
+    in property <string> label;
+    in property <length> size: 34px;
+    callback toggled(bool);
+    width: root.size;
+    height: root.size;
+    border-radius: 8px;
+    border-width: 1px;
+    background: root.on ? Theme.c-cpu.with-alpha(0.14) : (ta.has-hover ? Theme.line : Theme.soft);
+    border-color: root.on ? Theme.c-cpu : Theme.line;
+    accessible-role: AccessibleRole.checkbox;
+    accessible-label: root.label;
+    accessible-checked: root.on;
+    accessible-action-default => {
+        root.toggled(!root.on);
+    }
+    Image {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: root.size >= 34px ? 17px : 15px;
+        height: self.width;
+        source: root.source;
+        colorize: root.on ? Theme.c-cpu : Theme.mute;
+    }
+
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") {
+                root.toggled(!root.on);
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    ta := TouchArea {
+        clicked => {
+            root.toggled(!root.on);
+        }
+    }
+
+    Ring {
+        active: fs.has-focus;
+    }
+}
+
+// A choice among a few named options that steps to the next one when pressed
+// ("Automatic", then each drive or card), with the chevrons of a menu.
+component Cycle inherits Rectangle {
+    in property <[string]> options;
+    in property <int> current;
+    in property <string> label;
+    in property <bool> dense: false;
+    callback picked(int);
+    property <int> next: Math.mod(root.current + 1, Math.max(1, root.options.length));
+    property <string> now: root.current >= 0 && root.current < root.options.length ? root.options[root.current] : "";
+    height: root.dense ? 30px : 34px;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: Theme.line;
+    background: ta.has-hover ? Theme.line : Theme.soft;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.label + ": " + root.now + ". Press to change.";
+    accessible-action-default => {
+        root.picked(root.next);
+    }
+    Text {
+        x: 10px;
+        width: parent.width - 10px - 26px;
+        height: parent.height;
+        text: root.now;
+        font-family: "Inter";
+        font-size: root.dense ? 12.5px : 13px;
+        font-weight: 600;
+        color: Theme.ink;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    Path {
+        x: parent.width - 22px;
+        y: (parent.height - 14px) / 2;
+        width: 14px;
+        height: 14px;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M7 15 L12 20 L17 15 M7 9 L12 4 L17 9";
+        stroke: Theme.mute;
+        stroke-width: 1.8px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") {
+                root.picked(root.next);
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    ta := TouchArea {
+        clicked => {
+            root.picked(root.next);
+        }
+    }
+
+    Ring {
+        active: fs.has-focus;
+    }
+}
+
 export component PanelWindow inherits Window {
     in property <string> status: "";
     in property <bool> status-warn: false;
@@ -1320,14 +1734,39 @@ export component PanelWindow inherits Window {
     in property <string> gpu-sub: "";
     in property <bool> gpu-missing: false;
     in property <float> gpu-frac;
-    // The fullest drive (see view.rs): its name ("C:"), the tile title
-    // ("Drive C: free"), and "1 of 3" when there are several drives.
+    // The drive shown (see view.rs): its name ("C:") and the tile title
+    // ("Drive C: free").
     in property <string> drive-name: "C:";
     in property <string> drive-key: "Drive C: free";
     in property <string> drive-big: "";
     in property <string> drive-sub: "";
-    in property <string> drive-count: "";
     in property <bool> drive-missing: false;
+    // More than one drive or card: the tile opens the list of them.
+    in property <bool> drive-more: false;
+    in property <bool> gpu-more: false;
+    // The lists, and which one is open: 0 none, 1 drives, 2 cards.
+    in property <[ListItem]> drive-list;
+    in property <[ListItem]> gpu-list;
+    in-out property <int> list-open: 0;
+    // Settings: the pickers' choices ("Automatic" first) and the chosen one.
+    in property <[string]> drive-choices;
+    in property <[string]> gpu-choices;
+    in property <int> drive-pick: 0;
+    in property <int> gpu-pick: 0;
+    // Which bottom tiles are shown (the Battery one only with a battery) and
+    // the four switches of the Settings "Show" row.
+    in property <bool> show-gpu: true;
+    in property <bool> show-drive: true;
+    in property <bool> show-net: true;
+    in property <bool> show-bat: false;
+    in property <bool> tile-gpu: true;
+    in property <bool> tile-drive: true;
+    in property <bool> tile-net: true;
+    in property <bool> tile-bat: true;
+    callback tile-toggled(int, bool);
+    callback drive-picked(int);
+    callback card-picked(int);
+    callback star-clicked(bool, int);
     in property <bool> drive-low: false;
     in property <float> drive-frac;
     in property <string> net-big: "";
@@ -1417,9 +1856,16 @@ export component PanelWindow inherits Window {
     property <length> close-x: root.width - (root.compact ? 7px : 9px) - root.ib;
     property <length> head-y: root.compact ? 100px : 191px;
     property <length> list-y: root.compact ? 134px : 225px;
-    property <length> foot-y: root.compact ? root.height - (root.has-battery ? 52px : 33px) : root.height - 35px;
-    property <length> tiles-y: root.height - 43px - 83px - (root.has-battery ? 59px : 0px);
-    property <length> list-bottom: root.compact ? root.foot-y - 4px : root.tiles-y - 9px;
+    // The bottom tiles that are shown: the row of tiles shares 358 px evenly,
+    // the battery strip sits under it. Sizes as in `Bottom` in src/view.rs.
+    property <int> tile-n: (root.show-gpu ? 1 : 0) + (root.show-drive ? 1 : 0) + (root.show-net ? 1 : 0);
+    property <length> tile-w: root.tile-n == 0 ? 0px : (358px - (root.tile-n - 1) * 8px) / root.tile-n;
+    property <length> block-h: (root.tile-n > 0 ? 83px : 0px) + (root.show-bat ? 50px : 0px) + (root.tile-n > 0 && root.show-bat ? 9px : 0px);
+    // Lines in the compact footer: the figures, then the battery; 0 is no row.
+    property <int> foot-lines: (root.tile-n > 0 ? 1 : 0) + (root.show-bat ? 1 : 0);
+    property <length> foot-y: root.compact ? root.height - (root.foot-lines == 0 ? 1px : (root.foot-lines == 1 ? 33px : 52px)) : root.height - 35px;
+    property <length> tiles-y: root.height - 43px - root.block-h;
+    property <length> list-bottom: root.compact ? root.foot-y - 4px : (root.block-h > 0px ? root.tiles-y - 9px : root.foot-y - 6px);
     property <color> bar: ((root.sort-cpu ? Theme.c-cpu : Theme.c-mem));
 
     Rectangle {
@@ -1633,10 +2079,10 @@ export component PanelWindow inherits Window {
     }
 
     // bottom row of tiles (expanded)
-    if !root.compact: Tile {
+    if !root.compact && root.show-gpu: Tile {
         x: 11px;
         y: root.tiles-y;
-        width: 114px;
+        width: root.tile-w;
         k: root.gpu-head;
         v: root.gpu-big;
         tag: root.gpu-tag;
@@ -1645,26 +2091,37 @@ export component PanelWindow inherits Window {
         bar: !root.gpu-missing;
         frac: root.gpu-frac;
         accent: Theme.c-gpu;
+        more: root.gpu-more;
+        open: root.list-open == 2;
+        label: "Graphics cards: show all " + root.gpu-list.length;
+        clicked => {
+            root.list-open = root.list-open == 2 ? 0 : 2;
+        }
     }
 
-    if !root.compact: Tile {
-        x: 133px;
+    if !root.compact && root.show-drive: Tile {
+        x: 11px + (root.show-gpu ? root.tile-w + 8px : 0px);
         y: root.tiles-y;
-        width: 114px;
+        width: root.tile-w;
         k: root.drive-key;
         v: root.drive-big;
         s: root.drive-sub;
-        tag: root.drive-count;
         small-v: root.drive-missing;
         bar: !root.drive-missing;
         frac: root.drive-frac;
         accent: root.drive-low ? Theme.warn : Theme.c-drive;
+        more: root.drive-more;
+        open: root.list-open == 1;
+        label: "Drives: show all " + root.drive-list.length;
+        clicked => {
+            root.list-open = root.list-open == 1 ? 0 : 1;
+        }
     }
 
-    if !root.compact: Tile {
-        x: 255px;
+    if !root.compact && root.show-net: Tile {
+        x: 11px + ((root.show-gpu ? 1 : 0) + (root.show-drive ? 1 : 0)) * (root.tile-w + 8px);
         y: root.tiles-y;
-        width: 114px;
+        width: root.tile-w;
         k: "Network";
         v: root.net-big;
         s: root.net-sub;
@@ -1672,7 +2129,7 @@ export component PanelWindow inherits Window {
         accent: Theme.c-net;
     }
 
-    if !root.compact && root.has-battery: Rectangle {
+    if !root.compact && root.show-bat: Rectangle {
         x: 11px;
         y: root.height - 93px;
         width: 358px;
@@ -1738,8 +2195,8 @@ export component PanelWindow inherits Window {
         }
     }
 
-    // footer
-    Rectangle {
+    // footer (the compact one has no line when it has nothing in it)
+    if !root.compact || root.foot-lines > 0: Rectangle {
         x: 1px;
         y: root.foot-y;
         width: root.width - 2px;
@@ -1747,47 +2204,38 @@ export component PanelWindow inherits Window {
         background: Theme.line;
     }
 
-    // The compact footer's drive figure with the drive count, never shown:
-    // it only measures whether the count fits in the row.
-    drive-counted := FootFig {
-        visible: false;
-        pre: root.drive-name;
-        val: root.drive-big;
-        post: "free · " + root.drive-count;
-    }
-
-    // footer, compact: small figures in one row (the battery has a second line)
-    if root.compact: HorizontalLayout {
+    // footer, compact: small figures in one row (the battery has a second
+    // line, or the first when no figure is shown)
+    if root.compact && root.tile-n > 0: HorizontalLayout {
         x: 13px;
         y: root.foot-y + 7px;
         width: root.width - 26px;
         height: 17px;
         alignment: start;
         spacing: 10px;
-        gpu-fig := FootFig {
+        if root.show-gpu: FootFig {
             pre: "Graphics";
             val: root.gpu-missing ? "n/a" : root.gpu-big;
             accent: Theme.c-gpu;
         }
 
-        FootFig {
+        if root.show-drive: FootFig {
             pre: root.drive-missing ? "Drive" : root.drive-name;
             val: root.drive-missing ? "n/a" : root.drive-big;
-            // "1 of 3" only when the whole row still fits.
-            post: root.drive-missing ? "" : root.drive-count != "" && gpu-fig.width + drive-counted.width + net-fig.width + 2 * 10px <= root.width - 26px ? "free · " + root.drive-count : "free";
+            post: root.drive-missing ? "" : "free";
             accent: root.drive-low ? Theme.warn : Theme.c-drive;
         }
 
-        net-fig := FootFig {
+        if root.show-net: FootFig {
             val: root.net-down;
             val2: root.net-up;
             accent: Theme.c-net;
         }
     }
 
-    if root.compact && root.has-battery: FootFig {
+    if root.compact && root.show-bat: FootFig {
         x: 13px;
-        y: root.foot-y + 26px;
+        y: root.foot-y + (root.tile-n > 0 ? 26px : 7px);
         pre: "Battery";
         val: root.bat-big;
         post: "· " + root.bat-sub;
@@ -1858,6 +2306,33 @@ export component PanelWindow inherits Window {
         font-family: "Inter";
         font-size: 12.5px;
         font-weight: 600;
+    }
+
+    // The list of drives or cards over the bottom tiles. A click anywhere
+    // else (the scrim) closes it, and so does Esc.
+    if root.list-open != 0 && !root.compact && !root.settings-open: TouchArea {
+        width: root.width;
+        height: root.height;
+        clicked => {
+            root.list-open = 0;
+        }
+    }
+
+    if root.list-open != 0 && !root.compact && !root.settings-open: ListCard {
+        x: 11px;
+        width: 358px;
+        max-h: root.foot-y - 7px - 64px;
+        y: root.foot-y - 7px - self.height;
+        title: root.list-open == 1 ? "Drives" : "Graphics cards";
+        count: root.list-open == 1 ? root.drive-list.length + " drives" : root.gpu-list.length + " cards";
+        items: root.list-open == 1 ? root.drive-list : root.gpu-list;
+        accent: root.list-open == 1 ? Theme.c-drive : Theme.c-gpu;
+        star-clicked(i) => {
+            root.star-clicked(root.list-open == 2, i);
+        }
+        closed => {
+            root.list-open = 0;
+        }
     }
 
     // The Settings screen, a layer over the whole panel.
@@ -2176,6 +2651,82 @@ export component PanelWindow inherits Window {
                         y: parent.height - 1px;
                         height: 1px;
                         background: Theme.line;
+                    }
+                }
+
+                // The bottom tiles: which ones show, and (with more than one
+                // drive or card) which one the tile shows.
+                SRow {
+                    name: "Show";
+                    note: "Tiles at the bottom.";
+                    icon: @image-url("eye.svg");
+                    ctl-w: root.has-battery ? 4 * 34px + 3 * 6px : 3 * 34px + 2 * 6px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: end;
+                        IconToggle {
+                            source: @image-url("cpu.svg");
+                            label: "Graphics tile";
+                            on: root.tile-gpu;
+                            toggled(v) => {
+                                root.tile-toggled(0, v);
+                            }
+                        }
+
+                        IconToggle {
+                            source: @image-url("hard-drive.svg");
+                            label: "Drive tile";
+                            on: root.tile-drive;
+                            toggled(v) => {
+                                root.tile-toggled(1, v);
+                            }
+                        }
+
+                        IconToggle {
+                            source: @image-url("network.svg");
+                            label: "Network tile";
+                            on: root.tile-net;
+                            toggled(v) => {
+                                root.tile-toggled(2, v);
+                            }
+                        }
+
+                        if root.has-battery: IconToggle {
+                            source: @image-url("battery-full.svg");
+                            label: "Battery tile";
+                            on: root.tile-bat;
+                            toggled(v) => {
+                                root.tile-toggled(3, v);
+                            }
+                        }
+                    }
+                }
+
+                if root.drive-more && root.tile-drive: SRow {
+                    name: "Drive";
+                    icon: @image-url("hard-drive.svg");
+                    ctl-w: 150px;
+                    Cycle {
+                        label: "Drive on the Drive tile";
+                        options: root.drive-choices;
+                        current: root.drive-pick;
+                        picked(i) => {
+                            root.drive-picked(i);
+                        }
+                    }
+                }
+
+                if root.gpu-more && root.tile-gpu: SRow {
+                    name: "Graphics card";
+                    icon: @image-url("cpu.svg");
+                    ctl-w: 190px;
+                    Cycle {
+                        label: "Card on the Graphics tile";
+                        options: root.gpu-choices;
+                        current: root.gpu-pick;
+                        picked(i) => {
+                            root.card-picked(i);
+                        }
                     }
                 }
 
@@ -2511,6 +3062,88 @@ export component PanelWindow inherits Window {
                                     root.low-mem-toggled(v);
                                 }
                             }
+                        }
+                    }
+                }
+
+                CRow {
+                    name: "Show";
+                    icon: @image-url("eye.svg");
+                    ctl-w: root.has-battery ? 4 * 30px + 3 * 4px : 3 * 30px + 2 * 4px;
+                    ctl-h: 30px;
+                    HorizontalLayout {
+                        spacing: 4px;
+                        alignment: end;
+                        IconToggle {
+                            size: 30px;
+                            source: @image-url("cpu.svg");
+                            label: "Graphics tile";
+                            on: root.tile-gpu;
+                            toggled(v) => {
+                                root.tile-toggled(0, v);
+                            }
+                        }
+
+                        IconToggle {
+                            size: 30px;
+                            source: @image-url("hard-drive.svg");
+                            label: "Drive tile";
+                            on: root.tile-drive;
+                            toggled(v) => {
+                                root.tile-toggled(1, v);
+                            }
+                        }
+
+                        IconToggle {
+                            size: 30px;
+                            source: @image-url("network.svg");
+                            label: "Network tile";
+                            on: root.tile-net;
+                            toggled(v) => {
+                                root.tile-toggled(2, v);
+                            }
+                        }
+
+                        if root.has-battery: IconToggle {
+                            size: 30px;
+                            source: @image-url("battery-full.svg");
+                            label: "Battery tile";
+                            on: root.tile-bat;
+                            toggled(v) => {
+                                root.tile-toggled(3, v);
+                            }
+                        }
+                    }
+                }
+
+                if root.drive-more && root.tile-drive: CRow {
+                    name: "Drive";
+                    icon: @image-url("hard-drive.svg");
+                    ctl-w: 130px;
+                    ctl-h: 30px;
+                    Cycle {
+                        dense: true;
+                        label: "Drive on the Drive tile";
+                        options: root.drive-choices;
+                        current: root.drive-pick;
+                        picked(i) => {
+                            root.drive-picked(i);
+                        }
+                    }
+                }
+
+                if root.gpu-more && root.tile-gpu: CRow {
+                    name: "Graphics card";
+                    icon: @image-url("cpu.svg");
+                    ctl-w: 170px;
+                    ctl-h: 30px;
+                    Cycle {
+                        dense: true;
+                        label: "Card on the Graphics tile";
+                        options: root.gpu-choices;
+                        current: root.gpu-pick;
+                        picked(i) => {
+                            root.card-picked(i);
                         }
                     }
                 }

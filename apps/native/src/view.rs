@@ -3,7 +3,7 @@
 
 use crate::marks::{self, Mark};
 use crate::sessions::{self, Line};
-use pulse_platform::{GroupsOpen, PanelView, Sort};
+use pulse_platform::{GroupsOpen, PanelView, Sort, TilesShown};
 use pulse_readings::{AppRow, Drive, Gpu, GpuEngine, Snapshot, Wsl, WslProc, WslSession, fullest};
 use std::collections::VecDeque;
 use std::fmt::Write as _;
@@ -26,11 +26,94 @@ const FIG_H: f32 = 34.0;
 /// The sizes here and in `ui/panel.slint` (`Metrics`) are the same numbers.
 pub const EXPANDED_H: f32 = 580.0;
 const ROW_PITCH: f32 = 53.0;
-/// Rows shown at full height, without and with the battery strip.
-const ROWS_FULL: usize = 4;
-const ROWS_FULL_BATTERY: usize = 3;
+/// The expanded list's top edge, the tiles row (83), the battery strip (50),
+/// the gap between the list, the tiles and the strip (9), the gap under the
+/// bottom block to the footer line (8, so the block ends 43 px above the
+/// panel's bottom) and, with no block at all, the gap from the list to the
+/// footer line (6; the footer is 35 px). The same numbers are in `panel.slint`.
+const LIST_Y: f32 = 225.0;
+const TILES_H: f32 = 83.0;
+const STRIP_H: f32 = 50.0;
+const BLOCK_GAP: f32 = 9.0;
+const BLOCK_BOTTOM: f32 = 43.0;
+const FOOT_H: f32 = 35.0;
+const LIST_TO_FOOT: f32 = 6.0;
 /// The list never gives up more than this: two rows always stay.
 pub const MIN_ROWS: usize = 2;
+
+/// Which of the bottom tiles are on show: Graphics, Drive and Network share
+/// one row of tiles, Battery is the strip under it. The battery counts only
+/// when the PC has one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bottom {
+    pub gpu: bool,
+    pub drive: bool,
+    pub net: bool,
+    pub bat: bool,
+}
+
+impl Bottom {
+    /// Everything shown (the battery strip only when there is a battery).
+    pub const fn all(battery: bool) -> Self {
+        Self {
+            gpu: true,
+            drive: true,
+            net: true,
+            bat: battery,
+        }
+    }
+
+    /// What the settings ask for on this PC.
+    pub fn new(shown: TilesShown, has_battery: bool) -> Self {
+        Self {
+            gpu: shown.graphics,
+            drive: shown.drive,
+            net: shown.network,
+            bat: shown.battery && has_battery,
+        }
+    }
+
+    /// How many tiles share the row (0 to 3).
+    pub fn tiles(self) -> usize {
+        usize::from(self.gpu) + usize::from(self.drive) + usize::from(self.net)
+    }
+
+    /// Whether the row of tiles exists.
+    pub fn row(self) -> bool {
+        self.tiles() > 0
+    }
+
+    /// Height of the expanded view's bottom block (tiles, strip, gap); 0 with
+    /// nothing shown.
+    pub fn block_h(self) -> f32 {
+        let (row, strip) = (self.row(), self.bat);
+        match (row, strip) {
+            (false, false) => 0.0,
+            (true, false) => TILES_H,
+            (false, true) => STRIP_H,
+            (true, true) => TILES_H + BLOCK_GAP + STRIP_H,
+        }
+    }
+
+    /// Lines in the compact footer: the figures (one line) and the battery
+    /// (the second line, or the first when there are no figures); 0 when
+    /// nothing is shown and the footer row is gone.
+    pub fn compact_lines(self) -> usize {
+        usize::from(self.row()) + usize::from(self.bat)
+    }
+
+    /// Whole list rows that fit above the bottom block at the full height.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn rows_full(self) -> usize {
+        let below = if self.block_h() > 0.0 {
+            BLOCK_BOTTOM + self.block_h() + BLOCK_GAP
+        } else {
+            FOOT_H + LIST_TO_FOOT
+        };
+        let list = EXPANDED_H - LIST_Y - below;
+        (list / ROW_PITCH).floor() as usize
+    }
+}
 
 /// The compact view ("A Mini tiles"): the part above the list (header 43,
 /// Processor and Memory tiles 49, a gap of 8, the "Top apps" line 34), the
@@ -77,13 +160,14 @@ impl Layout {
 
 /// Height of the compact panel: what the rows need, never more than
 /// [`COMPACT_MAX_H`] or the room (`avail_h`), never less than two rows.
-/// The battery adds a second line to the footer row.
-pub fn compact_height(rows: &[AppView], battery: bool, avail_h: f32) -> f32 {
+/// The battery adds a second line to the footer row; with nothing in the
+/// footer the row is gone.
+pub fn compact_height(rows: &[AppView], bottom: Bottom, avail_h: f32) -> f32 {
     let list: f32 = rows.iter().map(|r| row_height(r.kind, true)).sum();
-    let foot = if battery {
-        COMPACT_FOOT_2
-    } else {
-        COMPACT_FOOT_1
+    let foot = match bottom.compact_lines() {
+        0 => 0.0,
+        1 => COMPACT_FOOT_1,
+        _ => COMPACT_FOOT_2,
     };
     let chrome = COMPACT_ABOVE_LIST + COMPACT_BELOW_LIST + foot + COMPACT_BORDER;
     let least = chrome + MIN_ROWS as f32 * row_height(RowKind::App, true);
@@ -91,22 +175,18 @@ pub fn compact_height(rows: &[AppView], battery: bool, avail_h: f32) -> f32 {
 }
 
 /// The height of the view itself (no Settings sheet).
-pub fn view_height(view: PanelView, rows: &[AppView], battery: bool, avail_h: f32) -> f32 {
+pub fn view_height(view: PanelView, rows: &[AppView], bottom: Bottom, avail_h: f32) -> f32 {
     match view {
-        PanelView::Expanded => fit(avail_h, battery).height(),
-        PanelView::Compact => compact_height(rows, battery, avail_h),
+        PanelView::Expanded => fit(avail_h, bottom).height(),
+        PanelView::Compact => compact_height(rows, bottom, avail_h),
     }
 }
 
 /// The most rows that fit in `avail_h` logical px, never fewer than
 /// [`MIN_ROWS`]: header, tiles and footer always stay whole, the list gives
 /// up rows instead.
-pub fn fit(avail_h: f32, battery: bool) -> Layout {
-    let full = if battery {
-        ROWS_FULL_BATTERY
-    } else {
-        ROWS_FULL
-    };
+pub fn fit(avail_h: f32, bottom: Bottom) -> Layout {
+    let full = bottom.rows_full();
     let at = |rows: usize| Layout {
         rows,
         shrink: ((full - rows) as f32 * ROW_PITCH).round(),
@@ -258,7 +338,7 @@ pub struct Status {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tiles {
     /// The Graphics tile's title: "Graphics", or with several cards the short
-    /// name of the one shown (the busiest).
+    /// name of the one shown (the favorite).
     pub gpu_head: String,
     pub gpu_big: String,
     /// The kind of work that leads, after the figure, when it is not drawing
@@ -269,14 +349,26 @@ pub struct Tiles {
     /// No reading: smaller text, no bar fill.
     pub gpu_missing: bool,
     pub gpu_frac: f32,
-    /// The fullest drive: its name ("C:") for the compact footer, and the
+    /// More than one card: the tile opens the list of them.
+    pub gpu_more: bool,
+    /// One line per card, in the reader's order (see [`ListRow`]).
+    pub gpu_rows: Vec<ListRow>,
+    /// The Settings picker: "Automatic", then each card; and which is chosen
+    /// (0, Automatic, also when the chosen card is away).
+    pub gpu_options: Vec<String>,
+    pub gpu_pick: usize,
+    /// The drive shown: its name ("C:") for the compact footer, and the
     /// tile's title ("Drive C: free", or "Drive" when none could be read).
     pub drive_name: String,
     pub drive_key: String,
     pub drive_big: String,
     pub drive_sub: String,
-    /// "1 of 3" with several drives, empty with one.
-    pub drive_count: String,
+    /// More than one drive: the tile opens the list of them.
+    pub drive_more: bool,
+    /// One line per drive, in the reader's order.
+    pub drive_rows: Vec<ListRow>,
+    pub drive_options: Vec<String>,
+    pub drive_pick: usize,
     /// No drive could be read: smaller text, no bar fill.
     pub drive_missing: bool,
     pub drive_frac: f32,
@@ -289,6 +381,25 @@ pub struct Tiles {
     pub net_down: String,
     pub net_up: String,
     pub battery: Option<BatteryView>,
+}
+
+/// One line of the list of drives or of cards, ready to draw.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ListRow {
+    /// "D:" or the card's name.
+    pub name: String,
+    /// After the name, muted: the volume label, or the kind of work.
+    pub tag: String,
+    /// The bold figure at the right: "38 GB free" or "12%".
+    pub val: String,
+    /// Under the name, muted: "of 931 GB \u{b7} 45 MB/s" or "9.2 of 16 GB video memory".
+    pub detail: String,
+    /// The thin bar, 0 to 1.
+    pub frac: f32,
+    /// A nearly full drive: the warning color.
+    pub low: bool,
+    /// The star is filled: this is the favorite.
+    pub star: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -324,9 +435,11 @@ impl Extra {
             read_bps: 600 * (1 << 20),
             write_bps: 399 * (1 << 20),
         }];
+        // No C: among them: it is where an unset favorite lands on a real
+        // PC, and the stress run shows W:, the widest letter.
         for b in (b'A'..=b'Z')
-            .filter(|&b| b != b'W')
-            .take(drives.clamp(1, 26) - 1)
+            .filter(|&b| b != b'W' && b != b'C')
+            .take(drives.clamp(1, 25) - 1)
         {
             list.push(Drive {
                 name: format!("{}:", char::from(b)),
@@ -569,9 +682,18 @@ pub fn status_at(snap: &Snapshot, sample: bool, apps_fresh: bool, mem_full: u8) 
     if snap.mem_total > 0 && crate::alert::percent(snap.mem_used, snap.mem_total) >= mem_full {
         return warn("Memory is nearly full".into());
     }
-    // Any drive: if one is under the line, the fullest one is too.
-    if let Some(d) = fullest(&snap.drives).filter(|d| d.free_under(DISK_LOW)) {
-        return warn(format!("Drive {} is nearly full", d.name));
+    // Any drive, whether or not the Drive tile is shown: one low drive is
+    // named (the fullest, when it is the only one under the line), several
+    // are counted. With every drive above the line nothing is said.
+    let low = snap
+        .drives
+        .iter()
+        .filter(|d| d.free_under(DISK_LOW))
+        .count();
+    match (low, fullest(&snap.drives)) {
+        (0, _) | (_, None) => {}
+        (1, Some(d)) => return warn(format!("Drive {} is nearly full", d.name)),
+        (n, _) => return warn(format!("{n} drives are nearly full")),
     }
     Status {
         text: if sample {
@@ -964,6 +1086,21 @@ pub struct Mode {
     pub sort: Sort,
     pub view: PanelView,
     pub open: GroupsOpen,
+    /// Which bottom tiles are shown.
+    pub shown: TilesShown,
+    /// The favorites and the system drive behind the Drive and Graphics tiles.
+    pub picks: Picks,
+}
+
+/// What decides which drive and which card the tiles show, besides what the
+/// PC has: the saved favorites (by name, `None` is Automatic) and the drive
+/// the system runs from.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Picks {
+    pub drive: Option<String>,
+    /// The card's name and which of that name (0 the first).
+    pub card: Option<(String, usize)>,
+    pub system_drive: Option<String>,
 }
 
 impl Mode {
@@ -981,6 +1118,8 @@ impl Mode {
             sort,
             view: PanelView::Expanded,
             open: GroupsOpen::default(),
+            shown: TilesShown::default(),
+            picks: Picks::default(),
         }
     }
 }
@@ -1137,14 +1276,133 @@ pub fn build(
             PanelView::Expanded => expanded_rows(snap, sort, &|id| mode.is_open(id)),
             PanelView::Compact => compact_rows(snap, sort, &|id| mode.is_open(id)),
         },
-        tiles: tiles(extra),
+        tiles: tiles(extra, &mode.picks),
     }
 }
 
-fn tiles(x: &Extra) -> Tiles {
-    let drive = fullest(&x.drives);
-    let card = pulse_readings::busiest_gpu(&x.gpus);
+/// The card the Graphics tile shows: the favorite, or the one with the most
+/// video memory.
+fn shown_card<'a>(x: &'a Extra, picks: &Picks) -> Option<&'a Gpu> {
+    pulse_readings::favorite_gpu(&x.gpus, picks.card.as_ref().map(|(n, i)| (n.as_str(), *i)))
+}
+
+/// The list of drives, one line each. The star is filled on the favorite.
+fn drive_rows(drives: &[Drive], favorite: Option<&Drive>) -> Vec<ListRow> {
+    drives
+        .iter()
+        .map(|d| ListRow {
+            name: d.name.clone(),
+            tag: d.label.clone().unwrap_or_default(),
+            val: format!("{} free", format_bytes(d.free)),
+            detail: format!(
+                "of {} \u{b7} {}/s",
+                format_bytes(d.total),
+                format_bytes_at(d.read_bps.saturating_add(d.write_bps), 10.0)
+            ),
+            frac: d.used_share(),
+            low: d.free_under(DISK_LOW),
+            star: favorite.is_some_and(|f| std::ptr::eq(f, d)),
+        })
+        .collect()
+}
+
+/// The list of cards, one line each.
+fn gpu_rows(gpus: &[Gpu], favorite: Option<&Gpu>) -> Vec<ListRow> {
+    gpus.iter()
+        .map(|g| {
+            let memory = video_memory(g.mem_used, g.mem_total);
+            ListRow {
+                name: if g.name.is_empty() {
+                    "Graphics card".into()
+                } else {
+                    g.name.clone()
+                },
+                tag: gpu_tag(g).into(),
+                val: g.busy_pct.map_or_else(
+                    || "n/a".into(),
+                    |b| format!("{}%", round_half_up(f64::from(b))),
+                ),
+                detail: if memory.is_empty() {
+                    String::new()
+                } else {
+                    format!("{memory} video memory")
+                },
+                frac: g.busy_pct.map_or(0.0, |b| (b / 100.0).clamp(0.0, 1.0)),
+                low: false,
+                star: favorite.is_some_and(|f| std::ptr::eq(f, g)),
+            }
+        })
+        .collect()
+}
+
+/// "Automatic" first, then one entry per drive ("D: Games").
+fn drive_options(drives: &[Drive]) -> Vec<String> {
+    std::iter::once("Automatic".to_owned())
+        .chain(drives.iter().map(|d| match d.label.as_deref() {
+            Some(l) => format!("{} {l}", d.name),
+            None => d.name.clone(),
+        }))
+        .collect()
+}
+
+/// "Automatic" first, then one entry per card; the second card of a name
+/// says so ("Name (2)").
+fn gpu_options(gpus: &[Gpu]) -> Vec<String> {
+    std::iter::once("Automatic".to_owned())
+        .chain(gpus.iter().enumerate().map(|(i, g)| {
+            let name = if g.name.is_empty() {
+                "Graphics card"
+            } else {
+                &g.name
+            };
+            match pulse_readings::gpu_ordinal(gpus, i) {
+                0 => name.to_owned(),
+                n => format!("{name} ({})", n + 1),
+            }
+        }))
+        .collect()
+}
+
+/// The star of a list line was clicked: a filled star (the favorite) goes
+/// back to Automatic (`None`), any other becomes the favorite (`Some`).
+pub fn after_star<T>(filled: bool, choice: T) -> Option<T> {
+    (!filled).then_some(choice)
+}
+
+/// The saved favorite for the drive on line `index` of the list.
+pub fn drive_choice(drives: &[Drive], index: usize) -> Option<String> {
+    drives.get(index).map(|d| d.name.clone())
+}
+
+/// The saved favorite for the card on line `index`: its name and which of
+/// that name it is.
+pub fn card_choice(gpus: &[Gpu], index: usize) -> Option<(String, usize)> {
+    let g = gpus.get(index)?;
+    Some((g.name.clone(), pulse_readings::gpu_ordinal(gpus, index)))
+}
+
+fn tiles(x: &Extra, picks: &Picks) -> Tiles {
+    let chosen = picks.drive.as_deref();
+    let system = picks.system_drive.as_deref();
+    let drive = pulse_readings::shown_drive(&x.drives, chosen, system, DISK_LOW);
+    let fav_drive = pulse_readings::favorite_drive(&x.drives, chosen, system);
+    let card = shown_card(x, picks);
     let busy = card.and_then(|g| g.busy_pct);
+    let drive_pick = chosen
+        .and_then(|n| x.drives.iter().position(|d| d.name.eq_ignore_ascii_case(n)))
+        .map_or(0, |i| i + 1);
+    let gpu_pick = picks
+        .card
+        .as_ref()
+        .and_then(|(n, nth)| {
+            x.gpus
+                .iter()
+                .enumerate()
+                .filter(|(_, g)| g.name == *n)
+                .nth(*nth)
+                .map(|(i, _)| i + 1)
+        })
+        .unwrap_or(0);
     Tiles {
         gpu_head: match card {
             Some(g) if x.gpus.len() > 1 && !g.name.is_empty() => short_gpu_name(&g.name),
@@ -1158,6 +1416,10 @@ fn tiles(x: &Extra) -> Tiles {
         gpu_sub: card.map_or_else(String::new, |g| video_memory(g.mem_used, g.mem_total)),
         gpu_missing: busy.is_none(),
         gpu_frac: busy.map_or(0.0, |g| (g / 100.0).clamp(0.0, 1.0)),
+        gpu_more: x.gpus.len() > 1,
+        gpu_rows: gpu_rows(&x.gpus, card),
+        gpu_options: gpu_options(&x.gpus),
+        gpu_pick,
         drive_name: drive.map_or_else(String::new, |d| d.name.clone()),
         drive_key: drive.map_or_else(|| "Drive".into(), |d| format!("Drive {} free", d.name)),
         drive_big: drive.map_or_else(|| "Not reported".into(), |d| format_bytes(d.free)),
@@ -1167,10 +1429,10 @@ fn tiles(x: &Extra) -> Tiles {
                 format_bytes_at(d.read_bps.saturating_add(d.write_bps), 10.0)
             )
         }),
-        drive_count: match x.drives.len() {
-            0 | 1 => String::new(),
-            n => format!("1 of {n}"),
-        },
+        drive_more: x.drives.len() > 1,
+        drive_rows: drive_rows(&x.drives, fav_drive),
+        drive_options: drive_options(&x.drives),
+        drive_pick,
         drive_missing: drive.is_none(),
         drive_frac: drive.map_or(0.0, Drive::used_share),
         drive_low: drive.is_some_and(|d| d.free_under(DISK_LOW)),
@@ -1812,10 +2074,13 @@ mod tests {
         assert_eq!(status(&s, false, true).text, "Drive D: is nearly full");
         assert!(status(&s, false, true).warn);
         assert!(crate::tray::key_for(&s, 96).warn, "the tray warns too");
-        // Several low: the one with the smallest share free.
+        // Several low: they are counted, not named.
         s.drives[2].free = 10 << 30;
-        assert_eq!(status(&s, false, true).text, "Drive E: is nearly full");
+        assert_eq!(status(&s, false, true).text, "2 drives are nearly full");
+        s.drives.push(drive("F:", 10, 1000, 0));
+        assert_eq!(status(&s, false, true).text, "3 drives are nearly full");
         // The old single-drive fields no longer decide it.
+        s.drives.truncate(3);
         s.disk_free = 0;
         s.drives = vec![drive("C:", 300, 1000, 0)];
         assert_eq!(status(&s, false, true).text, "Running smoothly");
@@ -1835,58 +2100,203 @@ mod tests {
     }
 
     #[test]
-    fn the_drive_tile_shows_the_fullest_drive_and_how_many_there_are() {
-        // One drive: as before, with no count.
-        let one = tiles(&Extra::from_snapshot(&sample()));
+    fn every_drive_above_the_line_says_nothing_in_the_header_or_the_compact_header() {
+        // Running smoothly in the expanded view; the compact view shows the
+        // header line only as a warning, so nothing is shown there.
+        let mut s = sample();
+        s.drives = vec![
+            drive("C:", 300, 1000, 0),
+            drive("D:", 100, 1000, 0),
+            drive("E:", 81, 1000, 0),
+        ];
+        let st = status(&s, false, true);
+        assert_eq!(
+            st,
+            Status {
+                text: "Running smoothly".into(),
+                warn: false
+            }
+        );
+        // Exactly 8 percent free is not under the line.
+        s.drives[2].free = 80 << 30;
+        assert!(!status(&s, false, true).warn);
+        // Only one low drive: named. Two: counted.
+        s.drives[2].free = 79 << 30;
+        assert_eq!(status(&s, false, true).text, "Drive E: is nearly full");
+        s.drives[1].free = 50 << 30;
+        assert_eq!(status(&s, false, true).text, "2 drives are nearly full");
+        assert!(status(&s, false, true).warn);
+    }
+
+    #[test]
+    fn a_hidden_drive_tile_does_not_silence_the_nearly_full_warning() {
+        // The warning is built from the snapshot, not from the tile.
+        let mut s = sample();
+        s.drives = vec![drive("C:", 300, 1000, 0), drive("D:", 20, 1000, 0)];
+        let extra = Extra::from_snapshot(&s);
+        let mut mode = Mode::expanded(Sort::Memory);
+        mode.shown.drive = false;
+        let now = Instant::now();
+        let v = build(&s, &extra, &History::default(), false, &mode, now, now);
+        assert_eq!(v.status.text, "Drive D: is nearly full");
+        assert!(v.status.warn);
+        // And the tray icon warns too.
+        assert!(crate::tray::key_for(&s, 96).warn);
+    }
+
+    #[test]
+    fn the_drive_tile_shows_the_favorite_and_one_drive_is_not_clickable() {
+        // One drive: as before, nothing to open.
+        let one = tiles(&Extra::from_snapshot(&sample()), &Picks::default());
         assert_eq!(one.drive_key, "Drive C: free");
         assert_eq!(one.drive_name, "C:");
         assert_eq!(one.drive_big, "296 GB");
-        assert_eq!(one.drive_count, "");
+        assert!(!one.drive_more && !one.gpu_more);
         assert!(!one.drive_missing);
         assert!((one.drive_frac - (953.0 - 296.0) / 953.0).abs() < 1e-4);
-        // Three drives: D: is the fullest, with its own space and speed.
+        // Three drives, all with room: Automatic is the system drive, here C:.
         let x = Extra {
             drives: vec![
                 drive("C:", 300, 1000, 5 << 20),
-                drive("D:", 40, 931, 21 << 20),
+                drive("D:", 400, 931, 21 << 20),
                 drive("E:", 1100, 1863, 0),
             ],
             ..Extra::default()
         };
-        let t = tiles(&x);
+        let auto = Picks {
+            system_drive: Some("C:".into()),
+            ..Picks::default()
+        };
+        let t = tiles(&x, &auto);
+        assert_eq!(t.drive_key, "Drive C: free");
+        assert_eq!(t.drive_name, "C:");
+        assert_eq!(t.drive_big, "300 GB");
+        assert_eq!(t.drive_sub, "10 MB/s");
+        assert!(t.drive_more && !t.drive_low);
+        // A system drive that is not C: wins over C: when nothing is chosen.
+        let on_d = Picks {
+            system_drive: Some("D:".into()),
+            ..Picks::default()
+        };
+        assert_eq!(tiles(&x, &on_d).drive_name, "D:");
+        // A favorite wins over the system drive, in both views' figures.
+        let fav = Picks {
+            drive: Some("E:".into()),
+            ..auto.clone()
+        };
+        let t = tiles(&x, &fav);
+        assert_eq!(
+            (t.drive_name.as_str(), t.drive_big.as_str()),
+            ("E:", "1100 GB")
+        );
+        // A favorite that is away falls back to Automatic.
+        let gone = Picks {
+            drive: Some("Q:".into()),
+            ..auto.clone()
+        };
+        assert_eq!(tiles(&x, &gone).drive_name, "C:");
+        assert_eq!(tiles(&x, &gone).drive_pick, 0, "the picker says Automatic");
+        assert_eq!(tiles(&x, &fav).drive_pick, 3);
+        // Nearly full overrides the favorite, in the warning color, and the
+        // favorite is back as soon as there is room.
+        let mut crowded = x.clone();
+        crowded.drives[1] = drive("D:", 40, 931, 21 << 20);
+        let t = tiles(&crowded, &fav);
         assert_eq!(t.drive_key, "Drive D: free");
-        assert_eq!(t.drive_name, "D:");
         assert_eq!(t.drive_big, "40.0 GB");
         assert_eq!(t.drive_sub, "42 MB/s");
-        assert_eq!(t.drive_count, "1 of 3");
+        assert!(t.drive_low);
         assert!((t.drive_frac - 891.0 / 931.0).abs() < 1e-4);
-        // Nearly full: the bar warns. A roomy drive's does not.
-        assert!(t.drive_low && !one.drive_low);
+        assert_eq!(tiles(&crowded, &fav).drive_pick, 3, "the choice is kept");
+        assert_eq!(tiles(&x, &fav).drive_name, "E:");
+        // With two low drives the fullest of them is shown.
+        crowded.drives[0] = drive("C:", 20, 1000, 0);
+        assert_eq!(tiles(&crowded, &fav).drive_name, "C:");
         // None read: says so, with no bar.
-        let none = tiles(&Extra::default());
+        let none = tiles(&Extra::default(), &Picks::default());
         assert_eq!(
             (none.drive_key.as_str(), none.drive_big.as_str()),
             ("Drive", "Not reported")
         );
         assert!(none.drive_missing && none.drive_frac == 0.0 && !none.drive_low);
+        assert_eq!(none.drive_sub, "");
+        assert!(!none.drive_more && none.drive_rows.is_empty());
+    }
+
+    #[test]
+    fn the_drive_list_has_a_line_per_drive_and_the_star_is_on_the_favorite() {
+        let mut d = drive("D:", 40, 931, 21 << 20);
+        d.label = Some("Games".into());
+        let x = Extra {
+            drives: vec![
+                drive("C:", 300, 1000, 5 << 20),
+                d,
+                drive("E:", 1100, 1863, 0),
+            ],
+            ..Extra::default()
+        };
+        let auto = Picks {
+            system_drive: Some("C:".into()),
+            ..Picks::default()
+        };
+        let t = tiles(&x, &auto);
+        assert_eq!(t.drive_rows.len(), 3);
+        let d = &t.drive_rows[1];
         assert_eq!(
-            (none.drive_sub.as_str(), none.drive_count.as_str()),
-            ("", "")
+            (d.name.as_str(), d.tag.as_str(), d.val.as_str()),
+            ("D:", "Games", "40.0 GB free")
         );
+        assert_eq!(d.detail, "of 931 GB \u{b7} 42 MB/s");
+        assert!(d.low && (d.frac - 891.0 / 931.0).abs() < 1e-4);
+        assert_eq!(t.drive_rows[0].tag, "");
+        assert_eq!(t.drive_rows[2].val, "1100 GB free");
+        // The star is on the favorite (here the Automatic one), and moves with a choice.
+        let stars = |t: &Tiles| t.drive_rows.iter().map(|r| r.star).collect::<Vec<_>>();
+        assert_eq!(stars(&t), [true, false, false]);
+        let fav = Picks {
+            drive: Some("E:".into()),
+            ..auto.clone()
+        };
+        assert_eq!(stars(&tiles(&x, &fav)), [false, false, true]);
+        // The override does not move the star: it marks the favorite, not what is shown.
+        assert_eq!(tiles(&x, &fav).drive_name, "D:");
+        // The picker: Automatic, then each drive.
+        assert_eq!(t.drive_options, ["Automatic", "C:", "D: Games", "E:"]);
+    }
+
+    #[test]
+    fn a_filled_star_goes_back_to_automatic_and_another_becomes_the_favorite() {
+        assert_eq!(after_star(true, "D:"), None);
+        assert_eq!(after_star(false, "D:"), Some("D:"));
+        let drives = vec![drive("C:", 1, 2, 0), drive("D:", 1, 2, 0)];
+        assert_eq!(drive_choice(&drives, 1).as_deref(), Some("D:"));
+        assert_eq!(drive_choice(&drives, 5), None);
+        let card = |n: &str| Gpu {
+            name: n.into(),
+            ..Gpu::default()
+        };
+        let gpus = vec![card("Twin"), card("Other"), card("Twin")];
+        assert_eq!(card_choice(&gpus, 2), Some(("Twin".to_owned(), 1)));
+        assert_eq!(card_choice(&gpus, 1), Some(("Other".to_owned(), 0)));
+        assert_eq!(card_choice(&gpus, 9), None);
     }
 
     #[test]
     fn the_stress_drives_have_the_longest_figures() {
-        let t = tiles(&Extra::stress(1));
+        let t = tiles(&Extra::stress(1), &Picks::default());
         assert_eq!(t.drive_key, "Drive W: free");
         assert_eq!(
             (t.drive_big.as_str(), t.drive_sub.as_str()),
             ("999 GB", "999 MB/s")
         );
-        assert_eq!(t.drive_count, "");
-        let t = tiles(&Extra::stress(26));
+        assert!(!t.drive_more);
+        let t = tiles(&Extra::stress(25), &Picks::default());
         assert_eq!(t.drive_key, "Drive W: free");
-        assert_eq!(t.drive_count, "1 of 26");
+        assert!(t.drive_more);
+        assert_eq!(t.drive_rows.len(), 25);
+        // Asking for more than 25 is capped, and there is never a C: to take the tile.
+        assert_eq!(Extra::stress(99).drives.len(), 25);
+        assert!(Extra::stress(99).drives.iter().all(|d| d.name != "C:"));
         assert_eq!(Extra::stress(0).drives.len(), 1);
     }
 
@@ -1992,25 +2402,26 @@ mod tests {
 
     #[test]
     fn a_tall_work_area_shows_everything() {
-        let l = fit(1000.0, false);
+        let l = fit(1000.0, Bottom::all(false));
         assert_eq!((l.rows, l.shrink, l.height()), (4, 0.0, 580.0));
-        assert_eq!(fit(580.0, false).rows, 4);
-        assert_eq!(fit(1000.0, true).rows, 3);
-        assert_eq!(fit(580.0, true).height(), 580.0);
+        assert_eq!(fit(580.0, Bottom::all(false)).rows, 4);
+        assert_eq!(fit(1000.0, Bottom::all(true)).rows, 3);
+        assert_eq!(fit(580.0, Bottom::all(true)).height(), 580.0);
     }
 
     #[test]
     fn a_short_work_area_gives_up_rows_and_keeps_the_footer() {
         // One row less frees 53 px.
-        let l = fit(560.0, false);
+        let l = fit(560.0, Bottom::all(false));
         assert_eq!((l.rows, l.height()), (3, 527.0));
-        let l = fit(500.0, false);
+        let l = fit(500.0, Bottom::all(false));
         assert_eq!((l.rows, l.height()), (2, 474.0));
-        let l = fit(400.0, false);
+        let l = fit(400.0, Bottom::all(false));
         assert_eq!((l.rows, l.height()), (2, 474.0), "two rows always stay");
         for h in (300..900).map(|h| h as f32) {
-            let l = fit(h, h as i32 % 2 == 0);
-            assert!(l.rows >= MIN_ROWS && l.rows <= ROWS_FULL);
+            let bottom = Bottom::all(h as i32 % 2 == 0);
+            let l = fit(h, bottom);
+            assert!(l.rows >= MIN_ROWS && l.rows <= bottom.rows_full());
             // Either it fits, or it is at the minimum.
             assert!(l.height() <= h || l.rows == MIN_ROWS, "{h}");
         }
@@ -2018,11 +2429,85 @@ mod tests {
 
     #[test]
     fn the_battery_strip_costs_a_row() {
-        assert_eq!(fit(1000.0, true).rows, 3);
-        assert_eq!(fit(580.0, true).rows, 3);
-        assert_eq!(fit(579.0, true).rows, 2);
-        let l = fit(300.0, true);
+        assert_eq!(fit(1000.0, Bottom::all(true)).rows, 3);
+        assert_eq!(fit(580.0, Bottom::all(true)).rows, 3);
+        assert_eq!(fit(579.0, Bottom::all(true)).rows, 2);
+        let l = fit(300.0, Bottom::all(true));
         assert_eq!(l.rows, MIN_ROWS);
+    }
+
+    fn only(gpu: bool, drive: bool, net: bool, bat: bool) -> Bottom {
+        Bottom {
+            gpu,
+            drive,
+            net,
+            bat,
+        }
+    }
+
+    #[test]
+    fn hidden_tiles_give_their_room_to_the_list() {
+        // The block under the list, and how many 53 px rows fit above it.
+        let cases = [
+            (only(true, true, true, false), 83.0, 4),
+            (only(true, true, true, true), 142.0, 3),
+            (only(true, false, false, false), 83.0, 4),
+            (only(false, false, false, true), 50.0, 4),
+            (only(false, false, false, false), 0.0, 5),
+        ];
+        for (b, block, rows) in cases {
+            assert_eq!(b.block_h(), block, "{b:?}");
+            assert_eq!(b.rows_full(), rows, "{b:?}");
+            // The full height is always the same; a short screen drops rows.
+            assert_eq!(fit(1000.0, b).height(), 580.0, "{b:?}");
+        }
+        // Tiles in the row: three share it, one or none.
+        assert_eq!(only(true, true, true, false).tiles(), 3);
+        assert_eq!(only(false, true, false, true).tiles(), 1);
+        assert!(!only(false, false, false, true).row());
+        // Settings off, a PC without a battery: the strip is not there either.
+        let t = TilesShown {
+            battery: true,
+            ..TilesShown::default()
+        };
+        assert!(!Bottom::new(t, false).bat && Bottom::new(t, true).bat);
+        let t = TilesShown {
+            battery: false,
+            ..TilesShown::default()
+        };
+        assert!(!Bottom::new(t, true).bat);
+        let none = TilesShown {
+            graphics: false,
+            drive: false,
+            network: false,
+            battery: false,
+        };
+        assert_eq!(Bottom::new(none, true), only(false, false, false, false));
+    }
+
+    #[test]
+    fn the_tiles_row_shares_its_width_and_the_layout_sums_up() {
+        // The row is 358 wide with 8 between tiles: 114, 175 or 358 each.
+        let w = |n: f32| (358.0 - (n - 1.0) * 8.0) / n;
+        assert_eq!(w(3.0), 114.0);
+        assert_eq!(w(2.0), 175.0);
+        assert_eq!(w(1.0), 358.0);
+        // The bottom block ends 43 px above the bottom, the footer line is
+        // 35 px up, so a tile row never touches the footer, and with nothing
+        // below the list there are 6 px before the footer line.
+        assert_eq!(BLOCK_BOTTOM - FOOT_H, 8.0);
+        assert_eq!(LIST_TO_FOOT, 6.0);
+    }
+
+    #[test]
+    fn the_compact_footer_has_a_line_for_the_figures_and_one_for_the_battery() {
+        assert_eq!(only(true, true, true, false).compact_lines(), 1);
+        assert_eq!(only(true, true, true, true).compact_lines(), 2);
+        assert_eq!(only(false, true, false, false).compact_lines(), 1);
+        // No figures: the battery takes the first line.
+        assert_eq!(only(false, false, false, true).compact_lines(), 1);
+        // Nothing at all: the footer row is gone.
+        assert_eq!(only(false, false, false, false).compact_lines(), 0);
     }
 
     fn compact_of(snap: &Snapshot, sort: Sort, open: bool) -> Vec<AppView> {
@@ -2238,43 +2723,64 @@ mod tests {
     fn the_compact_panel_is_about_287_tall_with_the_linux_list_closed() {
         let snap = sample();
         let rows = compact_of(&snap, Sort::Memory, false);
-        let h = compact_height(&rows, false, 1000.0);
+        let h = compact_height(&rows, Bottom::all(false), 1000.0);
         assert!((h - 287.0).abs() < 0.5, "{h}");
         // The battery adds a line to the footer row.
-        assert!((compact_height(&rows, true, 1000.0) - h - 19.0).abs() < 0.01);
+        assert!((compact_height(&rows, Bottom::all(true), 1000.0) - h - 19.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn the_compact_panel_is_shorter_with_no_footer_and_the_same_with_fewer_figures() {
+        let snap = sample();
+        let rows = compact_of(&snap, Sort::Memory, false);
+        let full = compact_height(&rows, Bottom::all(false), 1000.0);
+        // Fewer figures still make one line.
+        let two = compact_height(&rows, only(true, false, true, false), 1000.0);
+        assert_eq!(two, full);
+        // No figures and no battery: the 32 px line is gone, and only that.
+        let none = compact_height(&rows, only(false, false, false, false), 1000.0);
+        assert_eq!(full - none, COMPACT_FOOT_1);
+        // Only the battery: one line, as the figures alone.
+        let bat = compact_height(&rows, only(false, false, false, true), 1000.0);
+        assert_eq!(bat, full);
+        // Figures and battery: two lines.
+        let both = compact_height(&rows, only(true, true, true, true), 1000.0);
+        assert_eq!(both - full, COMPACT_FOOT_2 - COMPACT_FOOT_1);
     }
 
     #[test]
     fn the_compact_panel_grows_with_the_linux_list_up_to_its_cap_and_the_room() {
         let snap = sample();
-        let closed = compact_height(&compact_of(&snap, Sort::Memory, false), false, 1000.0);
+        let nb = Bottom::all(false);
+        let closed = compact_height(&compact_of(&snap, Sort::Memory, false), nb, 1000.0);
         let open_rows = compact_of(&snap, Sort::Memory, true);
-        let open = compact_height(&open_rows, false, 1000.0);
+        let open = compact_height(&open_rows, nb, 1000.0);
         let n = snap.wsl.as_ref().unwrap().procs.len() as f32;
         assert!((open - closed - n * row_height(RowKind::Sub, true)).abs() < 0.01);
         // A long list stops at the cap, then scrolls.
         let mut long = open_rows.clone();
         long.extend(open_rows.iter().cloned().cycle().take(40));
-        assert_eq!(compact_height(&long, false, 1000.0), COMPACT_MAX_H);
+        assert_eq!(compact_height(&long, nb, 1000.0), COMPACT_MAX_H);
         // A short screen limits it as well, but never below two rows.
-        assert_eq!(compact_height(&long, false, 400.0), 400.0);
-        let least = compact_height(&long, false, 10.0);
+        assert_eq!(compact_height(&long, nb, 400.0), 400.0);
+        let least = compact_height(&long, nb, 10.0);
         assert!(least > 150.0 && least < 250.0, "{least}");
-        assert_eq!(compact_height(&[], false, 10.0), least);
+        assert_eq!(compact_height(&[], nb, 10.0), least);
     }
 
     #[test]
     fn each_view_has_its_own_height_and_settings_never_changes_it() {
         let snap = sample();
         let rows = compact_of(&snap, Sort::Memory, false);
-        assert_eq!(view_height(PanelView::Expanded, &[], false, 1000.0), 580.0);
-        let c = view_height(PanelView::Compact, &rows, false, 1000.0);
+        let nb = Bottom::all(false);
+        assert_eq!(view_height(PanelView::Expanded, &[], nb, 1000.0), 580.0);
+        let c = view_height(PanelView::Compact, &rows, nb, 1000.0);
         assert!((c - 287.0).abs() < 0.5);
         // The Settings sheet has a compact form for the compact panel, so there is
         // no separate height for it: the panel keeps the height of its view.
         // A short screen limits both.
-        assert_eq!(view_height(PanelView::Expanded, &[], false, 540.0), 527.0);
-        assert_eq!(view_height(PanelView::Compact, &rows, false, 250.0), 250.0);
+        assert_eq!(view_height(PanelView::Expanded, &[], nb, 540.0), 527.0);
+        assert_eq!(view_height(PanelView::Compact, &rows, nb, 250.0), 250.0);
     }
 
     #[test]
@@ -2337,6 +2843,8 @@ mod tests {
                 sort: Sort::Memory,
                 view,
                 open: open.clone(),
+                shown: TilesShown::default(),
+                picks: Picks::default(),
             };
             let (hist, extra) = (History::default(), Extra::default());
             let now = Instant::now();
@@ -2364,11 +2872,15 @@ mod tests {
     #[test]
     fn the_footer_shows_arrows_without_a_space_and_the_battery_only_when_there_is_one() {
         let x = Extra::stress(1);
-        let t = tiles(&x);
+        let t = tiles(&x, &Picks::default());
         assert_eq!(t.net_down, "\u{2193}999 KB/s");
         assert_eq!(t.net_up, "\u{2191}99.9 MB/s");
         assert!(t.battery.is_some());
-        assert!(tiles(&Extra::default()).battery.is_none());
+        assert!(
+            tiles(&Extra::default(), &Picks::default())
+                .battery
+                .is_none()
+        );
     }
 
     #[test]
@@ -2384,17 +2896,20 @@ mod tests {
             battery: Some((86, true)),
             ..Extra::default()
         };
-        let t = tiles(&x);
+        let t = tiles(&x, &Picks::default());
         assert_eq!(t.gpu_big, "Not reported");
         assert!(t.gpu_missing && t.gpu_frac == 0.0);
         let b = t.battery.unwrap();
         assert_eq!((b.big.as_str(), b.sub.as_str()), ("86%", "Plugged in"));
-        assert_eq!(tiles(&Extra::default()).battery, None);
+        assert_eq!(tiles(&Extra::default(), &Picks::default()).battery, None);
         let low = |pct, plugged| {
-            tiles(&Extra {
-                battery: Some((pct, plugged)),
-                ..Extra::default()
-            })
+            tiles(
+                &Extra {
+                    battery: Some((pct, plugged)),
+                    ..Extra::default()
+                },
+                &Picks::default(),
+            )
             .battery
             .unwrap()
             .low
@@ -2416,10 +2931,13 @@ mod tests {
     }
 
     fn gpu_tiles(gpus: Vec<Gpu>) -> Tiles {
-        tiles(&Extra {
-            gpus,
-            ..Extra::default()
-        })
+        tiles(
+            &Extra {
+                gpus,
+                ..Extra::default()
+            },
+            &Picks::default(),
+        )
     }
 
     #[test]
@@ -2484,7 +3002,133 @@ mod tests {
     }
 
     #[test]
-    fn several_cards_show_the_busiest_by_its_short_name() {
+    fn an_idle_built_in_card_never_takes_the_tile_and_a_favorite_wins() {
+        let gb = 1u64 << 30;
+        let built_in = || {
+            card(
+                "AMD Radeon(TM) Graphics",
+                Some(90.0),
+                GpuEngine::ThreeD,
+                gb / 4,
+                gb / 2,
+            )
+        };
+        let big = || {
+            card(
+                "AMD Radeon RX 7800 XT",
+                Some(2.0),
+                GpuEngine::ThreeD,
+                6 * gb,
+                16 * gb,
+            )
+        };
+        let x = Extra {
+            gpus: vec![built_in(), big()],
+            ..Extra::default()
+        };
+        // Automatic: the most video memory, even when the other is busier.
+        let t = tiles(&x, &Picks::default());
+        assert_eq!(t.gpu_head, "RX 7800 XT");
+        assert_eq!(t.gpu_big, "2%");
+        assert!(t.gpu_more);
+        assert_eq!(
+            t.gpu_options,
+            [
+                "Automatic",
+                "AMD Radeon(TM) Graphics",
+                "AMD Radeon RX 7800 XT"
+            ]
+        );
+        assert_eq!(t.gpu_pick, 0);
+        // The favorite is the built-in one, by name.
+        let fav = Picks {
+            card: Some(("AMD Radeon(TM) Graphics".into(), 0)),
+            ..Picks::default()
+        };
+        let t = tiles(&x, &fav);
+        assert_eq!(
+            (t.gpu_head.as_str(), t.gpu_big.as_str()),
+            ("Radeon Graphics", "90%")
+        );
+        assert_eq!(t.gpu_pick, 1);
+        // A favorite that is away falls back to Automatic and keeps the pick at Automatic.
+        let gone = Picks {
+            card: Some(("Gone".into(), 0)),
+            ..Picks::default()
+        };
+        let t = tiles(&x, &gone);
+        assert_eq!((t.gpu_head.as_str(), t.gpu_pick), ("RX 7800 XT", 0));
+        // The list: a line per card with the work, the figure and the memory.
+        let t = tiles(&x, &Picks::default());
+        assert_eq!(t.gpu_rows.len(), 2);
+        let (a, b) = (&t.gpu_rows[0], &t.gpu_rows[1]);
+        assert_eq!(
+            (a.name.as_str(), a.val.as_str()),
+            ("AMD Radeon(TM) Graphics", "90%")
+        );
+        assert_eq!(a.detail, "0.2 of 0.5 GB video memory");
+        assert_eq!(b.detail, "6.0 of 16 GB video memory");
+        assert_eq!((a.star, b.star), (false, true));
+        assert!(!a.low && !b.low);
+        // One card: nothing to open.
+        let one = Extra {
+            gpus: vec![big()],
+            ..Extra::default()
+        };
+        let t = tiles(&one, &Picks::default());
+        assert!(!t.gpu_more);
+        assert_eq!(t.gpu_head, "Graphics", "one card keeps the plain title");
+        // No reading from a card: "n/a" in the list.
+        let mut quiet = big();
+        quiet.busy_pct = None;
+        quiet.lead = None;
+        let rows = gpu_rows(&[quiet], None);
+        assert_eq!(rows[0].val, "n/a");
+        assert_eq!(rows[0].frac, 0.0);
+    }
+
+    #[test]
+    fn two_identical_cards_are_told_apart_by_order() {
+        let gb = 1u64 << 30;
+        let twin = |busy| {
+            card(
+                "NVIDIA GeForce RTX 3060",
+                Some(busy),
+                GpuEngine::ThreeD,
+                gb,
+                12 * gb,
+            )
+        };
+        let x = Extra {
+            gpus: vec![twin(10.0), twin(70.0)],
+            ..Extra::default()
+        };
+        let second = Picks {
+            card: Some(("NVIDIA GeForce RTX 3060".into(), 1)),
+            ..Picks::default()
+        };
+        let t = tiles(&x, &second);
+        assert_eq!(t.gpu_big, "70%");
+        assert_eq!(t.gpu_pick, 2);
+        let first = Picks {
+            card: Some(("NVIDIA GeForce RTX 3060".into(), 0)),
+            ..Picks::default()
+        };
+        assert_eq!(tiles(&x, &first).gpu_big, "10%");
+        assert_eq!(
+            t.gpu_options,
+            [
+                "Automatic",
+                "NVIDIA GeForce RTX 3060",
+                "NVIDIA GeForce RTX 3060 (2)"
+            ]
+        );
+        let stars: Vec<bool> = t.gpu_rows.iter().map(|r| r.star).collect();
+        assert_eq!(stars, [false, true]);
+    }
+
+    #[test]
+    fn several_cards_show_the_one_with_the_most_memory_by_its_short_name() {
         let gb = 1u64 << 30;
         let t = gpu_tiles(vec![
             card(

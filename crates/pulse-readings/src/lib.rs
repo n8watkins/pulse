@@ -850,13 +850,19 @@ mod tests {
             drive("E:", 500, 1000),
         ];
         let name = |d: Option<&Drive>| d.map(|d| d.name.clone());
-        assert_eq!(name(favorite_drive(&v, Some("D:"), Some("C:"))).unwrap(), "D:");
+        assert_eq!(
+            name(favorite_drive(&v, Some("D:"), Some("C:"))).unwrap(),
+            "D:"
+        );
         assert_eq!(name(favorite_drive(&v, Some("d:"), None)).unwrap(), "D:");
         // Automatic: the system drive, even when it is not C:.
         assert_eq!(name(favorite_drive(&v, None, Some("E:"))).unwrap(), "E:");
         assert_eq!(name(favorite_drive(&v, None, None)).unwrap(), "C:");
         // A favorite that is gone falls back to Automatic.
-        assert_eq!(name(favorite_drive(&v, Some("Q:"), Some("E:"))).unwrap(), "E:");
+        assert_eq!(
+            name(favorite_drive(&v, Some("Q:"), Some("E:"))).unwrap(),
+            "E:"
+        );
         // A system drive that is not listed, and no C:: the first one.
         let w = [drive("D:", 1, 2), drive("E:", 1, 2)];
         assert_eq!(name(favorite_drive(&w, None, Some("C:"))).unwrap(), "D:");
@@ -925,12 +931,12 @@ mod tests {
             card("Built in", GB),
             card("Twin", 8 * GB),
         ];
-        assert_eq!((gpu_ordinal(&v, 0), gpu_ordinal(&v, 1), gpu_ordinal(&v, 2)), (0, 0, 1));
+        assert_eq!(
+            (gpu_ordinal(&v, 0), gpu_ordinal(&v, 1), gpu_ordinal(&v, 2)),
+            (0, 0, 1)
+        );
         assert_eq!(gpu_ordinal(&v, 9), 0);
-        let idx = |g: Option<&Gpu>| {
-            v.iter()
-                .position(|x| g.is_some_and(|g| std::ptr::eq(x, g)))
-        };
+        let idx = |g: Option<&Gpu>| v.iter().position(|x| g.is_some_and(|g| std::ptr::eq(x, g)));
         assert_eq!(idx(favorite_gpu(&v, Some(("Twin", 1)))), Some(2));
         assert_eq!(idx(favorite_gpu(&v, Some(("Built in", 0)))), Some(1));
         // The second twin is gone: Automatic (the first twin, on a tie).
