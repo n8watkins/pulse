@@ -588,9 +588,11 @@ component Tile inherits Rectangle {
     }
 
     // On the value's line, at the right edge: the title above keeps all its
-    // room, and the muted word after a figure gives up 16 px (see `tag`).
+    // room. The glyph is 7 px wide in the middle of its 14 px box, so it ends
+    // 9 px from the edge, and the muted word after a figure gives up 7 px
+    // (see `tag`).
     if root.more: Path {
-        x: parent.width - 9px - 14px + 1px;
+        x: parent.width - 9px - 3.5px - 7px;
         y: 28.5px;
         width: 14px;
         height: 14px;
@@ -648,7 +650,7 @@ component Tile inherits Rectangle {
     if root.tag != "": Text {
         x: big.x + big.width + 4px;
         y: 27px;
-        width: max(0px, parent.width - 9px - self.x - (root.more ? 16px : 0px));
+        width: max(0px, parent.width - 9px - self.x - (root.more ? 7px : 0px));
         height: 19px;
         text: root.tag;
         font-family: "Inter";
