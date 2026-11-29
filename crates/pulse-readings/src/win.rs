@@ -5,7 +5,7 @@
 //! `NtQuerySystemInformation(SystemProcessInformation)` call per read.
 
 use crate::known::{Known, Probe};
-use crate::{AppRow, Snapshot, Source, group, icon, perf, wsl};
+use crate::{AppRow, Snapshot, Source, Wanted, group, icon, perf, wsl};
 use std::collections::HashMap;
 use std::time::Instant;
 use windows_sys::Win32::Foundation::FILETIME;
@@ -122,6 +122,8 @@ pub struct Windows {
     /// The last per-process figures, repeated by a read that follows too soon.
     last_pct: HashMap<(u32, u64), f32>,
     wsl: wsl::Query,
+    /// The readings in use (see [`Wanted`]).
+    wanted: Wanted,
 }
 
 impl Windows {
@@ -138,6 +140,7 @@ impl Windows {
             cpu_base: None,
             last_pct: HashMap::new(),
             wsl: wsl::Query::default(),
+            wanted: Wanted::default(),
         };
         w.cpu_pct();
         w
@@ -326,6 +329,10 @@ fn parse(buf: &[u8], base: usize) -> Vec<Proc> {
 }
 
 impl Source for Windows {
+    fn want(&mut self, wanted: Wanted) {
+        self.wanted = wanted;
+    }
+
     fn read(&mut self, with_apps: bool) -> Snapshot {
         let cpu_pct = self.cpu_pct();
         // SAFETY: zeroed plain-data structs with their size fields set.
@@ -381,7 +388,7 @@ impl Source for Windows {
         } else {
             (Vec::new(), Vec::new(), None)
         };
-        let x = self.extras.read();
+        let x = self.extras.read(self.wanted);
         let mut snap = Snapshot {
             cpu_pct,
             cores,

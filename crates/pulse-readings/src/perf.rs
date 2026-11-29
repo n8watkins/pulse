@@ -3,7 +3,7 @@
 use crate::cards::Cards;
 use crate::drives::Drives;
 use crate::net::Counters;
-use crate::{Battery, Drive, Gpu};
+use crate::{Battery, Drive, Gpu, Wanted};
 use core::ffi::c_void;
 use core::ptr::null_mut;
 use std::time::{Duration, Instant};
@@ -175,9 +175,13 @@ impl Extras {
         }
     }
 
-    pub fn read(&mut self) -> Extra {
-        let gpus = self.gpu.read();
-        let drives = self.drives.read();
+    pub fn read(&mut self, want: Wanted) -> Extra {
+        let gpus = if want.graphics {
+            self.gpu.read()
+        } else {
+            Vec::new()
+        };
+        let drives = self.drives.read(want.drive_speed);
         let (net_down_bps, net_up_bps) = self.network();
         Extra {
             gpus,
