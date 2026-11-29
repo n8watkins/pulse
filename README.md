@@ -61,10 +61,15 @@ Volumes without a letter are left out, and so is a drive whose size cannot be re
 The list and the free space are read again every 30 seconds (a volume label once, when its drive shows up), so a drive that is plugged in or removed shows up or goes away within 30 seconds, without a restart.
 The speed of each drive comes from its own `\LogicalDisk(<letter>:)\Disk Read Bytes/sec` and `Disk Write Bytes/sec` counters, read on every refresh; a drive that goes away has its counters closed.
 
-The Drive tile shows the fullest drive (the smallest share free) with its own free space and speed, titled with its letter, for example "Drive D: free".
-With several drives it adds a small "1 of 3"; the compact footer adds it too when the row still has room.
-On a PC with one drive the tile reads as before.
-"Drive D: is nearly full" (the header line and the warning color of the tray icon) shows when any drive is under 8 percent free; with several, it names the fullest.
+The Drive tile shows the favorite drive with its own free space and speed, titled with its letter, for example "Drive D: free".
+The favorite is Automatic by default: the drive Windows runs from (the `SystemDrive` variable, normally C:).
+With more than one drive, Settings has a "Drive" row that steps through Automatic and each drive, and the tile opens a list over the bottom tiles (see "Tile choices").
+The choice is saved by the drive's name (`favorite_drive`, for example `"D:"`); a favorite that is not there (the drive was removed) acts as Automatic and stays saved, so it comes back with the drive.
+A nearly full drive overrides the favorite: when any fixed drive is under 8 percent free the tile shows that drive (the fullest of them) in the warning color, and goes back to the favorite when it has room again.
+On a PC with one drive the tile reads as before and nothing on it is clickable.
+"Drive D: is nearly full" (the header line and the warning color of the tray icon) shows when one drive is under 8 percent free; with several it counts them ("2 drives are nearly full").
+With every drive above the line the header says "Running smoothly" and the compact header says nothing.
+The warning does not depend on the Drive tile: it still shows when that tile is hidden.
 Processor and memory warnings still come first.
 
 ## Graphics
@@ -84,8 +89,28 @@ Where the figures come from (Windows, `crates/pulse-readings/src/cards.rs`, the 
 - Software adapters (such as "Microsoft Basic Render Driver") are left out; the processor's integrated graphics is a card like any other.
 
 `Snapshot::gpus` lists every card and `Snapshot::gpu_pct` stays the busiest card's figure.
-With several cards the tile shows the busiest one (a tie goes to the card with more video memory, so an idle discrete card wins over idle integrated graphics) and its title is that card's short name ("RX 7800 XT" for "AMD Radeon RX 7800 XT") in place of "Graphics".
+With several cards the tile shows the favorite card and its title is that card's short name ("RX 7800 XT" for "AMD Radeon RX 7800 XT") in place of "Graphics".
+The favorite is Automatic by default: the card with the most dedicated video memory (a tie goes to the busier one, then to the first listed), so the processor's built-in graphics, which sits near 0 percent and has little memory of its own, never takes the tile from the discrete card.
+Settings has a "Graphics card" row (only with several cards) that steps through Automatic and each card.
+The choice is saved by the card's name and which of that name it is (`favorite_card`, `{"name": "AMD Radeon RX 7800 XT", "nth": 0}`; two identical cards are told apart by their order): the adapter id changes between boots, so it is never saved.
+A favorite that is not there falls back to Automatic and stays saved.
 No reading at all stays "Not reported", never 0%.
+
+## Tile choices
+
+Settings has a "Show" row with four small toggles (a chip for Graphics, a hard drive, a network and a battery; the last only on a PC with a battery).
+They are all on by default, and a settings file from before this keeps every tile (`tiles` in `settings.json`: `graphics`, `drive`, `network`, `battery`).
+In the expanded view the tiles that are shown share the row's width evenly (114 px each for three, 175 for two, the whole 358 for one); with none shown the row is gone and the apps list takes the space, and the battery strip under it goes the same way.
+In the compact footer a hidden tile's figure is left out, and with nothing shown the footer row is gone and the panel is that much shorter.
+
+With more than one drive or card, the Drive or Graphics tile is a button (a small chevron at its right says so; Tab, then Space or Enter, work too).
+It opens a small list over the bottom tiles with one line per drive (name and label, free space, a thin bar, speed) or per card (name and kind of work, busy percent, video memory), a star on each line and a close button.
+A filled star is the favorite; clicking another star makes it the favorite, clicking the filled one goes back to Automatic.
+Esc, the close button, a click anywhere else or hiding the panel closes it.
+The compact view has no list: the footer shows the favorite and the choice is made in Settings.
+
+A hidden tile's reading is skipped where that is cheap and safe (`pulse_readings::Wanted`): with Graphics hidden the card counters (both PDH queries, which expand over every process) are not read; with Drive hidden the drives' speed counters are closed.
+The drives' free space is always read (the header warns about a nearly full drive whether or not the tile is shown), and the network and battery readings are one cheap call each, kept, so the tray tooltip and the Settings row for a battery stay right.
 
 ## Coding-agent sessions in the WSL list
 
@@ -220,13 +245,14 @@ Environment hooks, for tests and screenshots:
 - `PULSE_STRESS=1` feeds worst-case tile values and very long names (app names, exe lines, Linux program labels with a count, 14 agent sessions (busy and idle, a long folder name, the home folder, none readable, two in one folder), 128 dev servers with 5-digit and several ports, the busy status line), to check that every text ends in an ellipsis or wraps and nothing is cut.
 - `PULSE_SCALE=<factor>` (1.0 to 4.0) forces the display scale: Slint draws at that factor, the window is sized and placed (12 logical px from the work-area corner) at that factor, the app icons are asked for at the scaled pixel size (36 px at 1.5) and the tray icon size follows it.
   It simulates scaling on a 100% monitor for screenshots; it is not a real scaled monitor, and per-monitor DPI changes when dragging between monitors are untested.
-- `PULSE_DRIVES=<count>` adds made-up drives after the real ones (or the sample's C:) until there are that many (taking the free letters from D: to Z:), to see several drives on a PC with one: the first one added, D: "Games", is nearly full, so the Drive tile shows it with "1 of 3" and the header warns "Drive D: is nearly full".
+- `PULSE_DRIVES=<count>` adds made-up drives after the real ones (or the sample's C:) until there are that many (taking the free letters from D: to Z:), to see several drives on a PC with one: the first one added, D: "Games", is nearly full, so the Drive tile shows it (a nearly full drive overrides the favorite) and the header warns "Drive D: is nearly full".
   With `PULSE_STRESS=1` the Drive tile instead gets that many drives with the widest figures ("Drive W: free", "999 GB", "999 MB/s").
-- `PULSE_GPUS=0|1|2` replaces the graphics readings with that many made-up cards: none (the tile says "Not reported"), one, or two (the second, busier one is the card shown, named in the title).
+- `PULSE_GPUS=0|1|2` replaces the graphics readings with that many made-up cards: none (the tile says "Not reported"), one, or two (the second one, with more video memory, is the card shown when nothing is chosen, named in the title).
   It works with `PULSE_SAMPLE=1`, with the real reader, and with `PULSE_STRESS=1`, whose cards carry the widest figures (100% on compute, a very long name, "95.9 of 96 GB"); without it the sample and the stress data have one card.
 - `PULSE_BATTERY=<percent>,<plugged 0|1>` replaces the battery reading (for example `12,0` or `80,1`), to see the Battery tile on a desktop PC.
 - `PULSE_WORK_H=<logical px>` pretends the work area is that tall, to check the panel on a short display.
-- `PULSE_OPEN=settings` starts with the Settings screen open (for screenshots).
+- `PULSE_OPEN=settings|drives|cards` starts with the Settings screen, the list of drives or the list of cards open (for screenshots; the lists need more than one drive or card, see `PULSE_DRIVES` and `PULSE_GPUS`, and the expanded view).
+- `PULSE_HIDE=graphics,drive,network,battery` (or `all`) starts with those tiles hidden, whatever `settings.json` says; it only hides.
 - `PULSE_DEMO_SHORTCUT=recording|keys|taken|failed|invalid` (with `PULSE_OPEN=settings`) shows one state of the shortcut field without any key press: `recording` (waiting for keys), `keys` (Alt and Shift held, with the "hold two" warning), `taken` (another app has it), `failed`, `invalid`.
   It registers nothing.
   The off state needs no hook: a `settings.json` with `"hotkey": ""` and `"hotkey_last": "Ctrl+Shift+F20"` shows the switch off with the combination dimmed.

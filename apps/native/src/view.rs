@@ -54,6 +54,7 @@ pub struct Bottom {
 
 impl Bottom {
     /// Everything shown (the battery strip only when there is a battery).
+    #[cfg(test)]
     pub const fn all(battery: bool) -> Self {
         Self {
             gpu: true,
