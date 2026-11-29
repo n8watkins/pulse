@@ -98,7 +98,8 @@ No reading at all stays "Not reported", never 0%.
 
 ## Tile choices
 
-Settings has a "Show" row with four small toggles (a chip for Graphics, a hard drive, a network and a battery; the last only on a PC with a battery).
+Settings has a "Show" row with four toggles (a circuit board for Graphics, a hard drive, a network and a battery; the last only on a PC with a battery).
+The expanded sheet shows them as labeled pills on a line of their own (a filled pill is on, an outlined muted one is off); the compact sheet keeps four small icon toggles.
 They are all on by default, and a settings file from before this keeps every tile (`tiles` in `settings.json`: `graphics`, `drive`, `network`, `battery`).
 In the expanded view the tiles that are shown share the row's width evenly (114 px each for three, 175 for two, the whole 358 for one); with none shown the row is gone and the apps list takes the space, and the battery strip under it goes the same way.
 In the compact footer a hidden tile's figure is left out, and with nothing shown the footer row is gone and the panel is that much shorter.
@@ -251,7 +252,7 @@ Environment hooks, for tests and screenshots:
   It works with `PULSE_SAMPLE=1`, with the real reader, and with `PULSE_STRESS=1`, whose cards carry the widest figures (100% on compute, a very long name, "95.9 of 96 GB"); without it the sample and the stress data have one card.
 - `PULSE_BATTERY=<percent>,<plugged 0|1>` replaces the battery reading (for example `12,0` or `80,1`), to see the Battery tile on a desktop PC.
 - `PULSE_WORK_H=<logical px>` pretends the work area is that tall, to check the panel on a short display.
-- `PULSE_OPEN=settings|drives|cards` starts with the Settings screen, the list of drives or the list of cards open (for screenshots; the lists need more than one drive or card, see `PULSE_DRIVES` and `PULSE_GPUS`, and the expanded view).
+- `PULSE_OPEN=settings|settings-end|drives|cards` starts with the Settings screen, Settings scrolled to its end, the list of drives or the list of cards open (for screenshots; the lists need more than one drive or card, see `PULSE_DRIVES` and `PULSE_GPUS`, and the expanded view).
 - `PULSE_HIDE=graphics,drive,network,battery` (or `all`) starts with those tiles hidden, whatever `settings.json` says; it only hides.
 - `PULSE_DEMO_SHORTCUT=recording|keys|taken|failed|invalid` (with `PULSE_OPEN=settings`) shows one state of the shortcut field without any key press: `recording` (waiting for keys), `keys` (Alt and Shift held, with the "hold two" warning), `taken` (another app has it), `failed`, `invalid`.
   It registers nothing.

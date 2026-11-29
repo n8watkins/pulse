@@ -1803,6 +1803,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             p.demo_shortcut(demo);
                         }
                     }
+                    Some(OpenHook::SettingsEnd) => {
+                        p.open_settings();
+                        // The sheet stays scrolled to its end as rows come in.
+                        p.ui.set_scroll_end(true);
+                    }
                     Some(OpenHook::Drives) => p.ui.set_list_open(1),
                     Some(OpenHook::Cards) => p.ui.set_list_open(2),
                     None => {}

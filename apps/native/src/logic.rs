@@ -177,16 +177,20 @@ pub fn parse_battery(v: &str) -> Option<(u8, bool)> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpenHook {
     Settings,
+    /// Settings, scrolled to its end.
+    SettingsEnd,
     /// The list of drives over the tiles.
     Drives,
     /// The list of graphics cards over the tiles.
     Cards,
 }
 
-/// `PULSE_OPEN=settings|drives|cards` (any case); anything else opens nothing.
+/// `PULSE_OPEN=settings|settings-end|drives|cards` (any case); anything else
+/// opens nothing.
 pub fn parse_open(v: &str) -> Option<OpenHook> {
     match v.trim().to_ascii_lowercase().as_str() {
         "settings" => Some(OpenHook::Settings),
+        "settings-end" => Some(OpenHook::SettingsEnd),
         "drives" => Some(OpenHook::Drives),
         "cards" => Some(OpenHook::Cards),
         _ => None,
@@ -240,6 +244,7 @@ mod tests {
     #[test]
     fn the_open_hook_parses() {
         assert_eq!(parse_open("settings"), Some(OpenHook::Settings));
+        assert_eq!(parse_open("Settings-End"), Some(OpenHook::SettingsEnd));
         assert_eq!(parse_open(" Drives "), Some(OpenHook::Drives));
         assert_eq!(parse_open("CARDS"), Some(OpenHook::Cards));
         for bad in ["", "1", "list", "drive"] {

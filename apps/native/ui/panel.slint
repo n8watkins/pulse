@@ -332,7 +332,29 @@ component Seg inherits Rectangle {
 // only when its content does not fit.
 component Scroll inherits Rectangle {
     in property <length> content-h;
+    // Stays scrolled to the end, also when the content grows later (the
+    // `settings-end` test hook; a reading that adds a row would otherwise
+    // leave the view short of the end).
+    in property <bool> stick-end: false;
     clip: true;
+    public function scroll-to-end() {
+        fl.content-y = min(0px, root.height - root.content-h);
+    }
+    changed stick-end => {
+        if (root.stick-end) {
+            root.scroll-to-end();
+        }
+    }
+    changed content-h => {
+        if (root.stick-end) {
+            root.scroll-to-end();
+        }
+    }
+    changed height => {
+        if (root.stick-end) {
+            root.scroll-to-end();
+        }
+    }
     fl := Flickable {
         width: root.width;
         height: root.height;
@@ -1597,6 +1619,78 @@ component ListCard inherits Rectangle {
     }
 }
 
+// One of the labeled pills of the expanded "Show" row: icon and word. On is a
+// solid filled pill (ink background, light bold text); off is an outlined,
+// muted, regular-weight pill, so the state does not rest on color alone.
+component Pill inherits Rectangle {
+    in property <image> source;
+    in property <string> text;
+    in property <bool> on;
+    in property <string> label;
+    callback toggled(bool);
+    // Sized by the bold word, so the pill does not change width when toggled.
+    width: 6px + 13px + 4px + measure.preferred-width + 6px;
+    height: 32px;
+    border-radius: 16px;
+    border-width: 1px;
+    background: root.on ? Theme.ink : (ta.has-hover ? Theme.soft : transparent);
+    border-color: root.on ? Theme.ink : Theme.track-off;
+    accessible-role: AccessibleRole.checkbox;
+    accessible-label: root.label;
+    accessible-checked: root.on;
+    accessible-action-default => {
+        root.toggled(!root.on);
+    }
+    Image {
+        x: 6px;
+        y: (parent.height - self.height) / 2;
+        width: 13px;
+        height: 13px;
+        source: root.source;
+        colorize: root.on ? Theme.bg : Theme.mute;
+    }
+
+    measure := Text {
+        visible: false;
+        text: root.text;
+        font-family: "Inter";
+        font-size: 12px;
+        font-weight: 600;
+    }
+
+    Text {
+        x: 6px + 13px + 4px;
+        height: parent.height;
+        text: root.text;
+        font-family: "Inter";
+        font-size: 12px;
+        font-weight: root.on ? 600 : 400;
+        color: root.on ? Theme.bg : Theme.mute;
+        vertical-alignment: center;
+    }
+
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") {
+                root.toggled(!root.on);
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    ta := TouchArea {
+        clicked => {
+            root.toggled(!root.on);
+        }
+    }
+
+    Ring {
+        active: fs.has-focus;
+        radius: 16px;
+    }
+}
+
 // One of the four small toggles of the "Show" row in Settings: an icon that
 // reads as pressed (colored, tinted) or not.
 component IconToggle inherits Rectangle {
@@ -1798,6 +1892,8 @@ export component PanelWindow inherits Window {
     in property <bool> sort-cpu: false;
     // The Settings screen.
     in-out property <bool> settings-open: false;
+    // Set by the app to keep Settings scrolled to its end (`PULSE_OPEN=settings-end`).
+    in property <bool> scroll-end: false;
     // The shortcut switch, the field and the line under it. `field-state`: 0 works,
     // 1 switched off (dimmed), 2 waiting for keys, 3 did not register.
     in property <bool> shortcut-on: true;
@@ -2388,6 +2484,7 @@ export component PanelWindow inherits Window {
         }
 
         sc := Scroll {
+            stick-end: root.scroll-end;
             x: 17px;
             y: 54px;
             width: root.width - 34px;
@@ -2660,16 +2757,42 @@ export component PanelWindow inherits Window {
 
                 // The bottom tiles: which ones show, and (with more than one
                 // drive or card) which one the tile shows.
-                SRow {
-                    name: "Show";
-                    note: "Tiles at the bottom.";
-                    icon: @image-url("eye.svg");
-                    ctl-w: root.has-battery ? 4 * 34px + 3 * 6px : 3 * 34px + 2 * 6px;
+                // Name on one line, the labeled pills on a second line (like
+                // the levels of the low memory alert).
+                Rectangle {
+                    height: 8px + 24px + 6px + 32px + 10px;
+                    Image {
+                        x: 0;
+                        y: 12px;
+                        width: 16px;
+                        height: 16px;
+                        source: @image-url("eye.svg");
+                        colorize: Theme.ink;
+                    }
+
+                    Text {
+                        x: 24px;
+                        y: 8px;
+                        width: parent.width - 24px;
+                        height: 24px;
+                        text: "Show";
+                        font-family: "Inter";
+                        font-size: 14px;
+                        font-weight: 600;
+                        color: Theme.ink;
+                        vertical-alignment: center;
+                    }
+
                     HorizontalLayout {
-                        spacing: 6px;
-                        alignment: end;
-                        IconToggle {
-                            source: @image-url("cpu.svg");
+                        x: 0;
+                        y: 38px;
+                        width: parent.width;
+                        height: 32px;
+                        spacing: 4px;
+                        alignment: start;
+                        Pill {
+                            source: @image-url("circuit-board.svg");
+                            text: "Graphics";
                             label: "Graphics tile";
                             on: root.tile-gpu;
                             toggled(v) => {
@@ -2677,8 +2800,9 @@ export component PanelWindow inherits Window {
                             }
                         }
 
-                        IconToggle {
+                        Pill {
                             source: @image-url("hard-drive.svg");
+                            text: "Drive";
                             label: "Drive tile";
                             on: root.tile-drive;
                             toggled(v) => {
@@ -2686,8 +2810,9 @@ export component PanelWindow inherits Window {
                             }
                         }
 
-                        IconToggle {
+                        Pill {
                             source: @image-url("network.svg");
+                            text: "Network";
                             label: "Network tile";
                             on: root.tile-net;
                             toggled(v) => {
@@ -2695,14 +2820,21 @@ export component PanelWindow inherits Window {
                             }
                         }
 
-                        if root.has-battery: IconToggle {
+                        if root.has-battery: Pill {
                             source: @image-url("battery-full.svg");
+                            text: "Battery";
                             label: "Battery tile";
                             on: root.tile-bat;
                             toggled(v) => {
                                 root.tile-toggled(3, v);
                             }
                         }
+                    }
+
+                    Rectangle {
+                        y: parent.height - 1px;
+                        height: 1px;
+                        background: Theme.line;
                     }
                 }
 
@@ -2711,6 +2843,7 @@ export component PanelWindow inherits Window {
                     icon: @image-url("hard-drive.svg");
                     ctl-w: 150px;
                     Cycle {
+                        width: 150px;
                         label: "Drive on the Drive tile";
                         options: root.drive-choices;
                         current: root.drive-pick;
@@ -2722,9 +2855,10 @@ export component PanelWindow inherits Window {
 
                 if root.gpu-more && root.tile-gpu: SRow {
                     name: "Graphics card";
-                    icon: @image-url("cpu.svg");
+                    icon: @image-url("circuit-board.svg");
                     ctl-w: 190px;
                     Cycle {
+                        width: 190px;
                         label: "Card on the Graphics tile";
                         options: root.gpu-choices;
                         current: root.gpu-pick;
@@ -2865,6 +2999,7 @@ export component PanelWindow inherits Window {
         }
 
         csc := Scroll {
+            stick-end: root.scroll-end;
             x: 14px;
             y: 43px;
             width: root.width - 28px;
@@ -3080,7 +3215,7 @@ export component PanelWindow inherits Window {
                         alignment: end;
                         IconToggle {
                             size: 30px;
-                            source: @image-url("cpu.svg");
+                            source: @image-url("circuit-board.svg");
                             label: "Graphics tile";
                             on: root.tile-gpu;
                             toggled(v) => {
@@ -3126,6 +3261,7 @@ export component PanelWindow inherits Window {
                     ctl-w: 130px;
                     ctl-h: 30px;
                     Cycle {
+                        width: 130px;
                         dense: true;
                         label: "Drive on the Drive tile";
                         options: root.drive-choices;
@@ -3138,10 +3274,11 @@ export component PanelWindow inherits Window {
 
                 if root.gpu-more && root.tile-gpu: CRow {
                     name: "Graphics card";
-                    icon: @image-url("cpu.svg");
+                    icon: @image-url("circuit-board.svg");
                     ctl-w: 170px;
                     ctl-h: 30px;
                     Cycle {
+                        width: 170px;
                         dense: true;
                         label: "Card on the Graphics tile";
                         options: root.gpu-choices;
