@@ -65,7 +65,7 @@ The Drive tile shows the favorite drive with its own free space and speed, title
 The favorite is Automatic by default: the drive Windows runs from (the `SystemDrive` variable, normally C:).
 With more than one drive, Settings has a "Drive" row that steps through Automatic and each drive, and the tile opens a list over the bottom tiles (see "Tile choices").
 The choice is saved by the drive's name (`favorite_drive`, for example `"D:"`); a favorite that is not there (the drive was removed) acts as Automatic and stays saved, so it comes back with the drive.
-A nearly full drive overrides the favorite: when any fixed drive is under 8 percent free the tile shows that drive (the fullest of them) in the warning color, and goes back to the favorite when it has room again.
+The tile always shows the favorite, also when another drive is nearly full: the header line is what reports that, and the tile takes the warning color only when the drive it shows is itself under 8 percent free.
 On a PC with one drive the tile reads as before and nothing on it is clickable.
 "Drive D: is nearly full" (the header line and the warning color of the tray icon) shows when one drive is under 8 percent free; with several it counts them ("2 drives are nearly full").
 With every drive above the line the header says "Running smoothly" and the compact header says nothing.
@@ -246,7 +246,7 @@ Environment hooks, for tests and screenshots:
 - `PULSE_STRESS=1` feeds worst-case tile values and very long names (app names, exe lines, Linux program labels with a count, 14 agent sessions (busy and idle, a long folder name, the home folder, none readable, two in one folder), 128 dev servers with 5-digit and several ports, the busy status line), to check that every text ends in an ellipsis or wraps and nothing is cut.
 - `PULSE_SCALE=<factor>` (1.0 to 4.0) forces the display scale: Slint draws at that factor, the window is sized and placed (12 logical px from the work-area corner) at that factor, the app icons are asked for at the scaled pixel size (36 px at 1.5) and the tray icon size follows it.
   It simulates scaling on a 100% monitor for screenshots; it is not a real scaled monitor, and per-monitor DPI changes when dragging between monitors are untested.
-- `PULSE_DRIVES=<count>` adds made-up drives after the real ones (or the sample's C:) until there are that many (taking the free letters from D: to Z:), to see several drives on a PC with one: the first one added, D: "Games", is nearly full, so the Drive tile shows it (a nearly full drive overrides the favorite) and the header warns "Drive D: is nearly full".
+- `PULSE_DRIVES=<count>` adds made-up drives after the real ones (or the sample's C:) until there are that many (taking the free letters from D: to Z:), to see several drives on a PC with one: the first one added, D: "Games", is nearly full, so the header warns "Drive D: is nearly full" while the Drive tile stays on the favorite.
   With `PULSE_STRESS=1` the Drive tile instead gets that many drives with the widest figures ("Drive W: free", "999 GB", "999 MB/s").
 - `PULSE_GPUS=0|1|2` replaces the graphics readings with that many made-up cards: none (the tile says "Not reported"), one, or two (the second one, with more video memory, is the card shown when nothing is chosen, named in the title).
   It works with `PULSE_SAMPLE=1`, with the real reader, and with `PULSE_STRESS=1`, whose cards carry the widest figures (100% on compute, a very long name, "95.9 of 96 GB"); without it the sample and the stress data have one card.

@@ -1385,8 +1385,10 @@ pub fn card_choice(gpus: &[Gpu], index: usize) -> Option<(String, usize)> {
 fn tiles(x: &Extra, picks: &Picks) -> Tiles {
     let chosen = picks.drive.as_deref();
     let system = picks.system_drive.as_deref();
-    let drive = pulse_readings::shown_drive(&x.drives, chosen, system, DISK_LOW);
+    // The tile always shows the favorite; a nearly full drive is the header
+    // line's to report.
     let fav_drive = pulse_readings::favorite_drive(&x.drives, chosen, system);
+    let drive = fav_drive;
     let card = shown_card(x, picks);
     let busy = card.and_then(|g| g.busy_pct);
     let drive_pick = chosen
@@ -2198,21 +2200,25 @@ mod tests {
         assert_eq!(tiles(&x, &gone).drive_name, "C:");
         assert_eq!(tiles(&x, &gone).drive_pick, 0, "the picker says Automatic");
         assert_eq!(tiles(&x, &fav).drive_pick, 3);
-        // Nearly full overrides the favorite, in the warning color, and the
-        // favorite is back as soon as there is room.
+        // A nearly full drive does not take the tile from the favorite: the
+        // header line is what warns about it.
         let mut crowded = x.clone();
         crowded.drives[1] = drive("D:", 40, 931, 21 << 20);
         let t = tiles(&crowded, &fav);
+        assert_eq!(t.drive_name, "E:");
+        assert!(!t.drive_low);
+        assert_eq!(t.drive_pick, 3);
+        // The tile takes the warning color only when the drive it shows is low.
+        let on_d = Picks {
+            drive: Some("D:".into()),
+            ..auto.clone()
+        };
+        let t = tiles(&crowded, &on_d);
         assert_eq!(t.drive_key, "Drive D: free");
         assert_eq!(t.drive_big, "40.0 GB");
         assert_eq!(t.drive_sub, "42 MB/s");
         assert!(t.drive_low);
         assert!((t.drive_frac - 891.0 / 931.0).abs() < 1e-4);
-        assert_eq!(tiles(&crowded, &fav).drive_pick, 3, "the choice is kept");
-        assert_eq!(tiles(&x, &fav).drive_name, "E:");
-        // With two low drives the fullest of them is shown.
-        crowded.drives[0] = drive("C:", 20, 1000, 0);
-        assert_eq!(tiles(&crowded, &fav).drive_name, "C:");
         // None read: says so, with no bar.
         let none = tiles(&Extra::default(), &Picks::default());
         assert_eq!(
@@ -2259,8 +2265,8 @@ mod tests {
             ..auto.clone()
         };
         assert_eq!(stars(&tiles(&x, &fav)), [false, false, true]);
-        // The override does not move the star: it marks the favorite, not what is shown.
-        assert_eq!(tiles(&x, &fav).drive_name, "D:");
+        // The nearly full D: takes neither the star nor the tile.
+        assert_eq!(tiles(&x, &fav).drive_name, "E:");
         // The picker: Automatic, then each drive.
         assert_eq!(t.drive_options, ["Automatic", "C:", "D: Games", "E:"]);
     }

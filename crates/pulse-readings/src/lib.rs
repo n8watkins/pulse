@@ -161,7 +161,7 @@ pub fn system_drive() -> Option<String> {
     }
 }
 
-/// The drive the tile shows when none is nearly full: the favorite when it is
+/// The drive the tile shows: the favorite when it is
 /// listed (`chosen`, by name), else the system drive (`system`), else C:, else
 /// the first listed. Names compare without regard to case.
 #[must_use]
@@ -176,20 +176,6 @@ pub fn favorite_drive<'a>(
         .or_else(|| system.and_then(find))
         .or_else(|| find("C:"))
         .or_else(|| drives.first())
-}
-
-/// The drive the tile shows: the fullest one when any is under `low_pct`
-/// percent free (it overrides the favorite, as a warning), else the favorite.
-#[must_use]
-pub fn shown_drive<'a>(
-    drives: &'a [Drive],
-    chosen: Option<&str>,
-    system: Option<&str>,
-    low_pct: u8,
-) -> Option<&'a Drive> {
-    fullest(drives)
-        .filter(|d| d.free_under(low_pct))
-        .or_else(|| favorite_drive(drives, chosen, system))
 }
 
 /// Extra made-up drives after the real ones, up to `count` drives in all
@@ -867,27 +853,6 @@ mod tests {
         let w = [drive("D:", 1, 2), drive("E:", 1, 2)];
         assert_eq!(name(favorite_drive(&w, None, Some("C:"))).unwrap(), "D:");
         assert_eq!(favorite_drive(&[], Some("D:"), Some("C:")), None);
-    }
-
-    #[test]
-    fn a_nearly_full_drive_overrides_the_favorite_until_it_has_room() {
-        let mut v = vec![
-            drive("C:", 300, 1000),
-            drive("D:", 500, 1000),
-            drive("E:", 90, 1000),
-        ];
-        let shown = |v: &[Drive]| shown_drive(v, Some("D:"), Some("C:"), 8).map(|d| d.name.clone());
-        assert_eq!(shown(&v).as_deref(), Some("D:"), "9% free is not low");
-        v[2].free = 70 * GB;
-        assert_eq!(shown(&v).as_deref(), Some("E:"));
-        // Two low drives: the fullest of them, not the favorite.
-        v[0].free = 30 * GB;
-        assert_eq!(shown(&v).as_deref(), Some("C:"));
-        // Room again: back to the favorite.
-        v[0].free = 300 * GB;
-        v[2].free = 90 * GB;
-        assert_eq!(shown(&v).as_deref(), Some("D:"));
-        assert_eq!(shown_drive(&[], None, None, 8), None);
     }
 
     #[test]
