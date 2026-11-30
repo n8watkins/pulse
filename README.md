@@ -11,6 +11,17 @@ The installer is not code signed, so Windows SmartScreen may say "Windows protec
 Pulse then sits in the system tray; click its icon or press Alt+Shift+P to open the panel.
 To remove it, use "Installed apps" in Windows Settings.
 
+## Where Pulse runs
+
+| Windows | macOS | Linux |
+|---|---|---|
+| Native (Slint), works now | Planned (Tauri version), not built yet | Planned (Tauri version), not built yet |
+
+Pulse is Windows-only today.
+On Windows the native build uses much less memory.
+For example, N8 Tray's window measured 66 MB in the current app and about 5 MB native.
+On macOS and Linux the apps use the cross-platform (Tauri) version, and new features usually reach Windows first.
+
 ## Status
 
 The panel is drawn natively with Slint (software Skia renderer), with no webview.
