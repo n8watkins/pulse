@@ -11,6 +11,16 @@ The installer is not code signed, so Windows SmartScreen may say "Windows protec
 Pulse then sits in the system tray; click its icon or press Alt+Shift+P to open the panel.
 To remove it, use "Installed apps" in Windows Settings.
 
+## Where Pulse runs
+
+| Windows | macOS | Linux |
+|---|---|---|
+| Native (Slint), works now | Not available | Not available |
+
+Windows only for now.
+Mac and Linux versions are made on request.
+Pulse is native on Windows because it uses much less memory that way: about 7 MB hidden and 12 MB open, against about 28 MB and 100 MB for the webview build it was compared with.
+
 ## Status
 
 The panel is drawn natively with Slint (software Skia renderer), with no webview.
