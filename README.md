@@ -15,9 +15,10 @@ To remove it, use "Installed apps" in Windows Settings.
 
 | Windows | macOS | Linux |
 |---|---|---|
-| Native (Slint), works now | Planned (Tauri version), not built yet | Planned (Tauri version), not built yet |
+| Native (Slint), works now | Not available | Not available |
 
-Pulse is Windows-only today.
+Windows only for now.
+Mac and Linux versions are made on request.
 On Windows the native build uses much less memory.
 For example, N8 Tray's window measured 66 MB in the current app and about 5 MB native.
 On macOS and Linux the apps use the cross-platform (Tauri) version, and new features usually reach Windows first.
