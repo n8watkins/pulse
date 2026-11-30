@@ -21,7 +21,7 @@ Windows only for now.
 Mac and Linux versions are made on request.
 On Windows the native build uses much less memory.
 For example, N8 Tray's window measured 66 MB in the current app and about 5 MB native.
-On macOS and Linux the apps use the cross-platform (Tauri) version, and new features usually reach Windows first.
+Where the owner's apps are offered on macOS and Linux, they use the cross-platform (Tauri) version, and new features usually reach Windows first.
 
 ## Status
 
