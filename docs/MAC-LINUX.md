@@ -1,5 +1,10 @@
 # Pulse on macOS and Linux
 
+**Paused (2026-11-29).**
+The owner put Pulse on macOS and Linux on hold after reading this plan: Pulse stays Windows only, and a Mac or Linux version is made when people ask for it.
+This plan is kept for that day.
+Its open choice comes first then: Tauri, as decided below, needs the whole panel written again, while the Slint panel already runs on both systems (see "Surprises" and decision 1).
+
 This is the plan for offering Pulse on macOS and Linux next to the Windows app.
 It is a plan, not the build: nothing here is done yet unless it says so.
 
