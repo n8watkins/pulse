@@ -19,9 +19,7 @@ To remove it, use "Installed apps" in Windows Settings.
 
 Windows only for now.
 Mac and Linux versions are made on request.
-On Windows the native build uses much less memory.
-For example, N8 Tray's window measured 66 MB in the current app and about 5 MB native.
-Where these apps are offered on macOS and Linux, they use the cross-platform (Tauri) version, and new features usually reach Windows first.
+Pulse is native on Windows because it uses much less memory that way: about 7 MB hidden and 12 MB open, against about 28 MB and 100 MB for the webview build it was compared with.
 
 ## Status
 
