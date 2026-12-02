@@ -3,6 +3,11 @@
 A native Windows tray app that shows live system health in a small panel.
 It lives only in the system tray: no taskbar button and no Alt+Tab entry.
 
+<p>
+  <img src="docs/media/pulse-window-dark.png" alt="The Pulse panel in the dark theme, on sample data." width="380">
+  <img src="docs/media/pulse-top-apps.gif" alt="Pulse's Top apps list switching between memory and processor, on sample data." width="380">
+</p>
+
 ## Install
 
 Download `Pulse-<version>-setup.exe` from the [latest release](https://github.com/n8watkins/pulse/releases/latest) and run it.
