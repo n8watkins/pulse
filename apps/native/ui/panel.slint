@@ -2907,9 +2907,21 @@ export component PanelWindow inherits Window {
     }
     // More opened: bring what it adds into view, never scrolling the More
     // row itself out at the top.
+    // It scrolls once the card has grown: the area cannot scroll past
+    // content that is not there yet.
     changed card-more => {
         if (root.card-more && root.card == 1) {
-            main.reveal(mem.more-top - 4px, root.card-target + 6px);
+            reveal-timer.running = true;
+        }
+    }
+    reveal-timer := Timer {
+        interval: Theme.card-motion + 30ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if (root.card-more && root.card == 1) {
+                main.reveal(mem.more-top - 4px, root.card-target + 6px);
+            }
         }
     }
     property <length> card-target: root.card == 1 ? mem.full-h : 0px;
