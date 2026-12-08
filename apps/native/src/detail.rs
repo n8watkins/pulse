@@ -336,7 +336,7 @@ pub fn memory(snap: &Snapshot, store: &Store, now: Instant, ask: MemoryAsk) -> M
                 .map_or(g.name, |a| a.name.clone());
             (
                 name,
-                format!("+{:.1} GB", gb(g.bytes)),
+                format!("+{}", view::format_bytes(g.bytes)),
                 within(g.secs),
                 String::new(),
             )
@@ -602,6 +602,11 @@ mod tests {
         assert_eq!(c.grew_name, "Google Chrome");
         assert_eq!(c.grew_val, "+2.2 GB");
         assert_eq!(c.grew_when, "in 57 min");
+        // Under 1 GB it reads in MB, as everywhere else in the panel.
+        let mut small = Store::new(start);
+        small.apps.push(0.0, &total(1000));
+        small.apps.push(60.0, &total(1150));
+        assert_eq!(memory(&s2, &small, start, ASK).grew_val, "+150 MB");
         assert_eq!(c.apps.len(), 1);
         assert_eq!(c.apps[0].value, "3.0 GB");
     }
