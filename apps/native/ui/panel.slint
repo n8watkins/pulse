@@ -355,9 +355,11 @@ component Scroll inherits Rectangle {
     public function reveal(top: length, bottom: length) {
         fl.content-y = -max(0px, min(top, bottom - root.height));
     }
-    // A short fade over the bottom edge while more content is below it, so a
-    // row cut by the edge reads as "more below" (the preview's bottom fade).
-    in property <bool> fade-end: false;
+    // A short fade over each edge that has more content beyond it, so text
+    // cut by an edge reads as "more this way", never as a half-cut line.
+    in property <bool> fade-edges: false;
+    // How far the content is scrolled down (0 at the top).
+    out property <length> offset: -fl.content-y;
     changed stick-end => {
         if (root.stick-end) {
             root.scroll-to-end();
@@ -381,7 +383,14 @@ component Scroll inherits Rectangle {
         @children
     }
 
-    if root.fade-end && fl.content-y > root.height - root.content-h + 1px: Rectangle {
+    if root.fade-edges && fl.content-y < -1px: Rectangle {
+        y: 0;
+        width: root.width;
+        height: 18px;
+        background: @linear-gradient(180deg, Theme.bg 0%, Theme.bg.with-alpha(0) 100%);
+    }
+
+    if root.fade-edges && fl.content-y > root.height - root.content-h + 1px: Rectangle {
         y: root.height - 18px;
         width: root.width;
         height: 18px;
@@ -3124,7 +3133,7 @@ export component PanelWindow inherits Window {
         width: root.width;
         height: root.list-bottom - root.tiles-bottom;
         thumb-inset: 7px;
-        fade-end: true;
+        fade-edges: true;
         content-h: root.card-h + root.head-gap + 34px + list.preferred-height;
 
         // The open card, revealed from its tile as `card-h` grows.
