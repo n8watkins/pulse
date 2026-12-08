@@ -183,16 +183,33 @@ pub enum OpenHook {
     Drives,
     /// The list of graphics cards over the tiles.
     Cards,
+    /// The Memory card, More closed or (`memory-more`) open.
+    Memory {
+        more: bool,
+    },
 }
 
-/// `PULSE_OPEN=settings|settings-end|drives|cards` (any case); anything else
-/// opens nothing.
+/// `PULSE_OPEN=settings|settings-end|drives|cards|memory|memory-more` (any
+/// case); anything else opens nothing.
 pub fn parse_open(v: &str) -> Option<OpenHook> {
     match v.trim().to_ascii_lowercase().as_str() {
         "settings" => Some(OpenHook::Settings),
         "settings-end" => Some(OpenHook::SettingsEnd),
         "drives" => Some(OpenHook::Drives),
         "cards" => Some(OpenHook::Cards),
+        "memory" => Some(OpenHook::Memory { more: false }),
+        "memory-more" => Some(OpenHook::Memory { more: true }),
+        _ => None,
+    }
+}
+
+/// `PULSE_RANGE=3m|1h|24h` (a test hook): the range an opened card starts on.
+pub fn parse_range(v: &str) -> Option<crate::history::Range> {
+    use crate::history::Range;
+    match v.trim().to_ascii_lowercase().as_str() {
+        "3m" => Some(Range::Min3),
+        "1h" => Some(Range::Hour1),
+        "24h" => Some(Range::Hour24),
         _ => None,
     }
 }
@@ -247,6 +264,16 @@ mod tests {
         assert_eq!(parse_open("Settings-End"), Some(OpenHook::SettingsEnd));
         assert_eq!(parse_open(" Drives "), Some(OpenHook::Drives));
         assert_eq!(parse_open("CARDS"), Some(OpenHook::Cards));
+        assert_eq!(parse_open("memory"), Some(OpenHook::Memory { more: false }));
+        assert_eq!(
+            parse_open("Memory-More"),
+            Some(OpenHook::Memory { more: true })
+        );
+        use crate::history::Range;
+        assert_eq!(parse_range("24h"), Some(Range::Hour24));
+        assert_eq!(parse_range(" 3M "), Some(Range::Min3));
+        assert_eq!(parse_range("1h"), Some(Range::Hour1));
+        assert_eq!(parse_range("day"), None);
         for bad in ["", "1", "list", "drive"] {
             assert_eq!(parse_open(bad), None, "{bad:?}");
         }

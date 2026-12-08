@@ -58,15 +58,6 @@ impl Range {
         }
     }
 
-    /// "in the last hour", for the growth line.
-    pub fn last(self) -> &'static str {
-        match self {
-            Range::Min3 => "in the last 3 minutes",
-            Range::Hour1 => "in the last hour",
-            Range::Hour24 => "in the last 24 hours",
-        }
-    }
-
     fn tier(self) -> TierSpec {
         TIERS[self.index()]
     }
@@ -205,6 +196,7 @@ impl Default for Series {
 impl Series {
     /// What one series takes in memory, whatever it has seen: the buckets of
     /// the three tiers (90 + 120 + 144 of 16 bytes) and the tiers themselves.
+    #[cfg(test)]
     pub const BYTES: usize = (90 + 120 + 144) * size_of::<Slot>() + size_of::<Series>();
 
     /// Adds a reading taken `t` seconds after the store started.
@@ -221,6 +213,7 @@ impl Series {
     }
 
     /// The heap and inline bytes this series holds now.
+    #[cfg(test)]
     pub fn bytes(&self) -> usize {
         size_of::<Self>()
             + self
@@ -351,6 +344,7 @@ impl AppHistory {
     }
 
     /// The bytes held now, inline and on the heap.
+    #[cfg(test)]
     pub fn bytes(&self) -> usize {
         size_of::<Self>()
             + self.scans.capacity() * size_of::<(f64, Vec<(u32, u32)>)>()
@@ -373,6 +367,9 @@ impl AppHistory {
 #[derive(Clone, Debug)]
 pub struct Store {
     start: Instant,
+    /// Seconds already in the store at `start` (only the sample's made-up
+    /// day has any).
+    offset: f64,
     /// Memory in use, GB (1024 based, as the panel shows it).
     pub mem: Series,
     /// Processor use, percent.
@@ -384,21 +381,72 @@ pub struct Store {
 /// full hour of program scans (61 of 32 programs, 8 bytes each, about
 /// 16 KB) and the newest scan's 32 names. A test proves it after two
 /// simulated days of readings and program churn.
+#[cfg(test)]
 pub const BUDGET: usize = 40 * 1024;
 
 impl Store {
     pub fn new(start: Instant) -> Self {
         Self {
             start,
+            offset: 0.0,
             mem: Series::default(),
             cpu: Series::default(),
             apps: AppHistory::default(),
         }
     }
 
+    /// For the sample readings (`PULSE_SAMPLE=1`): a made-up full day before
+    /// `start`, so every range of a sample panel is drawn whole, the same on
+    /// every run. Memory climbs from about 9 to 13.8 GB of 32 over the day,
+    /// with a steeper climb in the last hour; Chrome grows in the scans.
+    #[allow(clippy::cast_possible_truncation)]
+    pub fn sample(start: Instant) -> Self {
+        let mut s = Self::new(start);
+        let day = Range::Hour24.span().as_secs_f64();
+        s.offset = day;
+        let mut seed = 7u32;
+        let mut rnd = || {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            f64::from((seed >> 16) & 0x7fff) / 32_768.0 - 0.5
+        };
+        let mut t = 0.0;
+        while t < day {
+            let f = t / day;
+            let base = if f < 0.3 {
+                9.0
+            } else if f < 0.96 {
+                9.0 + 3.6 * ((f - 0.3) / 0.66)
+            } else {
+                12.6 + 1.2 * ((f - 0.96) / 0.04)
+            };
+            let step = if day - t > 3_600.0 { 30.0 } else { 2.0 };
+            s.mem.push(t, (base + 0.25 * rnd()) as f32);
+            s.cpu.push(t, (22.0 + 30.0 * rnd().abs()) as f32);
+            t += step;
+        }
+        for m in 0..=60u64 {
+            #[allow(clippy::cast_precision_loss)]
+            let at = day - 3_600.0 + m as f64 * 60.0;
+            let chrome = 1_400 + if m < 20 { 0 } else { (m - 20) * 22 };
+            let list = [
+                ("vmmemWSL", "WSL (Linux)", 3_400),
+                ("chrome.exe", "chrome", chrome),
+                ("Code.exe", "Code", 1_300),
+                ("Discord.exe", "Discord", 622),
+            ]
+            .map(|(exe, name, mb)| pulse_readings::AppTotal {
+                exe: exe.into(),
+                name: name.into(),
+                mem_bytes: mb << 20,
+            });
+            s.apps.push(at, &list);
+        }
+        s
+    }
+
     /// Seconds from the start to `at`.
     pub fn t(&self, at: Instant) -> f64 {
-        at.saturating_duration_since(self.start).as_secs_f64()
+        self.offset + at.saturating_duration_since(self.start).as_secs_f64()
     }
 
     /// Adds one reading taken at `at`.
@@ -409,11 +457,7 @@ impl Store {
         self.cpu.push(t, snap.cpu_pct);
     }
 
-    /// How long the store has been filling at `now`.
-    pub fn age(&self, now: Instant) -> Duration {
-        now.saturating_duration_since(self.start)
-    }
-
+    #[cfg(test)]
     pub fn bytes(&self) -> usize {
         size_of::<Self>() - 2 * size_of::<Series>() - size_of::<AppHistory>()
             + self.mem.bytes()
@@ -448,7 +492,7 @@ mod tests {
             s.push(f64::from(i) * 2.0, (i % 97) as f32);
         }
         assert_eq!(s.bytes(), before);
-        assert!(Series::BYTES < 6 * 1024, "{}", Series::BYTES);
+        assert!(s.bytes() < 6 * 1024, "{}", s.bytes());
     }
 
     #[test]
@@ -580,6 +624,27 @@ mod tests {
         assert_eq!(store.apps.scans.len(), APP_SCANS);
         assert_eq!(store.apps.names.len(), pulse_readings::APP_TOTALS);
         println!("store after two days: {bytes} bytes (budget {BUDGET})");
+    }
+
+    #[test]
+    fn the_sample_day_fills_every_range_and_names_a_grower() {
+        let start = Instant::now();
+        let s = Store::sample(start);
+        let t = s.t(start);
+        assert!((t - 86_400.0).abs() < 1e-9);
+        // Every bucket but the newest, which the first real reading fills.
+        assert_eq!(s.mem.points(Range::Hour24, t).len(), 143);
+        assert_eq!(s.mem.points(Range::Hour1, t).len(), 119);
+        assert_eq!(s.mem.points(Range::Min3, t).len(), 89);
+        let g = s.apps.grew_most().expect("chrome grew");
+        assert_eq!((g.exe.as_str(), g.secs), ("chrome.exe", 40 * 60));
+        assert_eq!(g.bytes, 880 << 20);
+        // Twice the same: the pictures are the same on every run.
+        let again = Store::sample(start);
+        assert_eq!(
+            again.mem.points(Range::Hour1, t),
+            s.mem.points(Range::Hour1, t)
+        );
     }
 
     #[test]

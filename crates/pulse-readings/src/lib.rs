@@ -780,7 +780,7 @@ impl Source for Sample {
         self.totals += 1;
         let grow = u64::from(self.totals.min(60)) * 15 * MB;
         let mut v: Vec<AppTotal> = [
-            ("chrome.exe", "Google Chrome", 1500 * MB + grow),
+            ("chrome.exe", "Google Chrome", 2280 * MB + grow),
             ("Code.exe", "Visual Studio Code", 1300 * MB),
             ("vmmemWSL", "WSL (Linux)", 3 * GB + 400 * MB),
             ("Discord.exe", "Discord", 622 * MB),

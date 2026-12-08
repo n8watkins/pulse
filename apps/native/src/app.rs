@@ -2,11 +2,13 @@
 //! reader thread and test hooks.
 
 use crate::alert::{self, Alert, Rules};
+use crate::detail::{self, Card};
+use crate::history::{Range, Store};
 use crate::logic::{self, ClickAction, OpenHook, Pending, PendingAction, Throttle, Toggle};
 use crate::notice;
 use crate::record::{self, Mods, Pressed, Step};
 use crate::tray;
-use crate::view::{self, Bottom, Dot, Fold, History, ListRow, Picks, RowKind};
+use crate::view::{self, AppView, Bottom, Dot, Fold, History, ListRow, Picks, RowKind};
 use crate::win::{self, Hwnd};
 use pulse_platform::hotkey::{Combo, Listener};
 use pulse_platform::{Appearance, PanelView, Settings, Sort, autostart, single};
@@ -46,9 +48,11 @@ struct Config {
     show: bool,
     theme: i32,
     selftest_report: Option<String>,
-    /// PULSE_OPEN=settings|drives|cards: start with the Settings screen, the
-    /// list of drives or the list of cards open.
+    /// PULSE_OPEN=settings|drives|cards|memory|memory-more: start with the
+    /// Settings screen, the list of drives or of cards, or the Memory card open.
     open: Option<OpenHook>,
+    /// PULSE_RANGE=3m|1h|24h: the range a card opens on (1 hour otherwise).
+    range: Option<Range>,
     /// PULSE_HIDE=graphics,drive,network,battery (or all): start with those
     /// tiles hidden, whatever the settings file says.
     hide: Option<String>,
@@ -84,6 +88,9 @@ impl Config {
             open: std::env::var("PULSE_OPEN")
                 .ok()
                 .and_then(|v| logic::parse_open(&v)),
+            range: std::env::var("PULSE_RANGE")
+                .ok()
+                .and_then(|v| logic::parse_range(&v)),
             hide: std::env::var("PULSE_HIDE").ok().filter(|v| !v.is_empty()),
             view: std::env::var("PULSE_VIEW")
                 .ok()
@@ -287,6 +294,16 @@ struct Panel {
     tray: RefCell<Option<TrayState>>,
     /// At mouse-down on the tray icon: the panel counted as open.
     click_was_open: Cell<bool>,
+    /// The history behind the cards' charts, fed by the reader thread.
+    store: Arc<Mutex<Store>>,
+    /// The open card, its range and whether its More is open.
+    card: Cell<Option<Card>>,
+    range: Cell<Range>,
+    more: Cell<bool>,
+    /// The range every card opens on.
+    first_range: Range,
+    /// The Memory card's programs under More.
+    mem_apps: Rc<VecModel<AppItem>>,
 }
 
 /// A second start or `--quit` that arrived before the window existed.
@@ -401,7 +418,13 @@ impl Panel {
         let has_battery = l.extra.battery.is_some();
         let bottom = Bottom::new(mode.shown, has_battery);
         self.reading_at.set(l.at);
+        let card = self.card_view(&l.snap, mode.view == PanelView::Compact);
         drop(guard);
+        if let Some((data, apps)) = card {
+            self.ui.set_mem_card(data);
+            let items: Vec<AppItem> = apps.into_iter().map(|a| self.app_item(a)).collect();
+            fill(&self.mem_apps, items.into_iter());
+        }
         let ui = &self.ui;
         // The view, the Linux list and the tiles that are shown set the
         // height; the window follows (the panel grows or shrinks upward from
@@ -475,49 +498,7 @@ impl Panel {
             ui.set_bat_frac(b.frac);
             ui.set_bat_low(b.low);
         }
-        let rows: Vec<AppItem> = v
-            .apps
-            .into_iter()
-            .map(|a| {
-                let icon = a.path.as_deref().and_then(|p| self.icons.get(p));
-                AppItem {
-                    kind: match a.kind {
-                        RowKind::App => 0,
-                        RowKind::Wsl => 1,
-                        RowKind::Sub => 2,
-                        RowKind::Reading => 3,
-                    },
-                    group: a.group.into(),
-                    fold: match a.fold {
-                        Fold::None => 0,
-                        Fold::Closed => 1,
-                        Fold::Open => 2,
-                    },
-                    has_icon: icon.is_some(),
-                    icon: icon.unwrap_or_default(),
-                    letter: SharedString::from(a.letter),
-                    color: slint::Color::from_rgb_u8(a.rgb[0], a.rgb[1], a.rgb[2]),
-                    name: a.name.into(),
-                    detail: a.detail.into(),
-                    value: a.value.into(),
-                    frac: a.frac,
-                    agent: a.agent,
-                    count: a.count.into(),
-                    state: match a.dot {
-                        Dot::None => 0,
-                        Dot::Idle => 1,
-                        Dot::Busy => 2,
-                    },
-                    age: a.age.into(),
-                    port: a.port.into(),
-                    group_end: a.group_end,
-                    has_mark: a.mark.is_some(),
-                    mark_path: a.mark.map(|m| m.path).unwrap_or_default().into(),
-                    mark_dark_ink: a.mark.is_some_and(|m| m.dark_ink),
-                    mark_ring: a.mark.is_some_and(|m| m.ring),
-                }
-            })
-            .collect();
+        let rows: Vec<AppItem> = v.apps.into_iter().map(|a| self.app_item(a)).collect();
         if self.model.row_count() == rows.len() {
             for (i, r) in rows.into_iter().enumerate() {
                 self.model.set_row_data(i, r);
@@ -526,6 +507,145 @@ impl Panel {
             self.model.set_vec(rows);
         }
         self.update_ago();
+    }
+
+    /// One row as the panel draws it, with its icon when it is ready.
+    fn app_item(&self, a: AppView) -> AppItem {
+        let icon = a.path.as_deref().and_then(|p| self.icons.get(p));
+        AppItem {
+            kind: match a.kind {
+                RowKind::App => 0,
+                RowKind::Wsl => 1,
+                RowKind::Sub => 2,
+                RowKind::Reading => 3,
+            },
+            group: a.group.into(),
+            fold: match a.fold {
+                Fold::None => 0,
+                Fold::Closed => 1,
+                Fold::Open => 2,
+            },
+            has_icon: icon.is_some(),
+            icon: icon.unwrap_or_default(),
+            letter: SharedString::from(a.letter),
+            color: slint::Color::from_rgb_u8(a.rgb[0], a.rgb[1], a.rgb[2]),
+            name: a.name.into(),
+            detail: a.detail.into(),
+            value: a.value.into(),
+            frac: a.frac,
+            agent: a.agent,
+            count: a.count.into(),
+            state: match a.dot {
+                Dot::None => 0,
+                Dot::Idle => 1,
+                Dot::Busy => 2,
+            },
+            age: a.age.into(),
+            port: a.port.into(),
+            group_end: a.group_end,
+            has_mark: a.mark.is_some(),
+            mark_path: a.mark.map(|m| m.path).unwrap_or_default().into(),
+            mark_dark_ink: a.mark.is_some_and(|m| m.dark_ink),
+            mark_ring: a.mark.is_some_and(|m| m.ring),
+        }
+    }
+
+    /// The open card's figures from the newest reading and the store; `None`
+    /// with no card open (nothing is built for a closed card).
+    fn card_view(&self, snap: &Snapshot, dense: bool) -> Option<(MemCardData, Vec<AppView>)> {
+        let Card::Memory = self.card.get()?;
+        let alert_level = {
+            let s = self.settings.borrow();
+            s.low_mem_alert.then_some(s.low_mem_level)
+        };
+        let ask = detail::MemoryAsk {
+            range: self.range.get(),
+            dense,
+            alert_level,
+        };
+        let m = {
+            let store = self
+                .store
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            detail::memory(snap, &store, Instant::now(), ask)
+        };
+        let data = MemCardData {
+            line: m.chart.line.into(),
+            fill: m.chart.fill.into(),
+            dash: m.chart.dash.into(),
+            alert_y: m.chart.alert_y,
+            empty: m.chart.empty,
+            started: m.chart.started.into(),
+            started2: m.chart.started2.into(),
+            scale: m.scale.into(),
+            alert: m.alert.into(),
+            ago: m.ago.into(),
+            used_frac: m.used_frac,
+            cache_frac: m.cache_frac,
+            in_use: m.in_use.into(),
+            cache: m.cache.into(),
+            free: m.free.into(),
+            avail: m.avail.into(),
+            note: m.note.into(),
+            grew_head: m.grew_head.into(),
+            grew_name: m.grew_name.into(),
+            grew_val: m.grew_val.into(),
+            grew_when: m.grew_when.into(),
+            grew_note: m.grew_note.into(),
+            more_label: m.more_label.into(),
+            counts: m.counts.into(),
+        };
+        Some((data, m.apps))
+    }
+
+    /// A tile asked for its card (`which`, see [`Card`]): open it on the
+    /// first range with More closed, or close it when it is the open one.
+    fn toggle_card(&self, which: i32) {
+        let asked = Card::from_index(which);
+        if asked.is_none() || self.card.get() == asked {
+            self.close_card();
+            return;
+        }
+        self.card.set(asked);
+        self.range.set(self.first_range);
+        self.more.set(false);
+        self.ui
+            .set_card_range(i32::try_from(self.first_range.index()).unwrap_or(1));
+        self.ui.set_card_more(false);
+        self.ui.set_list_open(0);
+        // The figures first, so the card opens at its real height.
+        self.apply_latest();
+        self.ui.set_card(which);
+    }
+
+    fn close_card(&self) {
+        self.card.set(None);
+        self.more.set(false);
+        self.ui.set_card(0);
+        self.ui.set_card_more(false);
+    }
+
+    fn pick_range(&self, i: i32) {
+        let r = Range::from_index(i);
+        self.range.set(r);
+        self.ui
+            .set_card_range(i32::try_from(r.index()).unwrap_or(1));
+        self.apply_latest();
+    }
+
+    fn toggle_more(&self) {
+        let open = !self.more.get();
+        self.more.set(open);
+        self.ui.set_card_more(open);
+    }
+
+    /// A card's link into Windows. Task Manager takes the focus, so a panel
+    /// that hides on blur goes away by itself.
+    fn card_link(&self, which: i32) {
+        if let Some(Card::Memory) = Card::from_index(which) {
+            win::open_program(detail::TASK_MANAGER);
+        }
     }
 
     /// What the panel shows now: the sort, the view and the Linux list.
@@ -1054,6 +1174,9 @@ impl Panel {
                 self.ui.set_list_open(0);
             } else if self.ui.get_settings_open() {
                 self.close_settings();
+            } else if self.card.get().is_some() {
+                // Then an open card.
+                self.close_card();
             } else {
                 self.hide(false);
             }
@@ -1141,6 +1264,8 @@ impl Panel {
         self.ago.stop();
         self.ui.set_list_open(0);
         self.close_settings();
+        // The panel opens again as it was before any card.
+        self.close_card();
         if from_blur {
             self.last_blur_hide.set(Some(Instant::now()));
         }
@@ -1197,6 +1322,7 @@ type CachedRows = (Vec<AppRow>, Vec<AppRow>, Option<Wsl>);
 fn spawn_reader(
     sample: bool,
     latest: Arc<Mutex<Option<Latest>>>,
+    store: Arc<Mutex<Store>>,
     shown: Arc<AtomicBool>,
     knobs: Knobs,
     forced_pct: Option<u8>,
@@ -1323,6 +1449,25 @@ fn spawn_reader(
             force_apps = false;
             let now = Instant::now();
             hist.push(&snap, now);
+            // The cards' history: a few additions per reading, shown or not.
+            // Once a minute, the cheap program scan behind "Grew most" (taken
+            // outside the lock, so the panel never waits on it).
+            let scan_due = {
+                let mut s = store
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                s.push(&snap, now);
+                let t = s.t(now);
+                s.apps.due(t).then_some(t)
+            };
+            if let Some(t) = scan_due {
+                let totals = src.app_totals();
+                store
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .apps
+                    .push(t, &totals);
+            }
             let key = tray::key_for(&snap, win::system_dpi());
             let mut extra = view::Extra::from_snapshot(&snap);
             if stress {
@@ -1468,6 +1613,14 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     ui.set_gpu_choices(ModelRc::from(gpu_choices.clone()));
 
     let latest = Arc::new(Mutex::new(None));
+    // The sample readings come with a made-up day, so every range is drawn.
+    let store = Arc::new(Mutex::new(if cfg.sample {
+        Store::sample(Instant::now())
+    } else {
+        Store::new(Instant::now())
+    }));
+    let mem_apps = Rc::new(VecModel::<AppItem>::default());
+    ui.set_mem_apps(ModelRc::from(mem_apps.clone()));
     let shown = Arc::new(AtomicBool::new(false));
     let knobs = Knobs {
         refresh: Arc::new(AtomicU8::new(settings.hidden_refresh_s)),
@@ -1478,6 +1631,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     spawn_reader(
         cfg.sample,
         latest.clone(),
+        store.clone(),
         shown.clone(),
         knobs.clone(),
         cfg.mem_pct,
@@ -1539,6 +1693,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         knobs,
         tray: RefCell::new(None),
         click_was_open: Cell::new(false),
+        store,
+        card: Cell::new(None),
+        range: Cell::new(Range::DEFAULT),
+        more: Cell::new(false),
+        first_range: cfg.range.unwrap_or(Range::DEFAULT),
+        mem_apps,
     });
     PANEL.with(|p| *p.borrow_mut() = Some(panel.clone()));
     panel.sync_settings_ui();
@@ -1616,6 +1776,16 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     panel
         .ui
         .on_shortcut_toggled(|v| with_panel(|p| p.set_shortcut_enabled(v)));
+    panel
+        .ui
+        .on_card_toggled(|i| with_panel(|p| p.toggle_card(i)));
+    panel
+        .ui
+        .on_card_range_picked(|i| with_panel(|p| p.pick_range(i)));
+    panel
+        .ui
+        .on_card_more_toggled(|| with_panel(|p| p.toggle_more()));
+    panel.ui.on_card_link(|i| with_panel(|p| p.card_link(i)));
 
     // Tray: left click toggles, right click opens the menu.
     let menu = Menu::new();
@@ -1810,6 +1980,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     Some(OpenHook::Drives) => p.ui.set_list_open(1),
                     Some(OpenHook::Cards) => p.ui.set_list_open(2),
+                    Some(OpenHook::Memory { more }) => {
+                        p.toggle_card(Card::Memory as i32);
+                        if more {
+                            p.toggle_more();
+                        }
+                    }
                     None => {}
                 }
                 if let Some(report) = selftest.clone() {

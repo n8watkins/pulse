@@ -64,6 +64,8 @@ pub struct Chart {
     pub line: String,
     pub fill: String,
     pub dash: String,
+    /// Where the dashed line is, px from the plot's top (for its label).
+    pub alert_y: f32,
     /// 0 to 1: the share of the width at the left that Pulse has not seen.
     pub empty: f32,
     /// What the empty part says ("Pulse started 12 min ago") and its second
@@ -142,7 +144,8 @@ fn chart_of(
         }
         let _ = write!(fill, "L{lx:.1} {:.1} Z ", plot.h);
     }
-    let dash = alert.map_or_else(String::new, |a| dashes(y(a), plot.w));
+    let alert_y = alert.map_or(0.0, y);
+    let dash = alert.map_or_else(String::new, |_| dashes(alert_y, plot.w));
     // The part of the range before Pulse started.
     let empty = ((span - now) / span).clamp(0.0, 1.0) as f32;
     let (started, started2) = if empty > 0.0 {
@@ -157,6 +160,7 @@ fn chart_of(
         line: line.trim_end().to_owned(),
         fill: fill.trim_end().to_owned(),
         dash,
+        alert_y,
         empty,
         started,
         started2,
@@ -181,7 +185,7 @@ pub fn since(secs: f64) -> String {
     match m {
         0 => "just now".to_owned(),
         1..=59 => format!("{m} min ago"),
-        _ if m % 60 == 0 => format!("{} h ago", m / 60),
+        _ if m.is_multiple_of(60) => format!("{} h ago", m / 60),
         _ => format!("{} h {} min ago", m / 60, m % 60),
     }
 }
@@ -202,7 +206,7 @@ pub fn thousands(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(c);
@@ -341,7 +345,7 @@ pub fn memory(snap: &Snapshot, store: &Store, now: Instant, ask: MemoryAsk) -> M
             String::new(),
             String::new(),
             String::new(),
-            "Pulse just started; growth shows after a few minutes.".to_owned(),
+            "Pulse just started: growth shows in a few minutes.".to_owned(),
         ),
         None => (
             String::new(),
@@ -448,7 +452,7 @@ mod tests {
         let nums: Vec<f32> = c
             .chart
             .line
-            .split(|ch: char| ch == 'M' || ch == 'L' || ch == ' ')
+            .split(['M', 'L', ' '])
             .filter_map(|s| s.parse().ok())
             .collect();
         let xs: Vec<f32> = nums.iter().step_by(2).copied().collect();
@@ -562,7 +566,7 @@ mod tests {
         assert_eq!(c.grew_head, "Grew most since Pulse started");
         assert_eq!(
             c.grew_note,
-            "Pulse just started; growth shows after a few minutes."
+            "Pulse just started: growth shows in a few minutes."
         );
         let total = |mb: u64| {
             vec![AppTotal {
