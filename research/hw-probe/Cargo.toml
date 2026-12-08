@@ -1,0 +1,20 @@
+[package]
+name = "hw-probe"
+description = "Research probe: can Pulse read GPU temperature (ADLX) and NVMe health without a driver or admin rights?"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Standalone: not part of the Pulse workspace.
+[workspace]
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Storage_FileSystem",
+  "Win32_System_IO",
+  "Win32_System_Ioctl",
+  "Win32_System_LibraryLoader",
+  "Win32_Security",
+  "Win32_System_Threading",
+] }
