@@ -272,32 +272,37 @@ impl Windows {
 
     /// One call for every process; returns (image name, private working set).
     fn processes(&mut self) -> Vec<Proc> {
-        let mut returned = 0u32;
-        for _ in 0..4 {
-            let bytes = self.buf.len() * 8;
-            // SAFETY: the buffer is `bytes` long and `returned` is a valid out pointer.
-            let status = unsafe {
-                NtQuerySystemInformation(
-                    SYSTEM_PROCESS_INFORMATION,
-                    self.buf.as_mut_ptr().cast(),
-                    u32::try_from(bytes).unwrap_or(u32::MAX),
-                    &mut returned,
-                )
-            };
-            if status >= 0 {
-                let bytes_ptr = self.buf.as_ptr().cast::<u8>();
-                // SAFETY: the Vec<u64> owns `bytes` initialised bytes.
-                let slice = unsafe { core::slice::from_raw_parts(bytes_ptr, bytes) };
-                return parse(slice, bytes_ptr as usize);
-            }
-            if status != STATUS_INFO_LENGTH_MISMATCH {
-                return Vec::new();
-            }
-            let want = (returned as usize + (256 << 10)).div_ceil(8);
-            self.buf.resize(want.max(self.buf.len() * 2), 0);
-        }
-        Vec::new()
+        processes_into(&mut self.buf)
     }
+}
+
+/// One `SystemProcessInformation` call into `buf` (grown when too small).
+fn processes_into(buf: &mut Vec<u64>) -> Vec<Proc> {
+    let mut returned = 0u32;
+    for _ in 0..4 {
+        let bytes = buf.len() * 8;
+        // SAFETY: the buffer is `bytes` long and `returned` is a valid out pointer.
+        let status = unsafe {
+            NtQuerySystemInformation(
+                SYSTEM_PROCESS_INFORMATION,
+                buf.as_mut_ptr().cast(),
+                u32::try_from(bytes).unwrap_or(u32::MAX),
+                &mut returned,
+            )
+        };
+        if status >= 0 {
+            let bytes_ptr = buf.as_ptr().cast::<u8>();
+            // SAFETY: the Vec<u64> owns `bytes` initialised bytes.
+            let slice = unsafe { core::slice::from_raw_parts(bytes_ptr, bytes) };
+            return parse(slice, bytes_ptr as usize);
+        }
+        if status != STATUS_INFO_LENGTH_MISMATCH {
+            return Vec::new();
+        }
+        let want = (returned as usize + (256 << 10)).div_ceil(8);
+        buf.resize(want.max(buf.len() * 2), 0);
+    }
+    Vec::new()
 }
 
 fn u32_at(b: &[u8], o: usize) -> Option<u32> {
@@ -463,7 +468,12 @@ impl Source for Windows {
     }
 
     fn app_totals(&mut self) -> Vec<crate::AppTotal> {
-        let procs = self.processes();
+        // A buffer of its own, freed when the scan is done: this runs while
+        // the panel is hidden, and the shared 1 MB buffer would otherwise
+        // stay in the trimmed working set (measured: +1.1 MB hidden).
+        let mut buf = vec![0u64; self.buf.len()];
+        let procs = processes_into(&mut buf);
+        drop(buf);
         group::totals(
             procs.into_iter().map(|p| (p.name, p.private_ws)),
             crate::APP_TOTALS,
