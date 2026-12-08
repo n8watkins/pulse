@@ -1,0 +1,98 @@
+name: Pictures and memory
+
+# Pictures of the panel and its detail cards, and its memory next to the base
+# branch's, for pull requests that change the native app. Everything runs on
+# a GitHub-hosted Windows runner (never on a person's PC): test copies with
+# their own settings folder and instance name, shown without activation.
+# The results are an artifact of the run; nothing here fails a pull request
+# for a picture, only for a script that cannot run.
+
+on:
+  pull_request:
+    paths:
+      - "apps/native/**"
+      - "crates/**"
+      - "scripts/shots.ps1"
+      - "scripts/measure.ps1"
+      - "scripts/shots-cards.json"
+      - ".github/workflows/pictures.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pictures-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  pictures:
+    name: Pictures and memory (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install the Rust toolchain from rust-toolchain.toml
+        shell: bash
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build this branch
+        shell: bash
+        run: |
+          cargo build --release --locked -p pulse-native
+          mkdir -p out/exe
+          cp target/release/pulse-native.exe out/exe/head.exe
+      - name: Build the base branch
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git worktree add ../pulse-base "origin/$BASE_REF"
+          cargo build --release --locked -p pulse-native --manifest-path ../pulse-base/Cargo.toml --target-dir target
+          cp target/release/pulse-native.exe out/exe/base.exe
+      - name: Pictures of this branch
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\shots.ps1 -Exe out\exe\head.exe -Out out\shots -CasesFile scripts\shots-cards.json
+          Remove-Item out\shots\pulse-shot-copy.exe -ErrorAction SilentlyContinue
+          Remove-Item out\shots\settings -Recurse -ErrorAction SilentlyContinue
+      - name: Memory of the base branch
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\measure.ps1 -Exe out\exe\base.exe -Out out\measure-base -IdleSeconds 45 -SettleSeconds 10 -Open memory
+      - name: Memory of this branch
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\measure.ps1 -Exe out\exe\head.exe -Out out\measure-head -IdleSeconds 45 -SettleSeconds 10 -Open memory
+      - name: Side by side
+        shell: pwsh
+        run: |
+          $rows = foreach ($side in @("base", "head")) {
+            $r = Get-Content -Raw "out\measure-$side\report.json" | ConvertFrom-Json
+            [pscustomobject]@{
+              build = $side
+              hiddenMb = $r.hidden.meanPrivateWorkingSetMb
+              hiddenNoTrimMb = $r.hiddenNoTrim.meanPrivateWorkingSetMb
+              hiddenCpuPct = $r.hidden.processorPctOfOneCore
+              openLightMb = $r.open.light.memory.meanPrivateWorkingSetMb
+              openDarkRealMb = $r.open.'dark-real'.memory.meanPrivateWorkingSetMb
+              errors = ($r.errors -join "; ")
+            }
+          }
+          $rows | Format-Table -AutoSize | Out-String -Width 200 | Write-Output
+          $rows | ConvertTo-Json | Set-Content out\memory.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pulse-pictures-and-memory
+          path: |
+            out/shots
+            out/measure-base
+            out/measure-head
+            out/memory.json
+          if-no-files-found: warn
+          retention-days: 14

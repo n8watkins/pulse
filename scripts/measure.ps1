@@ -41,7 +41,11 @@ param(
   # "expanded" or "compact": start every run in that view (PULSE_VIEW); empty leaves the default.
   [string]$View = "",
   # "0" or "1": the compact view's Linux list closed or open (PULSE_WSL_OPEN).
-  [string]$WslOpen = ""
+  [string]$WslOpen = "",
+  # What the shown runs of (c) open at start (PULSE_OPEN, for example "memory"
+  # for the Memory card); empty opens nothing. A build without that hook
+  # ignores it, so two builds can be compared with the same value.
+  [string]$Open = ""
 )
 $ErrorActionPreference = "Stop"
 $exe = (Resolve-Path $Exe).Path
@@ -104,7 +108,7 @@ function Descendants([int]$root) {
 $all_started = New-Object System.Collections.Generic.List[int]
 $runs = 0
 function Start-Shell([hashtable]$envVars) {
-  foreach ($k in @("PULSE_SAMPLE", "PULSE_SHOW", "PULSE_THEME", "PULSE_SELFTEST", "PULSE_REPORT", "PULSE_NOTRIM", "PULSE_SETTINGS_DIR", "PULSE_INSTANCE_NAME", "PULSE_AUTOSTART_NAME", "PULSE_VIEW", "PULSE_WSL_OPEN")) { Remove-Item "env:$k" -ErrorAction SilentlyContinue }
+  foreach ($k in @("PULSE_SAMPLE", "PULSE_SHOW", "PULSE_THEME", "PULSE_SELFTEST", "PULSE_REPORT", "PULSE_NOTRIM", "PULSE_SETTINGS_DIR", "PULSE_INSTANCE_NAME", "PULSE_AUTOSTART_NAME", "PULSE_VIEW", "PULSE_WSL_OPEN", "PULSE_OPEN")) { Remove-Item "env:$k" -ErrorAction SilentlyContinue }
   foreach ($k in $envVars.Keys) { Set-Item "env:$k" $envVars[$k] }
   if ($View) { $env:PULSE_VIEW = $View }
   if ($WslOpen) { $env:PULSE_WSL_OPEN = $WslOpen }
@@ -275,6 +279,7 @@ try {
     Log "open: $label"
     $vars = @{ PULSE_SHOW = "1"; PULSE_THEME = $theme }
     if ($mode -eq "sample") { $vars.PULSE_SAMPLE = "1" }
+    if ($Open) { $vars.PULSE_OPEN = $Open }
     $proc = Start-Shell $vars
     try {
       $h = Wait-Until "the visible window" { $w = Find-Window $proc.Id $true; if ($w -ne [IntPtr]::Zero) { $w } } 45
