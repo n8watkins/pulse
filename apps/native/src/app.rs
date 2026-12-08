@@ -1983,7 +1983,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     Some(OpenHook::Memory { more }) => {
                         p.toggle_card(Card::Memory as i32);
                         if more {
-                            p.toggle_more();
+                            // As a person would: once the card has opened.
+                            slint::Timer::single_shot(Duration::from_millis(400), || {
+                                with_panel(|p| p.toggle_more());
+                            });
                         }
                     }
                     None => {}
