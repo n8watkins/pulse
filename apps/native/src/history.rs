@@ -397,8 +397,8 @@ impl Store {
 
     /// For the sample readings (`PULSE_SAMPLE=1`): a made-up full day before
     /// `start`, so every range of a sample panel is drawn whole, the same on
-    /// every run. Memory climbs from about 9 to 13.8 GB of 32 over the day,
-    /// with a steeper climb in the last hour; Chrome grows in the scans.
+    /// every run. Memory climbs from about 9 to 10.5 GB of 32 over the day,
+    /// then to about 13.5 GB in the last hour; Chrome grows in the scans.
     #[allow(clippy::cast_possible_truncation)]
     pub fn sample(start: Instant) -> Self {
         let mut s = Self::new(start);
@@ -415,9 +415,10 @@ impl Store {
             let base = if f < 0.3 {
                 9.0
             } else if f < 0.96 {
-                9.0 + 3.6 * ((f - 0.3) / 0.66)
+                9.0 + 1.5 * ((f - 0.3) / 0.66)
             } else {
-                12.6 + 1.2 * ((f - 0.96) / 0.04)
+                // The last hour: a climb of about 3 GB, the kind "Grew most" names.
+                10.5 + 3.0 * ((f - 0.96) / 0.04).min(0.9) / 0.9
             };
             let step = if day - t > 3_600.0 { 30.0 } else { 2.0 };
             s.mem.push(t, (base + 0.25 * rnd()) as f32);

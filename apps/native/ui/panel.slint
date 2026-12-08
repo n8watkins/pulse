@@ -351,6 +351,13 @@ component Scroll inherits Rectangle {
     public function to-top() {
         fl.content-y = 0px;
     }
+    // Scrolls so that `bottom` (content px) is in view, but never past `top`.
+    public function reveal(top: length, bottom: length) {
+        fl.content-y = -max(0px, min(top, bottom - root.height));
+    }
+    // A short fade over the bottom edge while more content is below it, so a
+    // row cut by the edge reads as "more below" (the preview's bottom fade).
+    in property <bool> fade-end: false;
     changed stick-end => {
         if (root.stick-end) {
             root.scroll-to-end();
@@ -372,6 +379,13 @@ component Scroll inherits Rectangle {
         content-width: root.width;
         content-height: root.content-h;
         @children
+    }
+
+    if root.fade-end && fl.content-y > root.height - root.content-h + 1px: Rectangle {
+        y: root.height - 18px;
+        width: root.width;
+        height: 18px;
+        background: @linear-gradient(180deg, Theme.bg.with-alpha(0) 0%, Theme.bg 100%);
     }
 
     Rectangle {
@@ -2552,6 +2566,8 @@ component MemoryCard inherits Rectangle {
     callback more-toggled;
     // The card's whole height: the joiner and the body as it is now.
     out property <length> full-h: frame.height;
+    // Where the More row starts, from the card's top (the joiner included).
+    out property <length> more-top: 8px + more-row.y;
     property <color> cache-c: Theme.c-mem.mix(Theme.bg, 0.35);
     height: frame.height;
     frame := CardFrame {
@@ -2678,7 +2694,7 @@ component MemoryCard inherits Rectangle {
                 height: 6px;
             }
 
-            MoreRow {
+            more-row := MoreRow {
                 open: root.more-open;
                 label: root.d.more-label;
                 toggled => {
@@ -2889,6 +2905,13 @@ export component PanelWindow inherits Window {
             main.to-top();
         }
     }
+    // More opened: bring what it adds into view, never scrolling the More
+    // row itself out at the top.
+    changed card-more => {
+        if (root.card-more && root.card == 1) {
+            main.reveal(mem.more-top - 4px, root.card-target + 6px);
+        }
+    }
     property <length> card-target: root.card == 1 ? mem.full-h : 0px;
     // The card's height as drawn: it grows from its tile and the list below
     // moves with it (and with its More).
@@ -3089,6 +3112,7 @@ export component PanelWindow inherits Window {
         width: root.width;
         height: root.list-bottom - root.tiles-bottom;
         thumb-inset: 7px;
+        fade-end: true;
         content-h: root.card-h + root.head-gap + 34px + list.preferred-height;
 
         // The open card, revealed from its tile as `card-h` grows.
