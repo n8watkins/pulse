@@ -74,6 +74,56 @@ pub struct Snapshot {
     pub net_up_bps: u64,
     /// `None` when the PC has no battery.
     pub battery: Option<Battery>,
+    /// Memory beyond in use and total, for the Memory card (see [`MemDetail`]).
+    pub mem: MemDetail,
+}
+
+/// Memory figures for the Memory card, all of them readable without
+/// administrator rights. A figure the system did not give is `None`, and the
+/// card leaves it out instead of guessing. Sizes are bytes.
+///
+/// The parts of physical memory add up the way the card draws them: in use
+/// (`Snapshot::mem_used`, total minus available), cache (`standby`) and
+/// `free`, where standby plus free is the available memory.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct MemDetail {
+    /// Memory a program can have at once (free plus the standby cache).
+    pub available: u64,
+    /// Pages that hold nothing (the free and zeroed lists). Read only with
+    /// `with_apps`, since only the open panel shows it.
+    pub free: Option<u64>,
+    /// Memory promised to programs (the commit charge) and the most that can
+    /// be promised (RAM plus the page file).
+    pub committed: Option<u64>,
+    pub commit_limit: Option<u64>,
+    /// What the Memory Compression store holds in RAM. Read with the apps.
+    pub compressed: Option<u64>,
+    /// Processes and threads running. Read with the apps.
+    pub processes: Option<u32>,
+    pub threads: Option<u32>,
+}
+
+impl MemDetail {
+    /// The standby cache: available memory that is not free (files and
+    /// program pages kept in RAM in case they are needed again, given back at
+    /// once when a program asks). `None` without the free figure.
+    #[must_use]
+    pub fn standby(&self) -> Option<u64> {
+        self.free.map(|f| self.available.saturating_sub(f))
+    }
+}
+
+/// One program's memory in a cheap scan (see [`Source::app_totals`]): the
+/// processes of one executable added up, without paths or icons.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct AppTotal {
+    /// Executable name, for example "chrome.exe" (the key that ties a total
+    /// to an [`AppRow`]).
+    pub exe: String,
+    /// The built-in friendly name, else the executable's name without ".exe".
+    pub name: String,
+    /// Private working set summed over the group, as in [`AppRow::mem_bytes`].
+    pub mem_bytes: u64,
 }
 
 impl Snapshot {
@@ -540,7 +590,18 @@ pub trait Source: Send {
     fn want(&mut self, wanted: Wanted) {
         let _ = wanted;
     }
+
+    /// The memory of every program, largest first, at most [`APP_TOTALS`]:
+    /// one process scan with no paths, icons or Linux query, cheap enough to
+    /// run once a minute while the panel is hidden (for "Grew most" in the
+    /// Memory card). A source without it returns nothing.
+    fn app_totals(&mut self) -> Vec<AppTotal> {
+        Vec::new()
+    }
 }
+
+/// The most programs [`Source::app_totals`] returns.
+pub const APP_TOTALS: usize = 32;
 
 /// The reader for this machine: real figures on Windows, [`Sample`] elsewhere.
 #[must_use]
@@ -564,6 +625,8 @@ const MB: u64 = 1 << 20;
 pub struct Sample {
     tick: u32,
     cards: usize,
+    /// Calls of `app_totals` so far.
+    totals: u32,
 }
 
 impl Default for Sample {
@@ -577,7 +640,11 @@ impl Sample {
     /// Sample data with that many graphics cards (see [`sample_gpus`]).
     #[must_use]
     pub fn with_cards(cards: usize) -> Self {
-        Self { tick: 0, cards }
+        Self {
+            tick: 0,
+            cards,
+            totals: 0,
+        }
     }
 }
 
@@ -702,8 +769,50 @@ impl Source for Sample {
             battery: None,
             ..Snapshot::default()
         };
+        snap.mem = sample_mem(snap.mem_used, snap.mem_total, with_apps);
         snap.set_drives(vec![c]);
         snap
+    }
+
+    /// The sample apps by memory, Chrome growing a little with every call, so
+    /// "Grew most" has something to name.
+    fn app_totals(&mut self) -> Vec<AppTotal> {
+        self.totals += 1;
+        let grow = u64::from(self.totals.min(60)) * 15 * MB;
+        let mut v: Vec<AppTotal> = [
+            ("chrome.exe", "Google Chrome", 1500 * MB + grow),
+            ("Code.exe", "Visual Studio Code", 1300 * MB),
+            ("vmmemWSL", "WSL (Linux)", 3 * GB + 400 * MB),
+            ("Discord.exe", "Discord", 622 * MB),
+            ("obs64.exe", "OBS Studio", 410 * MB),
+            ("Spotify.exe", "Spotify", 329 * MB),
+            ("explorer.exe", "Windows Explorer", 184 * MB),
+        ]
+        .into_iter()
+        .map(|(exe, name, mem_bytes)| AppTotal {
+            exe: exe.into(),
+            name: name.into(),
+            mem_bytes,
+        })
+        .collect();
+        v.sort_by_key(|a| std::cmp::Reverse(a.mem_bytes));
+        v
+    }
+}
+
+/// The sample's memory figures: the free list, commit and the counts only
+/// with the apps, as the real reader does.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn sample_mem(used: u64, total: u64, with_apps: bool) -> MemDetail {
+    let available = total.saturating_sub(used);
+    MemDetail {
+        available,
+        free: with_apps.then(|| (available / 8).min(2 * GB + 300 * MB)),
+        committed: Some(used + 7 * GB + 600 * MB),
+        commit_limit: Some(total + 4 * GB + 800 * MB),
+        compressed: with_apps.then_some(640 * MB),
+        processes: with_apps.then_some(312),
+        threads: with_apps.then_some(4_870),
     }
 }
 

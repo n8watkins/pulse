@@ -9,6 +9,7 @@ use crate::{AppRow, Snapshot, Source, Wanted, group, icon, perf, wsl};
 use std::collections::HashMap;
 use std::time::Instant;
 use windows_sys::Win32::Foundation::FILETIME;
+use windows_sys::Win32::System::ProcessStatus::{K32GetPerformanceInfo, PERFORMANCE_INFORMATION};
 use windows_sys::Win32::System::SystemInformation::{
     GetTickCount64, GlobalMemoryStatusEx, MEMORYSTATUSEX,
 };
@@ -124,6 +125,27 @@ pub struct Windows {
     wsl: wsl::Query,
     /// The readings in use (see [`Wanted`]).
     wanted: Wanted,
+    /// The free page list counter, opened the first time the open panel asks
+    /// (`None` before that, or when the counter cannot be opened).
+    free_query: Option<Option<perf::Query>>,
+}
+
+/// The image name of the Memory Compression store's process.
+const MEM_COMPRESSION: &str = "Memory Compression";
+
+/// The counter behind [`crate::MemDetail::free`]: the free and zeroed page
+/// lists, what Task Manager's memory composition calls "Free".
+const FREE_COUNTER: &str = r"\Memory\Free & Zero Page List Bytes";
+
+/// Processes and threads from `GetPerformanceInfo`, `None` when it fails.
+fn counts() -> Option<(u32, u32)> {
+    // SAFETY: a zeroed plain-data struct with its size given.
+    unsafe {
+        let mut p: PERFORMANCE_INFORMATION = core::mem::zeroed();
+        let cb = size_of::<PERFORMANCE_INFORMATION>() as u32;
+        p.cb = cb;
+        (K32GetPerformanceInfo(&mut p, cb) != 0).then_some((p.ProcessCount, p.ThreadCount))
+    }
 }
 
 impl Windows {
@@ -141,6 +163,7 @@ impl Windows {
             last_pct: HashMap::new(),
             wsl: wsl::Query::default(),
             wanted: Wanted::default(),
+            free_query: None,
         };
         w.cpu_pct();
         w
@@ -336,24 +359,53 @@ impl Source for Windows {
     fn read(&mut self, with_apps: bool) -> Snapshot {
         let cpu_pct = self.cpu_pct();
         // SAFETY: zeroed plain-data structs with their size fields set.
-        let (mem_used, mem_total) = unsafe {
+        let (mem_used, mem_total, mut mem) = unsafe {
             let mut m: MEMORYSTATUSEX = core::mem::zeroed();
             m.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
             if GlobalMemoryStatusEx(&mut m) == 0 {
-                (0, 0)
+                (0, 0, crate::MemDetail::default())
             } else {
+                // The "page file" fields are the commit limit and what is
+                // left of it, so the commit charge is their difference.
+                let limit = m.ullTotalPageFile;
                 (
                     m.ullTotalPhys.saturating_sub(m.ullAvailPhys),
                     m.ullTotalPhys,
+                    crate::MemDetail {
+                        available: m.ullAvailPhys,
+                        committed: (limit > 0).then(|| limit.saturating_sub(m.ullAvailPageFile)),
+                        commit_limit: (limit > 0).then_some(limit),
+                        ..crate::MemDetail::default()
+                    },
                 )
             }
         };
+        if with_apps {
+            // Only the open panel shows these: a hidden Pulse never opens the
+            // counter or asks for the counts.
+            let q = self
+                .free_query
+                .get_or_insert_with(|| perf::Query::new(&[FREE_COUNTER]));
+            mem.free = q
+                .as_ref()
+                .filter(|q| q.collect())
+                .and_then(|q| q.value(0))
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .map(|v| v as u64);
+            if let Some((p, t)) = counts() {
+                (mem.processes, mem.threads) = (Some(p), Some(t));
+            }
+        }
         let cores = self.cores;
         // SAFETY: no arguments.
         let uptime_s = unsafe { GetTickCount64() } / 1000;
         let (apps, apps_by_cpu, wsl) = if with_apps {
             self.known.begin_read();
             let procs = self.processes();
+            mem.compressed = procs
+                .iter()
+                .find(|p| p.name.eq_ignore_ascii_case(MEM_COMPRESSION))
+                .map(|p| p.private_ws);
             let shares = self.cpu_shares(&procs);
             let groups = group::group(
                 procs
@@ -403,10 +455,19 @@ impl Source for Windows {
             net_down_bps: x.net_down_bps,
             net_up_bps: x.net_up_bps,
             battery: x.battery,
+            mem,
             ..Snapshot::default()
         };
         snap.set_drives(x.drives);
         snap
+    }
+
+    fn app_totals(&mut self) -> Vec<crate::AppTotal> {
+        let procs = self.processes();
+        group::totals(
+            procs.into_iter().map(|p| (p.name, p.private_ws)),
+            crate::APP_TOTALS,
+        )
     }
 }
 
@@ -424,6 +485,33 @@ mod tests {
             println!("skipped {test}: set PULSE_LIVE_TESTS=1 to run it on a real PC");
         }
         on
+    }
+
+    /// Any Windows (CI too): the Memory card's figures are read without
+    /// administrator rights, hidden reads skip the panel-only ones, and the
+    /// parts fit inside the totals.
+    #[test]
+    fn memory_detail_reads_without_admin() {
+        let mut w = Windows::new();
+        let hidden = w.read(false);
+        assert!(hidden.mem.available > 0 && hidden.mem.available <= hidden.mem_total);
+        assert_eq!((hidden.mem.free, hidden.mem.processes), (None, None));
+        let s = w.read(true);
+        let m = s.mem;
+        let free = m.free.expect("the free page list counter");
+        assert!(free <= m.available, "{m:?}");
+        assert!(m.standby().is_some());
+        let (c, l) = (m.committed.expect("commit"), m.commit_limit.expect("limit"));
+        assert!(c > 0 && c <= l, "{m:?}");
+        assert!(l >= s.mem_total, "{m:?}");
+        assert!(m.processes.is_some_and(|p| p > 10), "{m:?}");
+        assert!(
+            m.threads.is_some_and(|t| t > m.processes.unwrap_or(0)),
+            "{m:?}"
+        );
+        let t = w.app_totals();
+        assert!(!t.is_empty() && t.len() <= crate::APP_TOTALS);
+        assert!(t.windows(2).all(|p| p[0].mem_bytes >= p[1].mem_bytes));
     }
 
     #[test]
