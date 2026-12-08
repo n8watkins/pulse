@@ -449,11 +449,15 @@ component Hero inherits Rectangle {
     // hangs from it).
     in property <bool> tappable: false;
     in property <bool> open: false;
+    // The card's joiner is right under the tile (the area under the tiles is
+    // not scrolled): only then are the bottom corners square, so a tile never
+    // looks cut off from a card that has scrolled away.
+    in property <bool> joined: true;
     callback clicked;
     background: root.open ? Theme.sel : (root.tappable && tap.has-hover ? Theme.tap-hover : root.tile-bg);
     border-radius: 14px;
-    border-bottom-left-radius: root.open ? 0px : 14px;
-    border-bottom-right-radius: root.open ? 0px : 14px;
+    border-bottom-left-radius: root.open && root.joined ? 0px : 14px;
+    border-bottom-right-radius: root.open && root.joined ? 0px : 14px;
     border-width: root.outlined && !root.open ? 1px : 0px;
     border-color: Theme.line;
     height: 118px;
@@ -606,11 +610,12 @@ component MiniTile inherits Rectangle {
     // As in `Hero`.
     in property <bool> tappable: false;
     in property <bool> open: false;
+    in property <bool> joined: true;
     callback clicked;
     background: root.open ? Theme.sel : (root.tappable && tap.has-hover ? Theme.tap-hover : root.tile-bg);
     border-radius: 10px;
-    border-bottom-left-radius: root.open ? 0px : 10px;
-    border-bottom-right-radius: root.open ? 0px : 10px;
+    border-bottom-left-radius: root.open && root.joined ? 0px : 10px;
+    border-bottom-right-radius: root.open && root.joined ? 0px : 10px;
     border-width: root.outlined && !root.open ? 1px : 0px;
     border-color: Theme.line;
     height: 49px;
@@ -3087,6 +3092,7 @@ export component PanelWindow inherits Window {
         spark: Theme.c-mem;
         tappable: !root.settings-open;
         open: root.card == 1;
+        joined: main.offset < 0.5px;
         clicked => {
             root.card-toggled(1);
         }
@@ -3119,6 +3125,7 @@ export component PanelWindow inherits Window {
         spark: Theme.c-mem;
         tappable: !root.settings-open;
         open: root.card == 1;
+        joined: main.offset < 0.5px;
         clicked => {
             root.card-toggled(1);
         }
