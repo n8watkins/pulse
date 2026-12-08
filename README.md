@@ -330,3 +330,15 @@ Uninstall keeps the settings in `%APPDATA%\Pulse` unless you answer yes (a silen
 "Start with Windows" is owned by the app; the uninstaller only removes its Run value when it points into the install folder.
 
 The installer and the exe are not code signed, so Windows SmartScreen will warn ("Windows protected your PC") on first run; choose "More info", then "Run anyway".
+
+## Built with
+
+Pulse's interface is built with [Slint](https://slint.dev), used under the Slint Royalty-free Desktop, Mobile, and Web Applications License v2.0.
+See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+<a href="https://slint.dev">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/slint/MadeWithSlint-logo-dark.svg">
+    <img src="docs/media/slint/MadeWithSlint-logo-light.svg" alt="#MadeWithSlint" width="160">
+  </picture>
+</a>
