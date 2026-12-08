@@ -317,6 +317,7 @@ impl AppHistory {
 
     /// The program whose memory grew the most from its lowest point in the
     /// last hour to the newest scan, when that is at least [`GROWTH_FLOOR`].
+    /// The time is from the last scan at that low, when the climb began.
     pub fn grew_most(&self) -> Option<Grower> {
         let (now, newest) = self.scans.back()?;
         let mut best: Option<(u64, u64, usize)> = None;
@@ -327,7 +328,7 @@ impl AppHistory {
                     continue;
                 }
                 if let Some(&(_, v)) = row.iter().find(|(i, _)| *i == id)
-                    && v < low.0
+                    && v <= low.0
                 {
                     low = (v, *t);
                 }

@@ -773,7 +773,7 @@ fn wsl_icon() -> String {
     format!(r"{root}\System32\wsl.exe")
 }
 
-fn app_view(a: &AppRow, sort: Sort, wsl: Option<&Wsl>, max: f64) -> AppView {
+pub fn app_view(a: &AppRow, sort: Sort, wsl: Option<&Wsl>, max: f64) -> AppView {
     let base = a.exe.strip_suffix(".exe").unwrap_or(&a.exe);
     let wsl_row = wsl.is_some() && is_wsl(a);
     #[allow(clippy::cast_precision_loss)]
