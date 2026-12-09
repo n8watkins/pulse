@@ -73,7 +73,9 @@ The Windows call lives in `apps/native/src/notice.rs`, so another platform can s
 
 Tapping a tile opens its detail card under it: a chart over 3 minutes, 1 hour or 24 hours, rows of figures, a More row for the rest, and a link into Windows at the top right.
 The tile takes the open look (`Theme.sel`) and a joiner ties it to the card; tapping it again, Esc or hiding the panel closes the card.
-Every card opens on 1 hour with More closed, and opens whole with no scrollbar in both panels at their full height.
+Every card opens on the range chosen in Settings with More closed, and opens whole with no scrollbar in both panels at their full height.
+Settings has two rows for the cards, in both panels: "Detail cards" (a switch, on by default; off, the tiles and the compact footer figures are not buttons and open nothing, and an open card closes) and "History opens on" (3 min, 1 hour or 24 hours; 1 hour by default), saved as `detail_cards` and `history_range` (`"3m"`, `"1h"`, `"24h"`) in `settings.json`.
+A file from before them loads with the defaults.
 The open card, the "Top apps" heading and the list scroll as one area under the Processor and Memory tiles, which stay in place; the thumb sits in the side margin.
 A card opened from the bottom row (Graphics, Drives, Network) opens above that row instead, standing on its tile with the joiner under it; in the compact panel it stands on its footer figure, which is a button for it.
 It takes its room from the list above and never grows past the room left under the Processor and Memory tiles; past that its own content scrolls inside it, and when less than the "Top apps" line would be left of the list, the card takes the whole room.
@@ -378,7 +380,7 @@ Environment hooks, for tests and screenshots:
   With `PULSE_STRESS=1` the Graphics card's cards carry the widest rows: 100 °C with a 110 °C hotspot, and a built-in card sharing 15.9 GB.
 - `PULSE_NET=ethernet|wifi-off|wifi-weak|wifi-nosignal|none` reshapes the network adapters a shown panel's reading lists, to picture the Network card's cases on any PC (the sample has Ethernet plus a connected Wi-Fi at -58 dBm): `ethernet` keeps the Ethernet adapters only, `wifi-off` disconnects the Wi-Fi ones, `wifi-weak` and `wifi-nosignal` keep only the Wi-Fi ones, connected and carrying all the traffic, at -88 dBm or with no signal from Windows, and `none` lists no adapter.
   It works with the sample and with the real reader.
-- `PULSE_RANGE=3m|1h|24h` is the range a detail card opens on (1 hour otherwise).
+- `PULSE_RANGE=3m|1h|24h` is the range a detail card opens on, whatever "History opens on" in Settings says.
   With `PULSE_SAMPLE=1` the history starts with a made-up day, the same on every run, so every range is drawn whole.
 - `PULSE_HIDE=graphics,drive,network,battery` (or `all`) starts with those tiles hidden, whatever `settings.json` says; it only hides.
 - `PULSE_DEMO_SHORTCUT=recording|keys|taken|failed|invalid` (with `PULSE_OPEN=settings`) shows one state of the shortcut field without any key press: `recording` (waiting for keys), `keys` (Alt and Shift held, with the "hold two" warning), `taken` (another app has it), `failed`, `invalid`.

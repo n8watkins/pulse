@@ -74,5 +74,15 @@
   { "name": "network-stress-expanded-light", "env": { "PULSE_SAMPLE": "1", "PULSE_STRESS": "1", "PULSE_THEME": "light", "PULSE_VIEW": "expanded", "PULSE_OPEN": "network" } },
   { "name": "network-stress-compact-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_STRESS": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "compact", "PULSE_OPEN": "network" } },
   { "name": "network-real-expanded-dark", "env": { "PULSE_THEME": "dark", "PULSE_VIEW": "expanded", "PULSE_OPEN": "network" } },
-  { "name": "network-real-compact-light", "env": { "PULSE_THEME": "light", "PULSE_VIEW": "compact", "PULSE_OPEN": "network" } }
+  { "name": "network-real-compact-light", "env": { "PULSE_THEME": "light", "PULSE_VIEW": "compact", "PULSE_OPEN": "network" } },
+  { "name": "settings-end-expanded-light", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "light", "PULSE_VIEW": "expanded", "PULSE_OPEN": "settings-end" } },
+  { "name": "settings-end-expanded-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "expanded", "PULSE_OPEN": "settings-end" } },
+  { "name": "settings-end-compact-light", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "light", "PULSE_VIEW": "compact", "PULSE_OPEN": "settings-end" } },
+  { "name": "settings-end-compact-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "compact", "PULSE_OPEN": "settings-end" } },
+  { "name": "settings-cards-off-expanded-dark", "settings": { "detail_cards": false, "history_range": "24h" }, "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "expanded", "PULSE_OPEN": "settings-end" } },
+  { "name": "settings-cards-off-compact-light", "settings": { "detail_cards": false, "history_range": "3m" }, "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "light", "PULSE_VIEW": "compact", "PULSE_OPEN": "settings-end" } },
+  { "name": "cards-off-memory-expanded-light", "settings": { "detail_cards": false }, "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "light", "PULSE_VIEW": "expanded", "PULSE_OPEN": "memory" } },
+  { "name": "cards-off-graphics-compact-dark", "settings": { "detail_cards": false }, "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "compact", "PULSE_OPEN": "graphics" } },
+  { "name": "history-24h-setting-memory-compact-dark", "settings": { "history_range": "24h" }, "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "compact", "PULSE_OPEN": "memory" } },
+  { "name": "history-3m-setting-network-expanded-light", "settings": { "history_range": "3m" }, "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "light", "PULSE_VIEW": "expanded", "PULSE_OPEN": "network" } }
 ]

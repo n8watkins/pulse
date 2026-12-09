@@ -63,6 +63,17 @@ impl Range {
     }
 }
 
+/// "History opens on" in Settings, as a chart range.
+impl From<pulse_platform::HistoryRange> for Range {
+    fn from(r: pulse_platform::HistoryRange) -> Self {
+        match r {
+            pulse_platform::HistoryRange::Min3 => Range::Min3,
+            pulse_platform::HistoryRange::Hour1 => Range::Hour1,
+            pulse_platform::HistoryRange::Hour24 => Range::Hour24,
+        }
+    }
+}
+
 /// One tier's shape: bucket length, bucket count, and the longest gap a
 /// chart line bridges (a hidden Pulse reads every 2 to 10 s, so a 2 s tier
 /// has empty buckets between readings; a longer gap, such as the PC
@@ -724,6 +735,14 @@ mod tests {
         assert_eq!(Range::Hour24.span(), Duration::from_secs(86_400));
         assert_eq!(Range::Hour1.span(), Duration::from_secs(3_600));
         assert_eq!(Range::Min3.span(), Duration::from_secs(180));
+        // The Settings choice maps to the same button.
+        for h in pulse_platform::HistoryRange::ALL {
+            assert_eq!(Range::from(h).index(), h.index());
+        }
+        assert_eq!(
+            Range::from(pulse_platform::Settings::default().history_range),
+            Range::DEFAULT
+        );
     }
 
     #[test]

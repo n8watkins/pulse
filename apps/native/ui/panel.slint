@@ -4331,6 +4331,14 @@ export component PanelWindow inherits Window {
     in property <int> low-mem-level: 2;
     callback low-mem-toggled(bool);
     callback low-mem-level-picked(int);
+    // "Detail cards": off, the tiles open no card (they are not buttons).
+    in property <bool> detail-cards: true;
+    callback detail-cards-toggled(bool);
+    // "History opens on": 0 3 minutes, 1 an hour, 2 a day.
+    in property <int> history-range: 1;
+    callback history-range-picked(int);
+    // Whether the tiles (and the compact footer figures) open their cards.
+    property <bool> cards-tappable: root.detail-cards && !root.settings-open;
     in property <string> version: "";
     // The updater (src/app/update_ui.rs): 0 nothing to show, 1 a newer
     // version, 2 downloading or installing, 3 failed.
@@ -4661,7 +4669,7 @@ export component PanelWindow inherits Window {
         tile-bg: Theme.soft;
         spark: Theme.c-cpu;
         outlined: true;
-        tappable: !root.settings-open;
+        tappable: root.cards-tappable;
         open: root.card == 2;
         joined: main.offset < 0.5px;
         clicked => {
@@ -4680,7 +4688,7 @@ export component PanelWindow inherits Window {
         ink: Theme.ink;
         tile-bg: Theme.soft;
         spark: Theme.c-mem;
-        tappable: !root.settings-open;
+        tappable: root.cards-tappable;
         open: root.card == 1;
         joined: main.offset < 0.5px;
         clicked => {
@@ -4700,7 +4708,7 @@ export component PanelWindow inherits Window {
         tile-bg: Theme.soft;
         spark: Theme.c-cpu;
         outlined: true;
-        tappable: !root.settings-open;
+        tappable: root.cards-tappable;
         open: root.card == 2;
         joined: main.offset < 0.5px;
         clicked => {
@@ -4719,7 +4727,7 @@ export component PanelWindow inherits Window {
         ink: Theme.ink;
         tile-bg: Theme.soft;
         spark: Theme.c-mem;
-        tappable: !root.settings-open;
+        tappable: root.cards-tappable;
         open: root.card == 1;
         joined: main.offset < 0.5px;
         clicked => {
@@ -4853,7 +4861,7 @@ export component PanelWindow inherits Window {
         bar: !root.gpu-missing;
         frac: root.gpu-frac;
         accent: Theme.c-gpu;
-        tappable: !root.settings-open;
+        tappable: root.cards-tappable;
         open: root.card == 3;
         label: "Graphics details";
         clicked => {
@@ -4872,7 +4880,7 @@ export component PanelWindow inherits Window {
         bar: !root.drive-missing;
         frac: root.drive-frac;
         accent: root.drive-low ? Theme.warn : Theme.c-drive;
-        tappable: !root.settings-open;
+        tappable: root.cards-tappable;
         open: root.card == 4;
         label: "Drives details";
         clicked => {
@@ -4889,7 +4897,7 @@ export component PanelWindow inherits Window {
         s: root.net-sub;
         bar: false;
         accent: Theme.c-net;
-        tappable: !root.settings-open;
+        tappable: root.cards-tappable;
         open: root.card == 5;
         label: "Network details";
         clicked => {
@@ -5000,7 +5008,7 @@ export component PanelWindow inherits Window {
         y: root.foot-y + 5px;
         width: gpu-fig.width + 8px;
         visible: root.compact && root.show-gpu;
-        tappable: !root.settings-open;
+        tappable: root.cards-tappable;
         open: root.card == 3;
         label: "Graphics details";
         clicked => {
@@ -5020,7 +5028,7 @@ export component PanelWindow inherits Window {
         y: root.foot-y + 5px;
         width: drive-fig.width + 8px;
         visible: root.compact && root.show-drive;
-        tappable: !root.settings-open;
+        tappable: root.cards-tappable;
         open: root.card == 4;
         label: "Drives details";
         clicked => {
@@ -5041,7 +5049,7 @@ export component PanelWindow inherits Window {
         y: root.foot-y + 5px;
         width: net-fig.width + 8px;
         visible: root.compact && root.show-net;
-        tappable: !root.settings-open;
+        tappable: root.cards-tappable;
         open: root.card == 5;
         label: "Network details";
         clicked => {
@@ -5488,6 +5496,76 @@ export component PanelWindow inherits Window {
                         picked(i) => {
                             root.refresh-picked(i);
                         }
+                    }
+                }
+
+                SRow {
+                    name: "Detail cards";
+                    icon: @image-url("panel-top.svg");
+                    note: root.detail-cards ? "Tapping a tile opens its chart and figures." : "Tiles open nothing when tapped.";
+                    PSwitch {
+                        checked: root.detail-cards;
+                        toggled(v) => {
+                            root.detail-cards-toggled(v);
+                        }
+                    }
+                }
+
+                // History opens on: the name on one line, the ranges and a
+                // note on a second (as the low memory alert's levels).
+                Rectangle {
+                    height: 36px + 34px + 8px;
+                    Image {
+                        x: 0;
+                        y: 12px;
+                        width: 16px;
+                        height: 16px;
+                        source: @image-url("clock.svg");
+                        colorize: Theme.ink;
+                    }
+
+                    Text {
+                        x: 24px;
+                        y: 8px;
+                        width: parent.width - 24px;
+                        height: 24px;
+                        horizontal-alignment: left;
+                        text: "History opens on";
+                        font-family: "Inter";
+                        font-size: 14px;
+                        font-weight: 600;
+                        color: Theme.ink;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    hist-seg := Seg {
+                        x: 24px;
+                        y: 36px;
+                        labels: ["3 min", "1 hour", "24 hours"];
+                        current: root.history-range;
+                        picked(i) => {
+                            root.history-range-picked(i);
+                        }
+                    }
+
+                    Text {
+                        x: 24px + hist-seg.width + 12px;
+                        y: 36px;
+                        width: parent.width - self.x;
+                        height: 34px;
+                        text: "Each card's chart starts here.";
+                        wrap: word-wrap;
+                        font-family: "Inter";
+                        font-size: 12.5px;
+                        color: Theme.mute;
+                        vertical-alignment: center;
+                    }
+
+                    Rectangle {
+                        y: parent.height - 1px;
+                        height: 1px;
+                        background: Theme.line;
                     }
                 }
 
@@ -6123,13 +6201,39 @@ export component PanelWindow inherits Window {
                     icon: @image-url("refresh.svg");
                     ctl-w: 124px;
                     ctl-h: 30px;
-                    line: false;
                     Seg {
                         dense: true;
                         labels: ["2 s", "5 s", "10 s"];
                         current: root.refresh;
                         picked(i) => {
                             root.refresh-picked(i);
+                        }
+                    }
+                }
+
+                CRow {
+                    name: "Detail cards";
+                    icon: @image-url("panel-top.svg");
+                    PSwitch {
+                        checked: root.detail-cards;
+                        toggled(v) => {
+                            root.detail-cards-toggled(v);
+                        }
+                    }
+                }
+
+                CRow {
+                    name: "History opens on";
+                    icon: @image-url("clock.svg");
+                    ctl-w: chist.width;
+                    ctl-h: 30px;
+                    line: false;
+                    chist := Seg {
+                        dense: true;
+                        labels: ["3 min", "1 hour", "24 hours"];
+                        current: root.history-range;
+                        picked(i) => {
+                            root.history-range-picked(i);
                         }
                     }
                 }
