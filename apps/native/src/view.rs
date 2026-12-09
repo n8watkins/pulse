@@ -144,9 +144,9 @@ const CARD_MARGIN: f32 = 12.0;
 
 /// How far down the compact panel keeps room, so that any card opens whole
 /// under its tile with no scrollbar: the tiles' bottom, the tallest card
-/// (More closed) and a margin. Later cards join the `max`.
+/// (More closed) and a margin.
 fn compact_card_room() -> f32 {
-    COMPACT_TILES_BOTTOM + detail::dense_height(detail::Card::Memory) + CARD_MARGIN
+    COMPACT_TILES_BOTTOM + detail::dense_height_max() + CARD_MARGIN
 }
 
 /// The height the compact list fills with whole rows when nothing is open,
