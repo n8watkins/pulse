@@ -323,6 +323,8 @@ Environment hooks, for tests and screenshots:
 - `PULSE_SETTINGS_DIR=<folder>` keeps `settings.json` in that folder instead of `%APPDATA%\Pulse` (test runs use it).
 - `PULSE_INSTANCE_NAME=<name>` gives a test run its own single-instance name, so it never pokes the real panel.
 - `PULSE_AUTOSTART_NAME=<name>` names the Run-key value a test run would write.
+- `PULSE_UPDATE_FEED=<address>` makes any copy check that feed for updates (2 s after start, then every 6 hours) and install from it on a click; without it only the installed `Pulse.exe` checks (see "Updates").
+  A release build accepts only `https:` feeds; a `test-updates` build also accepts `http://127.0.0.1`.
 - With any of `PULSE_SAMPLE`, `PULSE_SHOW`, `PULSE_SELFTEST`, `PULSE_MEM_PCT`, `PULSE_SETTINGS_DIR` or `PULSE_INSTANCE_NAME` set, the app does not bring the Run key in line with the setting at start.
   Neither does any exe not named `Pulse.exe` (development builds are `pulse-native.exe`).
   The check at start never takes the Run value over from another existing copy of Pulse; the Settings switch and the tray item write it for the running exe.
@@ -355,7 +357,8 @@ The version is the workspace version in the root `Cargo.toml`; the exe, its vers
 
 Every installer that is handed out has its own version number, so two builds are never told apart by date alone.
 Raise the version in a pull request before building one: the middle number for a round with new features (0.2.0 to 0.3.0), the last number for a round of fixes only (0.2.0 to 0.2.1).
-Run `cargo update --workspace` so `Cargo.lock` follows, then publish the installer as a GitHub release tagged `v<version>` on the commit it was built from.
+Run `cargo update --workspace` so `Cargo.lock` follows.
+Then build, sign and publish from the merged commit, as below; the release is a draft until the owner publishes it, and nothing reaches an installed Pulse before that.
 
 1. Build the exe with the Windows toolchain: `cargo.exe build --release -p pulse-native`, with `--target-dir` pointing at a Windows folder when the source is inside WSL.
    `apps/native/build.rs` embeds the icon (`apps/native/assets/pulse.ico`), the version details (ProductName and FileDescription "Pulse", company "n8builds.dev") and a manifest (per-monitor-v2 DPI, Windows 10 and 11) through `rc.exe`.
@@ -366,9 +369,40 @@ Run `cargo update --workspace` so `Cargo.lock` follows, then publish the install
 4. Build the installer on Windows: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-installer.ps1 -Exe <pulse-native.exe> -Out <folder>` writes `Pulse-<version>-setup.exe`.
    It uses the `makensis.exe` of the NSIS that Tauri downloaded (`%LOCALAPPDATA%\tauri\NSIS`), or one on PATH, or `-Makensis <path>`.
    `-TestName "Pulse Test"` builds an installer that uses that name for the folder, shortcut, uninstall entry, Run-key value and settings folder, so it never touches a real Pulse install.
+   Without `-TestName` it refuses an exe that has no updater key or was built with the `test-updates` feature (see "Updates" below), so a release can never ship either.
+5. Sign the setup and write the update feed, in WSL from the repository root at the same commit: `pass-env run -- scripts/sign-release.sh <folder>/Pulse-<version>-setup.exe`.
+   It signs with `tauri signer sign --app-version <version>` (Tauri CLI 2.12.4 through `npx`), which writes `Pulse-<version>-setup.exe.sig`; checks that signature with Pulse's own code and the key built into this commit (`update::tests::release_setup_verifies`); and writes `pulse-windows.json` with `scripts/write-feed.py`, naming the setup at `https://github.com/n8watkins/pulse/releases/download/v<version>/Pulse-<version>-setup.exe`.
+   The key comes from the password store through `pass-env` (`.env.pass` maps `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` to their entries); it is never typed, printed or stored in the repository.
+6. Make a draft release with the three files: `gh release create v<version> --draft --target <commit> --title "Pulse <version>" --notes-file <notes> <folder>/Pulse-<version>-setup.exe <folder>/Pulse-<version>-setup.exe.sig <folder>/pulse-windows.json`.
+7. The owner reviews the draft and publishes it.
+   Publishing creates the tag and makes it the latest release, and from then on every installed Pulse 0.7.0 or later offers it.
+   An agent never publishes a release or creates a tag.
+
+### Updates
+
+Pulse 0.7.0 and later update themselves, as Traybay does (`apps/native/src/update.rs`, on `n8-update` from [native-kit](https://github.com/n8watkins/native-kit)):
+
+- The installed copy reads `https://github.com/n8watkins/pulse/releases/latest/download/pulse-windows.json` 30 s after it starts and every 6 hours, each time on a short-lived thread (a few hundred bytes; the working set is trimmed again afterwards while the panel is hidden).
+- A newer version puts a dot on the Settings gear and a row in Settings ("Pulse x.y.z is available", Install); the compact view says it on its About line, with an Install link.
+- Nothing is downloaded or installed without that click.
+  The click reads the feed again, downloads the setup, checks its minisign signature against the public key built into the exe (`PULSE_KEY`) and that it was signed for the version the feed announces, starts it with `/P /UPDATE /R /ARGS <Pulse's own arguments>` (a progress bar, no questions) and closes Pulse; the setup closes any Pulse still running from its folder, installs, and starts Pulse again with the same arguments.
+  A bad or missing signature installs nothing, and the row says so with Try again.
+- Only `Pulse.exe` with no test hook set checks or installs (the same rule as "Start with Windows").
+  Development builds, test runs and measuring runs do nothing, unless a test names a feed of its own with `PULSE_UPDATE_FEED`.
+- A build whose `PULSE_KEY` is empty checks and installs nothing at all, and `build-installer.ps1` refuses to make a release setup from it.
+  The key must be in place before 0.7.0 is built: a copy that ships without it can never update itself, and its users would need another hand install.
+- Every release from 0.7.0 on must carry `pulse-windows.json`; a latest release without one means installed copies see no update (they say nothing and look again later).
+  A draft or pre-release is never "latest", so it is never offered.
+- The updater key is permanent: every installed copy trusts only the public key it was built with, so a new key pair means a hand install for everyone.
+  The public half is `PULSE_KEY` in `apps/native/src/update.rs` (base64 of minisign's public key file, as `tauri signer generate` writes the `.pub` file); the private half and its password live only in the password store.
+- `.github/workflows/update.yml` tests all of this on GitHub's runners with a throwaway key made in the run: the signing steps above, and on Windows a test build (`--features test-updates`, which trusts the throwaway key and a feed on `127.0.0.1`, and reads the test switch `--install-update`) installed as "Pulse Test", refusing a bad signature, then updating itself from a good feed and coming back with its arguments; it also takes pictures of the update row and measures memory with and without a feed.
 
 The installer is per-user (no administrator rights): it installs to `%LOCALAPPDATA%\Programs\Pulse`, adds a Start menu shortcut and an Add/Remove Programs entry under HKCU, and closes a running Pulse from that folder first: it runs the installed `Pulse.exe --quit` (only when that exe is version 0.1.0 or later; waits up to 10 s, and ends that one launched process if it is still there), then, as a last resort only, ends any process still running from that exact folder (matched by full path, so a copy running from another folder is left alone).
 Silent install: `/S` (starts Pulse at the end unless `/NORUN` is given).
+Passive install: `/P` (a progress bar, no questions, no finish page; starts Pulse at the end the same way).
+The updater adds `/UPDATE /R /ARGS <arguments>`: an update starts Pulse again only with `/R`, with the arguments after `/ARGS`, and keeps the Start menu shortcut as it is.
+The exe is replaced by renaming (the old one is set aside as `Pulse.exe.old` until the new one is in place), so a locked file never raises a dialog; a passive or silent install that cannot close Pulse or replace it leaves with exit code 2 and, with `/R`, starts the Pulse that was there again.
+Every run appends what it did to `%TEMP%\Pulse setup.log`.
 Uninstall keeps the settings in `%APPDATA%\Pulse` unless you answer yes (a silent uninstall always keeps them).
 "Start with Windows" is owned by the app; the uninstaller only removes its Run value when it points into the install folder.
 
