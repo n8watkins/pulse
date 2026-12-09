@@ -26,6 +26,9 @@ export global Theme {
     out property <color> track-off: dark ? #3a423e : #c9cfcc;
     // The open look: an open tile, the joiner under it and its detail card.
     out property <color> sel: dark ? #262d2a : #e8ebe9;
+    // The empty part of a bar in a detail card (on `sel`): `line` is nearly
+    // the card's own color, so the tracks were all but invisible.
+    out property <color> track: ink.with-alpha(0.16);
     // A tile that opens a card, under the pointer: halfway to the open look.
     out property <color> tap-hover: dark ? #1e2421 : #edf0ee;
     // The detail cards' open and close, and their More (the preview's 200 ms).
@@ -2702,7 +2705,7 @@ component MemoryCard inherits Rectangle {
             Rectangle {
                 height: root.dense ? 8px : 10px;
                 border-radius: 3px;
-                background: Theme.line;
+                background: Theme.track;
                 clip: true;
                 Rectangle {
                     x: 0;
@@ -2738,13 +2741,13 @@ component MemoryCard inherits Rectangle {
                 }
 
                 if root.d.free != "": LegendItem {
-                    swatch: Theme.line;
+                    swatch: Theme.track;
                     label: "Free";
                     value: root.d.free;
                 }
 
                 if root.d.avail != "": LegendItem {
-                    swatch: Theme.line;
+                    swatch: Theme.track;
                     label: root.d.avail;
                 }
             }
@@ -2839,7 +2842,7 @@ component CoreBars inherits Rectangle {
         width: root.bar-w;
         height: root.height;
         border-radius: 2px;
-        background: Theme.line;
+        background: Theme.track;
         clip: true;
         Rectangle {
             y: parent.height * (1 - c);
@@ -3264,7 +3267,7 @@ component GraphicsCard inherits Rectangle {
                     Rectangle {
                         height: 5px;
                         border-radius: 3px;
-                        background: Theme.line;
+                        background: Theme.track;
                         clip: true;
                         Rectangle {
                             x: 0;
@@ -3666,7 +3669,7 @@ component DrivesCard inherits Rectangle {
                             width: root.bar-w;
                             height: 5px;
                             border-radius: 3px;
-                            background: Theme.line;
+                            background: Theme.track;
                             clip: true;
                             Rectangle {
                                 x: 0;
@@ -3704,7 +3707,7 @@ component DrivesCard inherits Rectangle {
                                     y: (parent.height - 4px) / 2;
                                     height: 4px;
                                     border-radius: 2px;
-                                    background: Theme.ink.with-alpha(0.16);
+                                    background: Theme.track;
                                     clip: true;
                                     Rectangle {
                                         x: 0;
