@@ -7049,8 +7049,10 @@ export component PanelWindow inherits Window {
         }
     }
 
-    // The one tip on show, over everything else.
+    // The one tip on show, over everything else (the alert list too, which
+    // is raised with `z: 10`).
     TipLayer {
+        z: 100;
         x: 0;
         y: 0;
         width: root.width;
