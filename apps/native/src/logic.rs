@@ -161,16 +161,28 @@ impl Throttle {
     }
 }
 
-/// `PULSE_BATTERY=<percent>,<plugged 0|1>` (a development knob): a pretend battery.
-pub fn parse_battery(v: &str) -> Option<(u8, bool)> {
-    let (pct, plugged) = v.split_once(',')?;
-    let pct = pct.trim().parse::<u8>().ok().filter(|p| *p <= 100)?;
-    let plugged = match plugged.trim() {
+/// `PULSE_BATTERY=<percent>,<plugged 0|1>[,<minutes left>]` (a development
+/// knob): a pretend battery; the minutes left count only on battery.
+pub fn parse_battery(v: &str) -> Option<pulse_readings::Battery> {
+    let mut parts = v.split(',').map(str::trim);
+    let pct = parts.next()?.parse::<u8>().ok().filter(|p| *p <= 100)?;
+    let plugged = match parts.next()? {
         "0" => false,
         "1" => true,
         _ => return None,
     };
-    Some((pct, plugged))
+    let mins_left = match parts.next() {
+        None => None,
+        Some(m) => Some(m.parse::<u32>().ok()?),
+    };
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(pulse_readings::Battery {
+        pct,
+        plugged,
+        mins_left: mins_left.filter(|_| !plugged),
+    })
 }
 
 /// What `PULSE_OPEN` opens at start (a test hook, for screenshots).
@@ -461,9 +473,21 @@ mod tests {
 
     #[test]
     fn the_battery_hook_parses() {
-        assert_eq!(parse_battery("12,0"), Some((12, false)));
-        assert_eq!(parse_battery(" 80 , 1 "), Some((80, true)));
-        for bad in ["", "12", "101,0", "x,1", "12,2", "-1,0", "12,"] {
+        let bat = |pct, plugged, mins_left| {
+            Some(pulse_readings::Battery {
+                pct,
+                plugged,
+                mins_left,
+            })
+        };
+        assert_eq!(parse_battery("12,0"), bat(12, false, None));
+        assert_eq!(parse_battery(" 80 , 1 "), bat(80, true, None));
+        assert_eq!(parse_battery("64,0,185"), bat(64, false, Some(185)));
+        // Plugged in, no time left is shown.
+        assert_eq!(parse_battery("64,1,185"), bat(64, true, None));
+        for bad in [
+            "", "12", "101,0", "x,1", "12,2", "-1,0", "12,", "64,0,x", "64,0,1,2",
+        ] {
             assert_eq!(parse_battery(bad), None, "{bad:?}");
         }
     }

@@ -1728,9 +1728,9 @@ fn spawn_reader(
                 snap.apps_by_cpu.clear();
                 snap.wsl = None;
             }
-            if let Some((pct, plugged)) = battery {
+            if let Some(b) = &battery {
                 // A development knob: a pretend battery.
-                snap.battery = Some(pulse_readings::Battery { pct, plugged });
+                snap.battery = Some(b.clone());
             }
             if stress {
                 // A development knob: very long names everywhere.

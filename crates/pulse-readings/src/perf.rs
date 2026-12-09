@@ -305,6 +305,10 @@ impl Extras {
                 .then_some(Battery {
                     pct: s.BatteryLifePercent,
                     plugged: s.ACLineStatus == 1,
+                    // Seconds left on battery, u32::MAX ("unknown") while
+                    // plugged in or before Windows has an estimate.
+                    mins_left: (s.ACLineStatus != 1 && s.BatteryLifeTime != u32::MAX)
+                        .then_some(s.BatteryLifeTime / 60),
                 })
         };
         self.battery = Some((Instant::now(), b.clone()));

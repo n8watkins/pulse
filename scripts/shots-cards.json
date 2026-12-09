@@ -109,8 +109,8 @@
   { "name": "tip-name-compact-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "compact", "PULSE_STRESS": "1", "PULSE_TIP": "name-Microsoft Visual Studio Code Insiders Extension Host (Preview)" } },
   { "name": "tip-name-table-expanded-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "expanded", "PULSE_STRESS": "1", "PULSE_OPEN": "memory-more", "PULSE_TIP": "name-Antimalware Service Executable with a very long name" } },
   { "name": "tip-name-uncut-expanded-light", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "light", "PULSE_VIEW": "expanded", "PULSE_TIP": "name-Spotify" } },
-  { "name": "battery-memory-expanded-light", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "light", "PULSE_VIEW": "expanded", "PULSE_BATTERY": "64,0", "PULSE_OPEN": "memory" } },
-  { "name": "battery-memory-expanded-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "expanded", "PULSE_BATTERY": "64,0", "PULSE_OPEN": "memory" } },
+  { "name": "battery-memory-expanded-light", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "light", "PULSE_VIEW": "expanded", "PULSE_BATTERY": "64,0,185", "PULSE_OPEN": "memory" } },
+  { "name": "battery-memory-expanded-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "expanded", "PULSE_BATTERY": "64,0,185", "PULSE_OPEN": "memory" } },
   { "name": "battery-network-expanded-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "expanded", "PULSE_BATTERY": "80,1", "PULSE_OPEN": "network" } },
   { "name": "battery-processor-expanded-light", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "light", "PULSE_VIEW": "expanded", "PULSE_BATTERY": "12,0", "PULSE_OPEN": "processor" } }
 ]

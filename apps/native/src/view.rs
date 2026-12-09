@@ -434,7 +434,7 @@ pub struct Extra {
     pub drives: Vec<Drive>,
     pub net_down_bps: u64,
     pub net_up_bps: u64,
-    pub battery: Option<(u8, bool)>,
+    pub battery: Option<pulse_readings::Battery>,
 }
 
 impl Extra {
@@ -471,7 +471,11 @@ impl Extra {
             drives: list,
             net_down_bps: 999 * 1024,
             net_up_bps: 99 * (1 << 20) + (1 << 20) * 9 / 10,
-            battery: Some((100, false)),
+            battery: Some(pulse_readings::Battery {
+                pct: 100,
+                plugged: false,
+                mins_left: Some(5999),
+            }),
         }
     }
 
@@ -481,7 +485,7 @@ impl Extra {
             drives: s.drives.clone(),
             net_down_bps: s.net_down_bps,
             net_up_bps: s.net_up_bps,
-            battery: s.battery.as_ref().map(|b| (b.pct, b.plugged)),
+            battery: s.battery.clone(),
         }
     }
 }
@@ -1523,12 +1527,24 @@ fn tiles(x: &Extra, picks: &Picks) -> Tiles {
         net_sub: format!("\u{2191} {}/s", format_bytes(x.net_up_bps)),
         net_down: format!("\u{2193}{}/s", format_bytes(x.net_down_bps)),
         net_up: format!("\u{2191}{}/s", format_bytes(x.net_up_bps)),
-        battery: x.battery.map(|(pct, plugged)| BatteryView {
-            low: !plugged && pct <= BATTERY_LOW,
-            big: format!("{pct}%"),
-            sub: if plugged { "Plugged in" } else { "On battery" }.into(),
-            frac: f32::from(pct.min(100)) / 100.0,
+        battery: x.battery.as_ref().map(|b| BatteryView {
+            low: !b.plugged && b.pct <= BATTERY_LOW,
+            big: format!("{}%", b.pct),
+            sub: battery_words(b),
+            frac: f32::from(b.pct.min(100)) / 100.0,
         }),
+    }
+}
+
+/// After the battery's percent, as round 11: "plugged in", "on battery", or
+/// with Windows' estimate "on battery, 3 h left" (whole hours from an hour
+/// on, minutes under it).
+pub fn battery_words(b: &pulse_readings::Battery) -> String {
+    match (b.plugged, b.mins_left) {
+        (true, _) => "plugged in".to_owned(),
+        (false, None) => "on battery".to_owned(),
+        (false, Some(m)) if m < 60 => format!("on battery, {m} min left"),
+        (false, Some(m)) => format!("on battery, {} h left", (m + 30) / 60),
     }
 }
 
@@ -2457,6 +2473,7 @@ mod tests {
         s.battery = Some(pulse_readings::Battery {
             pct: 80,
             plugged: true,
+            mins_left: None,
         });
         let t = tooltip(&s);
         let lines: Vec<&str> = t.lines().collect();
@@ -2469,6 +2486,7 @@ mod tests {
         s.battery = Some(pulse_readings::Battery {
             pct: 40,
             plugged: false,
+            mins_left: Some(95),
         });
         let t = tooltip(&s);
         assert_eq!(t.lines().count(), 3);
@@ -3037,20 +3055,35 @@ mod tests {
 
     #[test]
     fn missing_gpu_says_so_and_battery_shows_when_present() {
+        let bat = |pct, plugged, mins_left| {
+            Some(pulse_readings::Battery {
+                pct,
+                plugged,
+                mins_left,
+            })
+        };
         let x = Extra {
-            battery: Some((86, true)),
+            battery: bat(86, true, None),
             ..Extra::default()
         };
         let t = tiles(&x, &Picks::default());
         assert_eq!(t.gpu_big, "Not reported");
         assert!(t.gpu_missing && t.gpu_frac == 0.0);
         let b = t.battery.unwrap();
-        assert_eq!((b.big.as_str(), b.sub.as_str()), ("86%", "Plugged in"));
+        assert_eq!((b.big.as_str(), b.sub.as_str()), ("86%", "plugged in"));
         assert_eq!(tiles(&Extra::default(), &Picks::default()).battery, None);
+        // Round 11's words on battery: whole hours from an hour on.
+        let words = |b: Option<pulse_readings::Battery>| battery_words(&b.unwrap());
+        assert_eq!(words(bat(64, false, None)), "on battery");
+        assert_eq!(words(bat(64, false, Some(185))), "on battery, 3 h left");
+        assert_eq!(words(bat(64, false, Some(89))), "on battery, 1 h left");
+        assert_eq!(words(bat(64, false, Some(90))), "on battery, 2 h left");
+        assert_eq!(words(bat(9, false, Some(45))), "on battery, 45 min left");
+        assert_eq!(words(bat(9, true, Some(45))), "plugged in");
         let low = |pct, plugged| {
             tiles(
                 &Extra {
-                    battery: Some((pct, plugged)),
+                    battery: bat(pct, plugged, None),
                     ..Extra::default()
                 },
                 &Picks::default(),
