@@ -142,6 +142,7 @@ Where the figures come from, all without administrator rights:
   It has not yet been tried on a PC connected over Wi-Fi.
 
 The Network tile (expanded) shows the same icon after its title for the connection in use: the connected adapter moving the most, Ethernet on a tie (`NetDetail::in_use`); with nothing connected it shows none.
+The compact footer's network figure shows it too, after its square, as long as the footer row still ends inside the panel's 9 px margin with it; with figures too wide for that (the stress case), the icon is left out rather than crowding the row.
 The icons are drawn for Pulse in `NetIcon` in `ui/panel.slint`; they are not taken from any icon set.
 
 The Memory card shows memory in use over the range (scaled to the RAM, with the low memory alert's level as a dashed line when the alert is on), a bar of in use, cache and free with their figures, the commit charge against its limit and what the compression store holds, the program whose memory grew the most in the last hour, and under More the one that grew the second most (only when it also grew at least 100 MB), the top apps by memory and the process and thread counts.

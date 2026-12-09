@@ -914,6 +914,9 @@ component FootFig inherits Rectangle {
     in property <bool> warn: false;
     // A colored square first, like the other tiles.
     in property <color> accent: transparent;
+    // Room kept after the square for something drawn over it (the network
+    // figure's connection icon), spacing included.
+    in property <length> lead: 0px;
     width: row.preferred-width;
     height: 17px;
     row := HorizontalLayout {
@@ -928,6 +931,9 @@ component FootFig inherits Rectangle {
                 border-radius: 2px;
                 background: root.accent;
             }
+        }
+        if root.lead > 0px: Rectangle {
+            width: root.lead - 4px;
         }
         if root.pre != "": Text {
             text: root.pre;
@@ -5044,6 +5050,17 @@ export component PanelWindow inherits Window {
         }
     }
 
+    // The network figure with the connection's icon (as on the expanded
+    // tile) after its square, only while the row still fits inside the
+    // panel's 9 px margin with it; with wide figures the icon goes first.
+    net-measure := FootFig {
+        visible: false;
+        val: root.net-down;
+        val2: root.net-up;
+    }
+
+    property <length> net-icon-w: 12px + 4px;
+    property <bool> net-icon-foot: root.net-icon != 0 && net-tap.x + net-measure.width + root.net-icon-w + 8px <= root.width - 9px;
     net-tap := FootTap {
         x: root.show-drive ? drive-tap.x + drive-tap.width + 2px : (root.show-gpu ? gpu-tap.x + gpu-tap.width + 2px : 9px);
         y: root.foot-y + 5px;
@@ -5058,9 +5075,21 @@ export component PanelWindow inherits Window {
         net-fig := FootFig {
             x: 4px;
             y: 2px;
+            lead: root.net-icon-foot ? root.net-icon-w : 0px;
             val: root.net-down;
             val2: root.net-up;
             accent: Theme.c-net;
+        }
+
+        if root.net-icon-foot: NetIcon {
+            // After the square (7 px) and the row's 4 px spacing.
+            x: 4px + 7px + 4px;
+            y: 2px + 2.5px;
+            size: 12px;
+            wifi: root.net-icon == 2;
+            bars: root.net-icon-bars;
+            accessible-role: AccessibleRole.image;
+            accessible-label: root.net-icon-label;
         }
     }
 
