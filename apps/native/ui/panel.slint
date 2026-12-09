@@ -363,6 +363,12 @@ component Scroll inherits Rectangle {
     // A short fade over each edge that has more content beyond it, so text
     // cut by an edge reads as "more this way", never as a half-cut line.
     in property <bool> fade-edges: false;
+    // The color the fades go to: the background behind the area.
+    in property <color> fade-color: Theme.bg;
+    // The fades' outer corners, for an area with round corners.
+    in property <length> fade-radius: 0px;
+    // Whether the thumb shows when the content is taller than the area.
+    in property <bool> show-thumb: true;
     // How far the content is scrolled down (0 at the top).
     out property <length> offset: -fl.content-y;
     changed stick-end => {
@@ -392,18 +398,22 @@ component Scroll inherits Rectangle {
         y: 0;
         width: root.width;
         height: 18px;
-        background: @linear-gradient(180deg, Theme.bg 0%, Theme.bg.with-alpha(0) 100%);
+        background: @linear-gradient(180deg, root.fade-color 0%, root.fade-color.with-alpha(0) 100%);
+        border-top-left-radius: root.fade-radius;
+        border-top-right-radius: root.fade-radius;
     }
 
     if root.fade-edges && fl.content-y > root.height - root.content-h + 1px: Rectangle {
         y: root.height - 18px;
         width: root.width;
         height: 18px;
-        background: @linear-gradient(180deg, Theme.bg.with-alpha(0) 0%, Theme.bg 100%);
+        background: @linear-gradient(180deg, root.fade-color.with-alpha(0) 0%, root.fade-color 100%);
+        border-bottom-left-radius: root.fade-radius;
+        border-bottom-right-radius: root.fade-radius;
     }
 
     Rectangle {
-        visible: root.content-h > root.height + 0.5px;
+        visible: root.show-thumb && root.content-h > root.height + 0.5px;
         x: root.width - root.thumb-inset;
         width: 3px;
         height: max(24px, root.height * root.height / root.content-h);
@@ -3636,8 +3646,10 @@ export component PanelWindow inherits Window {
         if (root.card != 0) {
             root.shown-card = root.card;
             if (root.card >= 3) {
-                // A low card opens showing its top.
+                // A low card opens showing its top, and the list over it
+                // from its heading, ending on a whole row (`low-target`).
                 low-scroll.to-top();
+                main.to-top();
             } else {
                 // A card opens at the top of the area, right under its tile.
                 main.to-top();
@@ -3660,7 +3672,7 @@ export component PanelWindow inherits Window {
         triggered => {
             self.running = false;
             if (root.card-more && root.low-open) {
-                low-scroll.reveal(root.low-prev-top - 8px, root.low-more-top - root.low-pad, root.low-full);
+                low-scroll.reveal(root.low-stop, root.low-stop, root.low-stop + root.low-target);
             } else if (root.card-more && root.card != 0) {
                 main.reveal(root.card-prev-top - 8px, root.card-more-top - root.card-pad, root.card-target + 6px);
             }
@@ -3712,10 +3724,21 @@ export component PanelWindow inherits Window {
     property <length> low-prev-top: max(root.gpu-low-prev-top, root.drive-low-prev-top, root.net-low-prev-top);
     // Every card's top padding (`pad` on the card components).
     property <length> low-pad: root.compact ? 8px : 10px;
+    // Where More's reveal stops in a low card, as in the top cards (see
+    // `reveal`): not at all when the card fits, with the row above More
+    // whole at the top when that shows the end, else with More at the top.
+    // The card's scrolling area gets room under its end for it.
+    property <length> low-stop: root.low-full - root.low-target <= 0px ? 0px : (root.low-full - root.low-target <= root.low-prev-top - 8px ? root.low-prev-top - 8px : root.low-more-top - root.low-pad);
     // Where the joiner ends: the tile's top, or the footer figure's.
     property <length> low-base: root.compact ? gpu-tap.y : root.tiles-y;
     property <length> low-room: max(0px, root.low-base - 8px - root.tiles-bottom - 6px);
-    property <length> low-target: root.low-full <= 0.5px ? 0px : (root.low-room - root.low-full < 34px ? root.low-room : root.low-full);
+    // The list left over the card ends on a whole row: the card grows by
+    // what is left under the last whole row (more room at its bottom), and
+    // with not even one row left it takes the whole room.
+    property <length> low-row: root.compact ? 29px : 53px;
+    property <length> low-list: root.low-room - root.low-full - root.head-gap - 34px;
+    property <int> low-rows: root.low-list < root.low-row ? 0 : floor(root.low-list / root.low-row);
+    property <length> low-target: root.low-full <= 0.5px ? 0px : (root.low-rows == 0 ? root.low-room : max(root.low-full, root.low-room - root.head-gap - 34px - min(root.low-rows * root.low-row, list.preferred-height)));
     // The card as drawn (without its joiner): grows up from its tile.
     property <length> low-h: root.low-target;
     animate low-h {
@@ -3939,6 +3962,8 @@ export component PanelWindow inherits Window {
         width: root.width;
         height: max(0px, root.main-bottom - root.tiles-bottom);
         thumb-inset: 7px;
+        // Over a low card the list is a short strip; its fade says it goes on.
+        show-thumb: root.low-h < 0.5px;
         fade-edges: true;
         content-h: root.card-h + root.head-gap + 34px + list.preferred-height;
 
@@ -4259,7 +4284,12 @@ export component PanelWindow inherits Window {
             width: parent.width;
             height: root.low-h;
             thumb-inset: 5px;
-            content-h: root.low-full;
+            fade-edges: true;
+            fade-color: Theme.sel;
+            fade-radius: low.radius;
+            // Room under the card's end, only while More is open, so More's
+            // reveal can stop on a whole row (see `low-stop`).
+            content-h: root.low-full + (root.card-more ? max(0px, root.low-stop + root.low-target - root.low-full) : 0px);
 
             // Graphics card (3).
             gpu := GraphicsCard {
