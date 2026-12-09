@@ -157,6 +157,27 @@ jobs:
           if ($refusal -notmatch "test-updates feature") { throw "refused, but not for the test build: $refusal" }
           Write-Output "Refused as it should be: $refusal"
           if (Test-Path out\refused\*.exe) { throw "a refused release setup was written anyway" }
+      - name: A release build makes a release setup only when it has the updater key
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          cargo build --release --locked -p pulse-native
+          if ($LASTEXITCODE -ne 0) { throw "release build failed" }
+          Copy-Item target\release\pulse-native.exe out\exe\release.exe
+          $keyless = Select-String -Path apps\native\src\update.rs -Pattern '^pub const PULSE_KEY: &str = "";' -Quiet
+          $refusal = $null
+          try {
+            & .\scripts\build-installer.ps1 -Makensis $env:MAKENSIS -Exe out\exe\release.exe -Out out\release
+          } catch {
+            $refusal = "$_"
+          }
+          if ($keyless) {
+            if ($refusal -notmatch "no updater key") { throw "a release build without a key was not refused for it: $refusal" }
+            Write-Output "No key yet, so no release setup: $refusal"
+          } else {
+            if ($refusal) { throw "a release build with the key was refused: $refusal" }
+            Write-Output "The key is built in; the release setup builds."
+          }
           Get-ChildItem out\setup | Format-Table Name, Length
       - name: Sign the newer setup and write the feeds
         shell: bash

@@ -103,8 +103,6 @@ pub enum Policy {
 /// Without a key nothing is ever checked or installed, test feed or not.
 pub fn policy(installed: bool, test_feed: Option<String>, key: &str) -> Policy {
     if key.trim().is_empty() {
-        // Kept in the exe (see NO_KEY_MARKER) only while this branch can run.
-        std::hint::black_box(NO_KEY_MARKER);
         return Policy::Off(Off::NoKey);
     }
     match test_feed {
@@ -118,8 +116,17 @@ pub fn policy(installed: bool, test_feed: Option<String>, key: &str) -> Policy {
 
 /// [`policy`] for this process.
 pub fn current_policy(installed: bool) -> Policy {
+    // Decided at compile time, so the marker is in the exe exactly when the
+    // key is not (CI's "Update" workflow checks both ways).
+    if !KEY_BUILT_IN {
+        std::hint::black_box(NO_KEY_MARKER);
+        return Policy::Off(Off::NoKey);
+    }
     policy(installed, feed_override(), PUBLIC_KEY)
 }
+
+/// Whether this build has a key (see [`PULSE_KEY`]).
+const KEY_BUILT_IN: bool = !PUBLIC_KEY.trim_ascii().is_empty();
 
 /// The feed a test names ([`FEED_ENV`]).
 fn feed_override() -> Option<String> {
