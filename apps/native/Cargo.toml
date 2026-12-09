@@ -9,14 +9,33 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Test builds only (CI's "Update, end to end" job): trusts the throwaway public
+# key in PULSE_TEST_UPDATE_PUBKEY at compile time instead of Pulse's, accepts a
+# feed on this computer over plain HTTP, and reads the test switch
+# `--install-update` (`update.rs`). A release build never turns it on, and
+# `scripts/build-installer.ps1` refuses a release exe that contains it.
+test-updates = ["n8-update/loopback-http"]
+
 [dependencies]
 pulse-readings = { path = "../../crates/pulse-readings" }
 pulse-platform = { path = "../../crates/pulse-platform" }
+# The self-updater's mechanism (the feed, the download, the minisign check, the
+# setup's arguments), shared with Traybay and Scribe; by release tag.
+n8-update = { git = "https://github.com/n8watkins/native-kit", tag = "v0.1.0" }
 
 [target.'cfg(windows)'.dependencies]
 slint = { version = "1.19", default-features = false, features = ["std", "backend-winit", "renderer-skia", "compat-1-2", "raw-window-handle-06", "unstable-winit-030"] }
 tray-icon = { version = "0.27", default-features = false }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi", "Win32_System_Threading", "Win32_UI_Shell"] }
+
+# The updater's tests serve a feed on 127.0.0.1 and sign setups with keys made
+# in the test (`update::tests`). Dev-dependency features reach only test builds
+# (resolver 3), never `cargo build --release`.
+[dev-dependencies]
+base64 = "0.23"
+minisign = "0.7"
+n8-update = { git = "https://github.com/n8watkins/native-kit", tag = "v0.1.0", features = ["loopback-http"] }
 
 [build-dependencies]
 slint-build = "1.19"
