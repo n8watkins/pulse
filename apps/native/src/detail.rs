@@ -732,16 +732,9 @@ fn rate(bps: u64) -> String {
     format!("{}/s", view::format_bytes(bps))
 }
 
-/// A drive's size: as the panel writes bytes under 1,000 GB, and in TB with
-/// one decimal from there ("1.8 TB").
+/// A drive's size: the same rule as the Drive tile ([`view::drive_size`]).
 fn size(bytes: u64) -> String {
-    #[allow(clippy::cast_precision_loss)]
-    let gib = bytes as f64 / GB;
-    if gib >= 999.95 {
-        format!("{:.1} TB", gib / 1024.0)
-    } else {
-        view::format_bytes(bytes)
-    }
+    view::drive_size(bytes)
 }
 
 /// What kind of drive it is, in words: "NVMe SSD", "SATA SSD", "Hard disk",

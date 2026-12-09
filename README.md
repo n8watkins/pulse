@@ -185,6 +185,7 @@ The list and the free space are read again every 30 seconds (a volume label once
 The speed of each drive comes from its own `\LogicalDisk(<letter>:)\Disk Read Bytes/sec` and `Disk Write Bytes/sec` counters, read on every refresh; a drive that goes away has its counters closed.
 
 The Drive tile shows the favorite drive with its own free space and speed, titled with its letter, for example "Drive D: free".
+Free space of 1,000 GB or more is in TB with one decimal ("1.1 TB"), on the tile, in the compact footer and in the Drives card alike (`view::drive_size`).
 The favorite is Automatic by default: the drive Windows runs from (the `SystemDrive` variable, normally C:).
 With more than one drive, Settings has a "Drive" row that steps through Automatic and each drive, and the stars in the Drives card choose too (see "Detail cards").
 The choice is saved by the drive's name (`favorite_drive`, for example `"D:"`); a favorite that is not there (the drive was removed) acts as Automatic and stays saved, so it comes back with the drive.

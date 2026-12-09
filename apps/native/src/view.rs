@@ -1450,7 +1450,7 @@ fn tiles(x: &Extra, picks: &Picks) -> Tiles {
         gpu_pick,
         drive_name: drive.map_or_else(String::new, |d| d.name.clone()),
         drive_key: drive.map_or_else(|| "Drive".into(), |d| format!("Drive {} free", d.name)),
-        drive_big: drive.map_or_else(|| "Not reported".into(), |d| format_bytes(d.free)),
+        drive_big: drive.map_or_else(|| "Not reported".into(), |d| drive_size(d.free)),
         drive_sub: drive.map_or_else(String::new, |d| {
             format!(
                 "{}/s",
@@ -1573,6 +1573,19 @@ pub fn uptime(secs: u64) -> String {
 #[allow(clippy::cast_precision_loss)]
 pub fn format_bytes(bytes: u64) -> String {
     format_bytes_at(bytes, 100.0)
+}
+
+/// A drive's size or free space: as [`format_bytes`] under 1,000 GB, and in
+/// TB with one decimal from there ("1.8 TB"). The Drive tile, the compact
+/// footer and the Drives card all write drive sizes this way.
+pub fn drive_size(bytes: u64) -> String {
+    #[allow(clippy::cast_precision_loss)]
+    let gib = bytes as f64 / f64::from(1u32 << 30);
+    if gib >= 999.95 {
+        format!("{:.1} TB", gib / 1024.0)
+    } else {
+        format_bytes(bytes)
+    }
 }
 
 /// Like `format_bytes`, with whole numbers from `whole_from` up (10 for rates).
@@ -2207,7 +2220,8 @@ mod tests {
             ..Picks::default()
         };
         assert_eq!(tiles(&x, &on_d).drive_name, "D:");
-        // A favorite wins over the system drive, in both views' figures.
+        // A favorite wins over the system drive, in both views' figures; its
+        // free space past 1,000 GB is in TB, as in the Drives card.
         let fav = Picks {
             drive: Some("E:".into()),
             ..auto.clone()
@@ -2215,7 +2229,7 @@ mod tests {
         let t = tiles(&x, &fav);
         assert_eq!(
             (t.drive_name.as_str(), t.drive_big.as_str()),
-            ("E:", "1100 GB")
+            ("E:", "1.1 TB")
         );
         // A favorite that is away falls back to Automatic.
         let gone = Picks {
