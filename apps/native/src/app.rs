@@ -50,7 +50,7 @@ struct Config {
     show: bool,
     theme: i32,
     selftest_report: Option<String>,
-    /// PULSE_OPEN=settings|drives|cards|memory|memory-more|processor|processor-more:
+    /// PULSE_OPEN=settings|drives|cards|memory|memory-more|processor|processor-more|network:
     /// start with the Settings screen, the list of drives or of cards, or a
     /// detail card open.
     open: Option<OpenHook>,
@@ -127,6 +127,9 @@ struct Latest {
     at: Instant,
     /// When the app rows in `snap` were scanned.
     apps_at: Instant,
+    /// Whether this reading listed the network adapters (a shown panel's
+    /// reading does; a hidden one leaves them out).
+    listed: bool,
 }
 
 enum ReaderCmd {
@@ -315,6 +318,8 @@ struct Panel {
     gpu_lines: Rc<VecModel<SharedString>>,
     gpu_legend: Rc<VecModel<SharedString>>,
     gpu_rows: Rc<VecModel<GpuRowItem>>,
+    /// The Network card's adapters.
+    net_adapters: Rc<VecModel<NetAdapterItem>>,
 }
 
 /// The open card's figures, built while the newest reading is locked and
@@ -324,6 +329,7 @@ enum CardView {
     Processor(CpuCardData, Vec<f32>, Vec<AppView>),
     Drives(DrivesCardData, Vec<DriveItem>, f32),
     Graphics(GpuCardData, detail::GraphicsCard),
+    Network(NetCardData, Vec<detail::AdapterRow>),
 }
 
 /// A second start or `--quit` that arrived before the window existed.
@@ -433,7 +439,11 @@ impl Panel {
         if self.card.get() == Some(Card::Drives) && !bottom.drive {
             self.close_card();
         }
-        let card = self.card_view(&l.snap, &l.extra, mode.view == PanelView::Compact);
+        if self.card.get() == Some(Card::Network) && !bottom.net {
+            self.close_card();
+        }
+        let card = self.card_view(&l.snap, &l.extra, l.listed, mode.view == PanelView::Compact);
+        let net_icon = detail::tile_icon(&l.snap.net_detail, l.listed);
         drop(guard);
         match card {
             Some(CardView::Memory(data, apps)) => {
@@ -474,6 +484,22 @@ impl Panel {
                         mem_short: r.mem_short.into(),
                         temp: r.temp.into(),
                         hotspot: r.hotspot.into(),
+                    }),
+                );
+            }
+            Some(CardView::Network(data, adapters)) => {
+                self.ui.set_net_card(data);
+                fill(
+                    &self.net_adapters,
+                    adapters.into_iter().map(|a| NetAdapterItem {
+                        name: a.name.into(),
+                        model: a.model.into(),
+                        wifi: a.wifi,
+                        connected: a.connected,
+                        bars: a.bars,
+                        down: a.down.into(),
+                        up: a.up.into(),
+                        label: a.label.into(),
                     }),
                 );
             }
@@ -536,6 +562,11 @@ impl Panel {
         ui.set_net_sub(t.net_sub.into());
         ui.set_net_down(t.net_down.into());
         ui.set_net_up(t.net_up.into());
+        if let Some((kind, bars, words)) = net_icon {
+            ui.set_net_icon(kind);
+            ui.set_net_icon_bars(bars);
+            ui.set_net_icon_label(words.into());
+        }
         if let Some(b) = t.battery {
             ui.set_bat_big(b.big.into());
             ui.set_bat_sub(b.sub.into());
@@ -596,12 +627,20 @@ impl Panel {
 
     /// The open card's figures from the newest reading and the store; `None`
     /// with no card open (nothing is built for a closed card).
-    fn card_view(&self, snap: &Snapshot, extra: &view::Extra, dense: bool) -> Option<CardView> {
+    /// `listed`: whether the reading listed the network adapters.
+    fn card_view(
+        &self,
+        snap: &Snapshot,
+        extra: &view::Extra,
+        listed: bool,
+        dense: bool,
+    ) -> Option<CardView> {
         match self.card.get()? {
             Card::Memory => Some(self.memory_view(snap, dense)),
             Card::Processor => Some(self.processor_view(snap, dense)),
             Card::Graphics => Some(self.graphics_view(snap, dense)),
             Card::Drives => Some(self.drives_view(snap, extra, dense)),
+            Card::Network => Some(self.network_view(snap, listed, dense)),
         }
     }
 
@@ -709,6 +748,33 @@ impl Panel {
             ago: std::mem::take(&mut c.ago).into(),
         };
         CardView::Graphics(data, c)
+    }
+
+    fn network_view(&self, snap: &Snapshot, listed: bool, dense: bool) -> CardView {
+        let ask = detail::NetworkAsk {
+            range: self.range.get(),
+            dense,
+            listed,
+        };
+        let c = {
+            let store = self
+                .store
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            detail::network(snap, &store, Instant::now(), ask)
+        };
+        let data = NetCardData {
+            line: c.chart.line.into(),
+            fill: c.chart.fill.into(),
+            up_line: c.up_line.into(),
+            empty: c.chart.empty,
+            started: c.chart.started.into(),
+            started2: c.chart.started2.into(),
+            scale: c.scale.into(),
+            ago: c.ago.into(),
+            none: c.none.into(),
+        };
+        CardView::Network(data, c.adapters)
     }
 
     fn processor_view(&self, snap: &Snapshot, dense: bool) -> CardView {
@@ -841,6 +907,9 @@ impl Panel {
             }
             Some(Card::Drives) => {
                 win::open_program(detail::THIS_PC);
+            }
+            Some(Card::Network) => {
+                win::open_program(detail::NETWORK_SETTINGS);
             }
             None => {}
         }
@@ -1533,6 +1602,8 @@ fn spawn_reader(
         let stress = std::env::var_os("PULSE_STRESS").is_some();
         let warn = std::env::var_os("PULSE_WARN").is_some();
         let no_apps = std::env::var_os("PULSE_NOAPPS").is_some();
+        // A development knob: the Network card's cases (see `logic::apply_net`).
+        let net_knob = std::env::var("PULSE_NET").ok();
         let drives_sim = std::env::var("PULSE_DRIVES")
             .ok()
             .and_then(|v| v.trim().parse::<usize>().ok());
@@ -1565,7 +1636,8 @@ fn spawn_reader(
             let visible = shown.load(Ordering::Relaxed);
             // A reading nobody looks at is not taken (a hidden tile).
             src.want(logic::wanted_from(wanted.load(Ordering::Relaxed)));
-            let mut snap = src.read(visible || force_apps);
+            let listed = visible || force_apps;
+            let mut snap = src.read(listed);
             if snap.apps.is_empty() {
                 snap.apps.clone_from(&rows.0);
                 snap.apps_by_cpu.clone_from(&rows.1);
@@ -1642,6 +1714,14 @@ fn spawn_reader(
                 pulse_readings::simulate_drives(&mut drives, n);
                 snap.set_drives(drives);
             }
+            if let Some(v) = &net_knob {
+                // A development knob: the Network card's cases.
+                let (down, up) = (snap.net_down_bps, snap.net_up_bps);
+                logic::apply_net(&mut snap.net_detail, v, down, up);
+            }
+            if stress {
+                logic::apply_net(&mut snap.net_detail, "stress", 0, 0);
+            }
             force_apps = false;
             let now = Instant::now();
             hist.push(&snap, now);
@@ -1683,6 +1763,7 @@ fn spawn_reader(
                 hist: hist.clone(),
                 at: now,
                 apps_at,
+                listed,
             });
             // Shown: the UI thread hears of every reading. Hidden: only of a
             // change of the tray picture, so a hidden Pulse wakes the UI
@@ -1830,6 +1911,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     ui.set_gpu_legend(ModelRc::from(gpu_legend.clone()));
     let gpu_rows = Rc::new(VecModel::<GpuRowItem>::default());
     ui.set_gpu_rows(ModelRc::from(gpu_rows.clone()));
+    let net_adapters = Rc::new(VecModel::<NetAdapterItem>::default());
+    ui.set_net_adapters(ModelRc::from(net_adapters.clone()));
     let shown = Arc::new(AtomicBool::new(false));
     let knobs = Knobs {
         refresh: Arc::new(AtomicU8::new(settings.hidden_refresh_s)),
@@ -1913,6 +1996,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         gpu_lines,
         gpu_legend,
         gpu_rows,
+        net_adapters,
     });
     PANEL.with(|p| *p.borrow_mut() = Some(panel.clone()));
     panel.sync_settings_ui();

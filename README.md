@@ -77,7 +77,7 @@ Every card opens on 1 hour with More closed, and opens whole with no scrollbar i
 The open card, the "Top apps" heading and the list scroll as one area under the Processor and Memory tiles, which stay in place; the thumb sits in the side margin.
 A card opened from the bottom row (Graphics, Drives, Network) opens above that row instead, standing on its tile with the joiner under it; in the compact panel it stands on its footer figure, which is a button for it.
 It takes its room from the list above and never grows past the room left under the Processor and Memory tiles; past that its own content scrolls inside it, and when less than the "Top apps" line would be left of the list, the card takes the whole room.
-Built so far: Memory, Processor, Graphics and Drives.
+Built so far: Memory, Processor, Graphics, Drives and Network.
 
 The Graphics card shows one chart with a line per graphics card (the first in the Graphics color with its area, the others dashed in a darker or paler shade), scaled to 25%, 50% or 100% (the smallest that holds every line over the range), with a legend naming the cards ("RX 7800 XT", "Built-in") when there are several.
 Under it each card has a row: its name, "built in" when it is part of the processor, its use and the kind of work leading (as on the tile, and "3D" for drawing), a bar, its video memory (for a built-in card, the system memory it shares) and its temperature and hotspot.
@@ -125,6 +125,22 @@ Where the figures come from (no administrator rights; `crates/pulse-readings/src
 - Health, NVMe drives only: the drive's own health log, read on a handle that asks for no access.
   The line under the label shows life used as a small bar and in percent (it can pass 100), the drive's temperature, and "Good" or what the drive warns about (read-only, reliability degraded, spare blocks low, backup failed, media errors, temperature).
   An NVMe drive that does not answer (for example behind a RAID controller) says "Health not available"; any other kind of drive gets no health line, since it reports nothing without administrator rights.
+
+The Network card opens from the Network tile (expanded) or the network figure in the footer (compact), above the bottom row.
+It shows download speed (an area) and upload speed (a muted line) over the range on one scale, which steps through 100, 200, 500 KB/s, 1, 2, 5, 10 MB/s and on to fit the busier of the two, and under it each Ethernet and Wi-Fi adapter: an icon (a small monitor with a plug for Ethernet, a Wi-Fi fan whose lit arcs show the signal), its name in Windows and what it moves now, or "Not connected", with the model on a second, muted line under the name in the full card (the compact card keeps one line per adapter).
+A connected Wi-Fi adapter starts that second line with its signal ("strong signal, 84% · Intel Wi-Fi 6E AX211 160MHz", so a long model is cut, never the signal): Windows' 0 to 100 signal quality from the received strength in dBm, strong from 67, fair from 34, weak below, with three, two or one arcs lit.
+When Windows gives no signal, nothing is said and all three arcs are drawn: the icon claims only that it is connected.
+Its link is "Network settings", Windows' Network & internet page (`ms-settings:network`).
+The card has no More: the one thing past what it shows, the programs using the network, needs a network event trace that only an administrator can start, and Pulse never asks for administrator rights.
+Where the figures come from, all without administrator rights:
+
+- The history: the same per-adapter counters as the tile (`GetIfTable2`, physical Ethernet and Wi-Fi adapters only), summed and kept in `history::Store`, read hidden or not.
+- The adapters (name, model, kind, connected, speeds): the same table, listed only while the panel is open; right after it opens, before the first such reading, the card says "Reading the adapters".
+- The Wi-Fi signal: `WlanQueryInterface(wlan_intf_opcode_rssi)` from Windows' Wi-Fi service.
+  It has not yet been tried on a PC connected over Wi-Fi.
+
+The Network tile (expanded) shows the same icon after its title for the connection in use: the connected adapter moving the most, Ethernet on a tie (`NetDetail::in_use`); with nothing connected it shows none.
+The icons are drawn for Pulse in `NetIcon` in `ui/panel.slint`; they are not taken from any icon set.
 
 The Memory card shows memory in use over the range (scaled to the RAM, with the low memory alert's level as a dashed line when the alert is on), a bar of in use, cache and free with their figures, the commit charge against its limit and what the compression store holds, the program whose memory grew the most in the last hour, and under More the top apps by memory and the process and thread counts.
 Its link, "Open Task Manager", starts Task Manager through the shell (Windows cannot open it on a chosen page; its own shortcut is Ctrl+Shift+Esc).
@@ -348,7 +364,7 @@ Environment hooks, for tests and screenshots:
 - `PULSE_SELFTEST=1` with `PULSE_REPORT=<path>` opens and closes the panel five times and writes `{"shell":"native","open_ms":[...]}`.
 - `PULSE_NOTRIM=1` turns off the working-set trim on hide.
 - `PULSE_RENDERER=skia` uses the GPU renderer (about 108 MB; the default software renderer is the reason memory stays low).
-- `PULSE_STRESS=1` feeds worst-case tile values and very long names (64 logical processors with a long model name and wide counts for the Processor card, app names, exe lines, Linux program labels with a count, 14 agent sessions (busy and idle, a long folder name, the home folder, none readable, two in one folder), 128 dev servers with 5-digit and several ports, the busy status line), to check that every text ends in an ellipsis or wraps and nothing is cut.
+- `PULSE_STRESS=1` feeds worst-case tile values and very long names (64 logical processors with a long model name and wide counts for the Processor card, app names, exe lines, Linux program labels with a count, 14 agent sessions (busy and idle, a long folder name, the home folder, none readable, two in one folder), 128 dev servers with 5-digit and several ports, the busy status line, very long network adapter names and models moving 999 MB/s each way), to check that every text ends in an ellipsis or wraps and nothing is cut.
 - `PULSE_SCALE=<factor>` (1.0 to 4.0) forces the display scale: Slint draws at that factor, the window is sized and placed (12 logical px from the work-area corner) at that factor, the app icons are asked for at the scaled pixel size (36 px at 1.5) and the tray icon size follows it.
   It simulates scaling on a 100% monitor for screenshots; it is not a real scaled monitor, and per-monitor DPI changes when dragging between monitors are untested.
 - `PULSE_DRIVES=<count>` adds made-up drives after the real ones (or the sample's C:) until there are that many (taking the free letters from D: to Z:), to see several drives on a PC with one: the first one added, D: "Games", is nearly full, so the header warns "Drive D: is nearly full" while the Drive tile stays on the favorite.
@@ -357,8 +373,10 @@ Environment hooks, for tests and screenshots:
   It works with `PULSE_SAMPLE=1`, with the real reader, and with `PULSE_STRESS=1`, whose cards carry the widest figures (100% on compute, a very long name, "95.9 of 96 GB"); without it the sample and the stress data have one card.
 - `PULSE_BATTERY=<percent>,<plugged 0|1>` replaces the battery reading (for example `12,0` or `80,1`), to see the Battery tile on a desktop PC.
 - `PULSE_WORK_H=<logical px>` pretends the work area is that tall, to check the panel on a short display.
-- `PULSE_OPEN=settings|settings-end|memory|memory-more|processor|processor-more|graphics|drives|drives-more` starts with the Settings screen, Settings scrolled to its end, the Memory, Processor or Drives card open with More closed or open, or the Graphics card open (it has no More).
+- `PULSE_OPEN=settings|settings-end|memory|memory-more|processor|processor-more|graphics|drives|drives-more|network` starts with the Settings screen, Settings scrolled to its end, the Memory, Processor or Drives card open with More closed or open, or the Graphics or Network card open (neither has More).
   With `PULSE_STRESS=1` the Graphics card's cards carry the widest rows: 100 °C with a 110 °C hotspot, and a built-in card sharing 15.9 GB.
+- `PULSE_NET=ethernet|wifi-off|wifi-weak|wifi-nosignal|none` reshapes the network adapters a shown panel's reading lists, to picture the Network card's cases on any PC (the sample has Ethernet plus a connected Wi-Fi at -58 dBm): `ethernet` keeps the Ethernet adapters only, `wifi-off` disconnects the Wi-Fi ones, `wifi-weak` and `wifi-nosignal` keep only the Wi-Fi ones, connected and carrying all the traffic, at -88 dBm or with no signal from Windows, and `none` lists no adapter.
+  It works with the sample and with the real reader.
 - `PULSE_RANGE=3m|1h|24h` is the range a detail card opens on (1 hour otherwise).
   With `PULSE_SAMPLE=1` the history starts with a made-up day, the same on every run, so every range is drawn whole.
 - `PULSE_HIDE=graphics,drive,network,battery` (or `all`) starts with those tiles hidden, whatever `settings.json` says; it only hides.

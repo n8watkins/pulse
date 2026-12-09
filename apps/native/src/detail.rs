@@ -21,11 +21,18 @@ pub enum Card {
     Processor = 2,
     Graphics = 3,
     Drives = 4,
+    Network = 5,
 }
 
 impl Card {
     /// Every card, for what must hold for all of them.
-    pub const ALL: [Card; 4] = [Card::Memory, Card::Processor, Card::Graphics, Card::Drives];
+    pub const ALL: [Card; 5] = [
+        Card::Memory,
+        Card::Processor,
+        Card::Graphics,
+        Card::Drives,
+        Card::Network,
+    ];
 
     pub fn from_index(i: i32) -> Option<Self> {
         match i {
@@ -33,6 +40,7 @@ impl Card {
             2 => Some(Card::Processor),
             3 => Some(Card::Graphics),
             4 => Some(Card::Drives),
+            5 => Some(Card::Network),
             _ => None,
         }
     }
@@ -73,6 +81,8 @@ pub fn dense_height(card: Card) -> f32 {
         // legend 4 + 18, rows 8 + 2 x 24, padding 8, joiner 8 (under the
         // card: it opens above its footer figure). More cards scroll inside.
         Card::Graphics => 166.0,
+        // As Drives: it opens above the bottom row.
+        Card::Network => 0.0,
     }
 }
 
@@ -1210,6 +1220,221 @@ pub fn graphics(snap: &Snapshot, store: &Store, now: Instant, ask: GraphicsAsk) 
 /// Graphics card's first link; Task Manager is its second.
 pub const GRAPHICS_SETTINGS: &str = "ms-settings:display-advancedgraphics";
 
+/// The Network card's plot: 8 px shorter than the others (the adapters need
+/// the room), and 20 px narrower so the scale's widest label ("500 KB/s")
+/// fits at its right.
+pub const PLOT_NET: Plot = Plot { w: 280.0, h: 54.0 };
+
+/// The Network card, ready to draw.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NetworkCard {
+    /// Download speed over the range: the line and the area under it.
+    pub chart: Chart,
+    /// Upload speed over the range, on the same scale: a line only.
+    pub up_line: String,
+    /// The top of the scale ("2 MB/s") and the chart's left end.
+    pub scale: String,
+    pub ago: String,
+    /// Every Ethernet and Wi-Fi adapter, in the order Windows lists them.
+    pub adapters: Vec<AdapterRow>,
+    /// Said in place of the adapters when there are none ("No Ethernet or
+    /// Wi-Fi adapter found"); empty otherwise.
+    pub none: String,
+}
+
+/// One adapter's line in the Network card.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AdapterRow {
+    /// The connection's name in Windows ("Ethernet", "Wi-Fi").
+    pub name: String,
+    /// Under the name, muted (full card only): the model, after the signal
+    /// for Wi-Fi ("strong signal, 84% · Intel Wi-Fi 6E AX211 160MHz"). May be
+    /// empty.
+    pub model: String,
+    pub wifi: bool,
+    pub connected: bool,
+    /// Wi-Fi's lit arcs, 0 to 3: the signal as Windows draws it. 3 for a
+    /// connected Wi-Fi whose signal Windows did not give (it is connected, the
+    /// icon claims nothing more); 0 while not connected.
+    pub bars: i32,
+    /// "1.6 MB/s" and "190 KB/s"; empty while not connected.
+    pub down: String,
+    pub up: String,
+    /// The whole line for assistive technology and the tip.
+    pub label: String,
+}
+
+/// What the Network card needs besides the snapshot and the store.
+#[derive(Clone, Copy, Debug)]
+pub struct NetworkAsk {
+    pub range: Range,
+    /// The compact panel's card (a strip chart).
+    pub dense: bool,
+    /// Whether the reading listed the adapters (it does only while the panel
+    /// is shown): right after the panel opens the newest reading may be a
+    /// hidden one, which says nothing about them.
+    pub listed: bool,
+}
+
+const KB_IN_MB: f32 = 1.0 / 1024.0;
+
+/// The top of the network chart's scale, in MB/s: the first step of 100,
+/// 200, 500 KB/s, 1, 2, 5, 10, 20, 50 MB/s and so on at or above `peak`.
+fn net_scale(peak: f32) -> f32 {
+    let mut base = 100.0 * KB_IN_MB;
+    loop {
+        for m in [1.0, 2.0, 5.0] {
+            let step = base * m;
+            if peak <= step || step >= 1_048_576.0 {
+                return step;
+            }
+        }
+        // 100 KB/s times ten is 1000 KB/s; from there the steps are whole MB.
+        base = if base < 1.0 { 1.0 } else { base * 10.0 };
+    }
+}
+
+/// "500 KB/s", "2 MB/s", "1 GB/s" for a scale step in MB/s.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn net_scale_label(mb: f32) -> String {
+    if mb < 1.0 {
+        format!("{} KB/s", (mb * 1024.0).round() as u32)
+    } else if mb >= 1024.0 {
+        format!("{} GB/s", (mb / 1024.0).round() as u32)
+    } else {
+        format!("{} MB/s", mb.round() as u32)
+    }
+}
+
+/// "Intel(R) Wi-Fi 6E AX211 160MHz" without the "(R)" and "(TM)" marks.
+fn clean_model(model: &str) -> String {
+    model
+        .replace("(TM)", "")
+        .replace("(tm)", "")
+        .replace("(R)", "")
+        .replace("(r)", "")
+        .replace(['\u{2122}', '\u{ae}'], "")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The Wi-Fi signal in words, from Windows' 0 to 100 quality, and the arcs
+/// it lights: 67 and up strong (3), 34 and up fair (2), below weak (1).
+fn signal_words(pct: u8) -> (&'static str, i32) {
+    match pct {
+        67.. => ("strong signal", 3),
+        34..=66 => ("fair signal", 2),
+        _ => ("weak signal", 1),
+    }
+}
+
+fn adapter_row(a: &pulse_readings::NetAdapter) -> AdapterRow {
+    use pulse_readings::NetKind;
+    let wifi = a.kind == NetKind::WiFi;
+    let mut model = clean_model(&a.model);
+    let mut bars = 0;
+    let mut signal = String::new();
+    if wifi && a.connected {
+        bars = 3;
+        // The signal only when Windows gave it; nothing is guessed.
+        if let Some(pct) = a.signal_pct() {
+            let (words, n) = signal_words(pct);
+            bars = n;
+            signal = format!("{words}, {pct}%");
+        }
+    }
+    // The signal first: the line cuts the end of a long model, never it.
+    if !signal.is_empty() {
+        if !model.is_empty() {
+            signal.push_str(" \u{b7} ");
+        }
+        model.insert_str(0, &signal);
+    }
+    let (down, up) = if a.connected {
+        (
+            format!("{}/s", view::format_bytes(a.down_bps)),
+            format!("{}/s", view::format_bytes(a.up_bps)),
+        )
+    } else {
+        (String::new(), String::new())
+    };
+    let mut label = a.name.clone();
+    if !model.is_empty() {
+        let _ = write!(label, ": {model}");
+    }
+    if a.connected {
+        let _ = write!(label, ", down {down}, up {up}");
+    } else {
+        label.push_str(", not connected");
+    }
+    AdapterRow {
+        name: a.name.clone(),
+        model,
+        wifi,
+        connected: a.connected,
+        bars,
+        down,
+        up,
+        label,
+    }
+}
+
+/// Builds the Network card from the newest reading and the store.
+pub fn network(snap: &Snapshot, store: &Store, now: Instant, ask: NetworkAsk) -> NetworkCard {
+    let plot = if ask.dense { PLOT_STRIP } else { PLOT_NET };
+    let t = store.t(now);
+    // The scale fits the busier direction over the range (the drawn means),
+    // so a quiet hour is not a flat line at the bottom.
+    let peak = [&store.net_down, &store.net_up]
+        .into_iter()
+        .flat_map(|s| s.points(ask.range, t))
+        .map(|p| p.mean)
+        .fold(0.0, f32::max);
+    let max = net_scale(peak);
+    let chart = chart(&store.net_down, ask.range, t, max, None, plot);
+    let up_line = self::chart(&store.net_up, ask.range, t, max, None, plot).line;
+    let adapters: Vec<AdapterRow> = snap.net_detail.adapters.iter().map(adapter_row).collect();
+    let none = match (adapters.is_empty(), ask.listed) {
+        (false, _) => String::new(),
+        (true, true) => "No Ethernet or Wi-Fi adapter found".to_owned(),
+        (true, false) => "Reading the adapters".to_owned(),
+    };
+    NetworkCard {
+        chart,
+        up_line,
+        scale: net_scale_label(max),
+        ago: ask.range.ago().to_owned(),
+        adapters,
+        none,
+    }
+}
+
+/// The Network tile's icon: the connection in use (see
+/// [`pulse_readings::NetDetail::in_use`]) as the panel's `net-icon` (0 none,
+/// 1 Ethernet, 2 Wi-Fi) and its lit arcs, with the words a screen reader
+/// says. `None` when the reading did not list the adapters: the tile keeps
+/// what it showed.
+pub fn tile_icon(net: &pulse_readings::NetDetail, listed: bool) -> Option<(i32, i32, String)> {
+    if !listed {
+        return None;
+    }
+    Some(match net.in_use() {
+        None => (0, 0, String::new()),
+        Some(a) if a.kind == pulse_readings::NetKind::WiFi => {
+            let r = adapter_row(a);
+            let words = a
+                .signal_pct()
+                .map_or(String::new(), |p| format!(", {}", signal_words(p).0));
+            (2, r.bars, format!("Wi-Fi{words}"))
+        }
+        Some(_) => (1, 0, "Ethernet".to_owned()),
+    })
+}
+
+/// The Network card's link: Windows' Settings page "Network & internet".
+pub const NETWORK_SETTINGS: &str = "ms-settings:network";
+
 /// Task Manager, the Memory and Processor cards' link. Windows cannot open
 /// it on a chosen page; Ctrl+Shift+Esc is its own shortcut.
 pub const TASK_MANAGER: &str = "taskmgr.exe";
@@ -1860,12 +2085,209 @@ mod tests {
         assert_eq!(c.rows[4].detail, "Kind not reported");
     }
 
+    fn adapter(name: &str, wifi: bool, connected: bool) -> pulse_readings::NetAdapter {
+        pulse_readings::NetAdapter {
+            name: name.into(),
+            model: if wifi {
+                "Intel(R) Wi-Fi 6E AX211 160MHz".into()
+            } else {
+                "Realtek PCIe 2.5GbE Family Controller".into()
+            },
+            kind: if wifi {
+                pulse_readings::NetKind::WiFi
+            } else {
+                pulse_readings::NetKind::Ethernet
+            },
+            connected,
+            down_bps: if connected { 1_677_722 } else { 0 },
+            up_bps: if connected { 190 * 1024 } else { 0 },
+            signal_dbm: (wifi && connected).then_some(-58),
+        }
+    }
+
+    fn net_snap(adapters: Vec<pulse_readings::NetAdapter>) -> Snapshot {
+        let mut s = snap(20);
+        s.net_down_bps = 3 << 20;
+        s.net_up_bps = 300 << 10;
+        s.net_detail.adapters = adapters;
+        s
+    }
+
+    const NET_ASK: NetworkAsk = NetworkAsk {
+        range: Range::Hour1,
+        dense: false,
+        listed: true,
+    };
+
+    #[test]
+    fn the_network_scale_steps_up_to_fit_the_busier_direction() {
+        let kb = |k: f32| k / 1024.0;
+        assert_eq!(net_scale(0.0), kb(100.0));
+        assert_eq!(net_scale(kb(150.0)), kb(200.0));
+        assert_eq!(net_scale(kb(450.0)), kb(500.0));
+        assert_eq!(net_scale(kb(600.0)), 1.0);
+        assert_eq!(net_scale(1.7), 2.0);
+        assert_eq!(net_scale(3.0), 5.0);
+        assert_eq!(net_scale(11.0), 20.0);
+        assert_eq!(net_scale(900.0), 1000.0);
+        assert_eq!(net_scale_label(kb(100.0)), "100 KB/s");
+        assert_eq!(net_scale_label(kb(500.0)), "500 KB/s");
+        assert_eq!(net_scale_label(2.0), "2 MB/s");
+        assert_eq!(net_scale_label(2048.0), "2 GB/s");
+
+        let start = Instant::now();
+        let mut store = Store::new(start);
+        for i in 0..=1_800u64 {
+            store.push(&net_snap(Vec::new()), start + Duration::from_secs(i * 2));
+        }
+        let now = start + Duration::from_secs(3_600);
+        let c = network(&net_snap(Vec::new()), &store, now, NET_ASK);
+        // 3 MB/s down: the 5 MB/s step, the line at 3/5 of the plot.
+        assert_eq!(c.scale, "5 MB/s");
+        assert_eq!(c.ago, "1 hour ago");
+        let ys = |path: &str| -> Vec<f32> {
+            path.split(['M', 'L', ' '])
+                .filter_map(|s| s.parse().ok())
+                .skip(1)
+                .step_by(2)
+                .collect()
+        };
+        // 54 - 2 - 0.6 * 49 = 22.6 px from the top.
+        assert!(ys(&c.chart.line).iter().all(|&y| (y - 22.6).abs() < 0.11));
+        // Up, 300 KB/s on the same scale: a line, no area.
+        let up = 54.0 - 2.0 - (300.0 / 1024.0 / 5.0) * 49.0;
+        assert!(ys(&c.up_line).iter().all(|&y| (y - up).abs() < 0.11));
+        assert!(!c.up_line.is_empty() && c.chart.fill.ends_with('Z'));
+        // The strip: the compact panel's whole width.
+        let d = network(
+            &net_snap(Vec::new()),
+            &store,
+            now,
+            NetworkAsk {
+                dense: true,
+                ..NET_ASK
+            },
+        );
+        assert!(d.chart.line.contains(&format!("{:.1}", PLOT_STRIP.w)));
+        assert!(d.up_line.contains(&format!("{:.1}", PLOT_STRIP.w)));
+    }
+
+    #[test]
+    fn each_adapter_says_what_it_is_and_what_it_moves() {
+        let s = net_snap(vec![
+            adapter("Ethernet", false, true),
+            adapter("Wi-Fi", true, true),
+        ]);
+        let c = network(&s, &Store::new(Instant::now()), Instant::now(), NET_ASK);
+        assert!(c.none.is_empty());
+        let [e, w] = &c.adapters[..] else {
+            panic!("{:?}", c.adapters)
+        };
+        assert_eq!(e.name, "Ethernet");
+        assert_eq!(e.model, "Realtek PCIe 2.5GbE Family Controller");
+        assert!(!e.wifi && e.connected);
+        assert_eq!((e.down.as_str(), e.up.as_str()), ("1.6 MB/s", "190 KB/s"));
+        assert_eq!(
+            e.label,
+            "Ethernet: Realtek PCIe 2.5GbE Family Controller, down 1.6 MB/s, up 190 KB/s"
+        );
+        // -58 dBm is 84 in Windows' quality: strong, three arcs.
+        assert!(w.wifi);
+        assert_eq!(
+            w.model,
+            "strong signal, 84% \u{b7} Intel Wi-Fi 6E AX211 160MHz"
+        );
+        assert_eq!(w.bars, 3);
+    }
+
+    #[test]
+    fn the_signal_is_shown_only_when_windows_gave_it() {
+        let mut a = adapter("Wi-Fi", true, true);
+        for (dbm, words, bars) in [
+            (-60, "strong signal, 80%", 3),
+            (-67, "fair signal, 66%", 2),
+            (-83, "fair signal, 34%", 2),
+            (-84, "weak signal, 32%", 1),
+            (-95, "weak signal, 10%", 1),
+        ] {
+            a.signal_dbm = Some(dbm);
+            let r = adapter_row(&a);
+            assert!(r.model.starts_with(words), "{dbm}: {}", r.model);
+            assert_eq!(r.bars, bars, "{dbm}");
+        }
+        // Connected, no signal from Windows: no words, the icon claims only
+        // that it is connected.
+        a.signal_dbm = None;
+        let r = adapter_row(&a);
+        assert_eq!(r.model, "Intel Wi-Fi 6E AX211 160MHz");
+        assert_eq!(r.bars, 3);
+        // Not connected: no speeds, no signal, no lit arcs.
+        let off = adapter_row(&adapter("Wi-Fi", true, false));
+        assert!(off.down.is_empty() && off.up.is_empty());
+        assert_eq!(off.bars, 0);
+        assert!(!off.connected);
+        assert_eq!(
+            off.label,
+            "Wi-Fi: Intel Wi-Fi 6E AX211 160MHz, not connected"
+        );
+        // No model and a signal: the signal alone.
+        a.model = String::new();
+        a.signal_dbm = Some(-75);
+        assert_eq!(adapter_row(&a).model, "fair signal, 50%");
+    }
+
+    #[test]
+    fn the_tile_shows_how_the_pc_is_connected() {
+        let mut n = pulse_readings::NetDetail {
+            adapters: vec![
+                adapter("Ethernet", false, true),
+                adapter("Wi-Fi", true, true),
+            ],
+        };
+        // Both move the same: Ethernet on a tie.
+        assert_eq!(tile_icon(&n, true), Some((1, 0, "Ethernet".to_owned())));
+        n.adapters[0].connected = false;
+        assert_eq!(
+            tile_icon(&n, true),
+            Some((2, 3, "Wi-Fi, strong signal".to_owned()))
+        );
+        n.adapters[1].signal_dbm = None;
+        assert_eq!(tile_icon(&n, true), Some((2, 3, "Wi-Fi".to_owned())));
+        n.adapters[1].connected = false;
+        assert_eq!(tile_icon(&n, true), Some((0, 0, String::new())));
+        // A hidden reading: keep what the tile shows.
+        assert_eq!(tile_icon(&n, false), None);
+    }
+
+    #[test]
+    fn no_adapters_says_why() {
+        let s = net_snap(Vec::new());
+        let store = Store::new(Instant::now());
+        let c = network(&s, &store, Instant::now(), NET_ASK);
+        assert!(c.adapters.is_empty());
+        assert_eq!(c.none, "No Ethernet or Wi-Fi adapter found");
+        let hidden = network(
+            &s,
+            &store,
+            Instant::now(),
+            NetworkAsk {
+                listed: false,
+                ..NET_ASK
+            },
+        );
+        assert_eq!(hidden.none, "Reading the adapters");
+        // Before any reading: the smallest step, and the chart says so.
+        assert_eq!(c.scale, "100 KB/s");
+        assert!(c.chart.line.is_empty() && c.up_line.is_empty());
+    }
+
     #[test]
     fn the_compact_panel_keeps_room_for_the_tallest_card() {
         assert_eq!(dense_height_max(), dense_height(Card::Memory));
         assert!(dense_height(Card::Processor) <= dense_height_max());
         assert_eq!(dense_height(Card::Drives), 0.0);
         assert!(dense_height(Card::Graphics) <= dense_height_max());
+        assert!(dense_height(Card::Network) <= dense_height_max());
     }
 
     fn gpu(luid: u64, name: &str, busy: Option<f32>) -> pulse_readings::Gpu {
@@ -2044,6 +2466,7 @@ mod tests {
         assert_eq!(Card::from_index(3), Some(Card::Graphics));
         assert_eq!(Card::from_index(4), Some(Card::Drives));
         assert_eq!(Card::from_index(6), None);
+        assert_eq!(Card::from_index(5), Some(Card::Network));
         assert_eq!(ghz(3_800), "3.8 GHz");
     }
 }
