@@ -5888,7 +5888,7 @@ export component PanelWindow inherits Window {
     if !root.compact: Rectangle {
         x: 11px;
         y: root.foot-y + 4.5px;
-        width: min(keys-row.preferred-width + 8px, ago-t.x - 10px - self.x);
+        width: min(keys-row.preferred-width + 8px, ago-box.x + ago-box.width - ago-t.preferred-width - 10px - self.x);
         height: 27px;
         border-radius: 7px;
         background: root.keys.length > 0 && (keys-ta.has-hover || keys-fs.has-focus) ? Theme.soft : transparent;
@@ -5944,27 +5944,26 @@ export component PanelWindow inherits Window {
         }
     }
 
-    // The age's width, measured apart: a text sized by its own preferred
-    // width kept the width of its first, empty text in the app.
-    ago-measure := Text {
-        visible: false;
-        text: root.ago;
-        font-family: "Inter";
-        font-size: 13px;
-    }
-
-    ago-t := Text {
+    // The age, right-aligned in a box wider than it ever is; the shortcut
+    // ends 10 px before its text. (A text sized from its own or a hidden
+    // text's preferred width kept the width of its first, empty text in the
+    // built app, and showed only a sliver of "Updated".)
+    ago-box := Rectangle {
         x: root.width - 15px - self.width;
         y: root.foot-y + 8.5px;
-        width: ago-measure.preferred-width + 1px;
+        width: 150px;
         height: 19px;
         visible: !root.compact;
-        text: root.ago;
-        font-family: "Inter";
-        font-size: 13px;
-        color: Theme.mute;
-        horizontal-alignment: right;
-        vertical-alignment: center;
+        ago-t := Text {
+            width: parent.width;
+            height: parent.height;
+            text: root.ago;
+            font-family: "Inter";
+            font-size: 13px;
+            color: Theme.mute;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
     }
 
     // The Settings screen, a layer over the whole panel.
