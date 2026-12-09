@@ -48,7 +48,7 @@ struct Config {
     show: bool,
     theme: i32,
     selftest_report: Option<String>,
-    /// PULSE_OPEN=settings|drives|cards|memory|memory-more|processor|processor-more:
+    /// PULSE_OPEN=settings|drives|cards|memory|memory-more|processor|processor-more|network:
     /// start with the Settings screen, the list of drives or of cards, or a
     /// detail card open.
     open: Option<OpenHook>,
@@ -125,6 +125,9 @@ struct Latest {
     at: Instant,
     /// When the app rows in `snap` were scanned.
     apps_at: Instant,
+    /// Whether this reading listed the network adapters (a shown panel's
+    /// reading does; a hidden one leaves them out).
+    listed: bool,
 }
 
 enum ReaderCmd {
@@ -308,6 +311,8 @@ struct Panel {
     /// The Processor card's bars and its programs under More.
     cpu_cores: Rc<VecModel<f32>>,
     cpu_apps: Rc<VecModel<AppItem>>,
+    /// The Network card's adapters.
+    net_adapters: Rc<VecModel<NetAdapterItem>>,
 }
 
 /// The open card's figures, built while the newest reading is locked and
@@ -315,6 +320,7 @@ struct Panel {
 enum CardView {
     Memory(MemCardData, Vec<AppView>),
     Processor(CpuCardData, Vec<f32>, Vec<AppView>),
+    Network(NetCardData, Vec<detail::AdapterRow>),
 }
 
 /// A second start or `--quit` that arrived before the window existed.
@@ -429,7 +435,7 @@ impl Panel {
         let has_battery = l.extra.battery.is_some();
         let bottom = Bottom::new(mode.shown, has_battery);
         self.reading_at.set(l.at);
-        let card = self.card_view(&l.snap, mode.view == PanelView::Compact);
+        let card = self.card_view(&l.snap, l.listed, mode.view == PanelView::Compact);
         drop(guard);
         match card {
             Some(CardView::Memory(data, apps)) => {
@@ -442,6 +448,22 @@ impl Panel {
                 fill(&self.cpu_cores, cores.into_iter());
                 let items: Vec<AppItem> = apps.into_iter().map(|a| self.app_item(a)).collect();
                 fill(&self.cpu_apps, items.into_iter());
+            }
+            Some(CardView::Network(data, adapters)) => {
+                self.ui.set_net_card(data);
+                fill(
+                    &self.net_adapters,
+                    adapters.into_iter().map(|a| NetAdapterItem {
+                        name: a.name.into(),
+                        model: a.model.into(),
+                        wifi: a.wifi,
+                        connected: a.connected,
+                        bars: a.bars,
+                        down: a.down.into(),
+                        up: a.up.into(),
+                        label: a.label.into(),
+                    }),
+                );
             }
             None => {}
         }
@@ -572,11 +594,40 @@ impl Panel {
 
     /// The open card's figures from the newest reading and the store; `None`
     /// with no card open (nothing is built for a closed card).
-    fn card_view(&self, snap: &Snapshot, dense: bool) -> Option<CardView> {
+    /// `listed`: whether the reading listed the network adapters.
+    fn card_view(&self, snap: &Snapshot, listed: bool, dense: bool) -> Option<CardView> {
         match self.card.get()? {
             Card::Memory => Some(self.memory_view(snap, dense)),
             Card::Processor => Some(self.processor_view(snap, dense)),
+            Card::Network => Some(self.network_view(snap, listed, dense)),
         }
+    }
+
+    fn network_view(&self, snap: &Snapshot, listed: bool, dense: bool) -> CardView {
+        let ask = detail::NetworkAsk {
+            range: self.range.get(),
+            dense,
+            listed,
+        };
+        let c = {
+            let store = self
+                .store
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            detail::network(snap, &store, Instant::now(), ask)
+        };
+        let data = NetCardData {
+            line: c.chart.line.into(),
+            fill: c.chart.fill.into(),
+            up_line: c.up_line.into(),
+            empty: c.chart.empty,
+            started: c.chart.started.into(),
+            started2: c.chart.started2.into(),
+            scale: c.scale.into(),
+            ago: c.ago.into(),
+            none: c.none.into(),
+        };
+        CardView::Network(data, c.adapters)
     }
 
     fn processor_view(&self, snap: &Snapshot, dense: bool) -> CardView {
@@ -699,8 +750,14 @@ impl Panel {
     /// A card's link into Windows. Task Manager takes the focus, so a panel
     /// that hides on blur goes away by itself.
     fn card_link(&self, which: i32) {
-        if let Some(Card::Memory | Card::Processor) = Card::from_index(which) {
-            win::open_program(detail::TASK_MANAGER);
+        match Card::from_index(which) {
+            Some(Card::Memory | Card::Processor) => {
+                win::open_program(detail::TASK_MANAGER);
+            }
+            Some(Card::Network) => {
+                win::open_program(detail::NETWORK_SETTINGS);
+            }
+            None => {}
         }
     }
 
@@ -1403,6 +1460,8 @@ fn spawn_reader(
         let stress = std::env::var_os("PULSE_STRESS").is_some();
         let warn = std::env::var_os("PULSE_WARN").is_some();
         let no_apps = std::env::var_os("PULSE_NOAPPS").is_some();
+        // A development knob: the Network card's cases (see `logic::apply_net`).
+        let net_knob = std::env::var("PULSE_NET").ok();
         let drives_sim = std::env::var("PULSE_DRIVES")
             .ok()
             .and_then(|v| v.trim().parse::<usize>().ok());
@@ -1435,7 +1494,8 @@ fn spawn_reader(
             let visible = shown.load(Ordering::Relaxed);
             // A reading nobody looks at is not taken (a hidden tile).
             src.want(logic::wanted_from(wanted.load(Ordering::Relaxed)));
-            let mut snap = src.read(visible || force_apps);
+            let listed = visible || force_apps;
+            let mut snap = src.read(listed);
             if snap.apps.is_empty() {
                 snap.apps.clone_from(&rows.0);
                 snap.apps_by_cpu.clone_from(&rows.1);
@@ -1502,6 +1562,14 @@ fn spawn_reader(
                 pulse_readings::simulate_drives(&mut drives, n);
                 snap.set_drives(drives);
             }
+            if let Some(v) = &net_knob {
+                // A development knob: the Network card's cases.
+                let (down, up) = (snap.net_down_bps, snap.net_up_bps);
+                logic::apply_net(&mut snap.net_detail, v, down, up);
+            }
+            if stress {
+                logic::apply_net(&mut snap.net_detail, "stress", 0, 0);
+            }
             force_apps = false;
             let now = Instant::now();
             hist.push(&snap, now);
@@ -1538,6 +1606,7 @@ fn spawn_reader(
                 hist: hist.clone(),
                 at: now,
                 apps_at,
+                listed,
             });
             // Shown: the UI thread hears of every reading. Hidden: only of a
             // change of the tray picture, so a hidden Pulse wakes the UI
@@ -1681,6 +1750,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     ui.set_cpu_cores(ModelRc::from(cpu_cores.clone()));
     let cpu_apps = Rc::new(VecModel::<AppItem>::default());
     ui.set_cpu_apps(ModelRc::from(cpu_apps.clone()));
+    let net_adapters = Rc::new(VecModel::<NetAdapterItem>::default());
+    ui.set_net_adapters(ModelRc::from(net_adapters.clone()));
     let shown = Arc::new(AtomicBool::new(false));
     let knobs = Knobs {
         refresh: Arc::new(AtomicU8::new(settings.hidden_refresh_s)),
@@ -1761,6 +1832,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         mem_apps,
         cpu_cores,
         cpu_apps,
+        net_adapters,
     });
     PANEL.with(|p| *p.borrow_mut() = Some(panel.clone()));
     panel.sync_settings_ui();

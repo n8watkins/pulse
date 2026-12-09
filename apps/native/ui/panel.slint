@@ -2084,6 +2084,32 @@ export struct CpuCardData {
     speed: string,
 }
 
+// The Network card's figures, from `detail::NetworkCard` in src/detail.rs
+// (the adapters are a model of their own).
+export struct NetCardData {
+    line: string,
+    fill: string,
+    up-line: string,
+    empty: float,
+    started: string,
+    started2: string,
+    scale: string,
+    ago: string,
+    none: string,
+}
+
+// One adapter of the Network card, from `detail::AdapterRow`.
+export struct NetAdapterItem {
+    name: string,
+    model: string,
+    wifi: bool,
+    connected: bool,
+    bars: int,
+    down: string,
+    up: string,
+    label: string,
+}
+
 // The time range: 3 min, 1 hour, 24 hours (0 to 2).
 component RangeSeg inherits Rectangle {
     in property <int> current;
@@ -3017,6 +3043,285 @@ component ProcessorCard inherits Rectangle {
     }
 }
 
+// How a network adapter connects, drawn for Pulse (not taken from any icon
+// set): Ethernet is a small monitor with a plug; Wi-Fi is a fan whose lit
+// arcs (`bars`, 0 to 3) show the signal, the others faint. The strokes are
+// the 24 px drawing's 1.9 and 2.1 at the icon's size; the Path is widened by
+// its stroke so the drawing keeps its size (Slint fits it inside the stroke).
+component NetIcon inherits Rectangle {
+    in property <bool> wifi;
+    in property <int> bars;
+    in property <color> ink: Theme.mute;
+    in property <length> size: 14px;
+    property <length> sw: root.size * (root.wifi ? 2.1 : 1.9) / 24;
+    property <color> dim: root.ink.with-alpha(0.42);
+    width: root.size;
+    height: root.size;
+    accessible-role: AccessibleRole.none;
+    if !root.wifi: Path {
+        x: -root.sw / 2;
+        y: -root.sw / 2;
+        width: root.size + root.sw;
+        height: root.size + root.sw;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M4 3.5 H15 A1.5 1.5 0 0 1 16.5 5 V12.5 A1.5 1.5 0 0 1 15 14 H4 A1.5 1.5 0 0 1 2.5 12.5 V5 A1.5 1.5 0 0 1 4 3.5 Z M6.5 19 H12.5 M9.5 14 V19 M16.5 13.5 H20.5 A1 1 0 0 1 21.5 14.5 V17.5 A1 1 0 0 1 20.5 18.5 H16.5 A1 1 0 0 1 15.5 17.5 V14.5 A1 1 0 0 1 16.5 13.5 Z M17.5 18.5 V21 M19.5 18.5 V21 M18.5 13.5 V11.5";
+        stroke: root.ink;
+        stroke-width: root.sw;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+    if root.wifi: Path {
+        x: -root.sw / 2;
+        y: -root.sw / 2;
+        width: root.size + root.sw;
+        height: root.size + root.sw;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M10.6 19 A1.4 1.4 0 1 0 13.4 19 A1.4 1.4 0 1 0 10.6 19 Z";
+        fill: root.bars > 0 ? root.ink : root.dim;
+    }
+    for r[i] in [4.5, 9, 13.5]: Path {
+        visible: root.wifi;
+        x: -root.sw / 2;
+        y: -root.sw / 2;
+        width: root.size + root.sw;
+        height: root.size + root.sw;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M" + (12 - r * 0.707) + " " + (19 - r * 0.707) + " A" + r + " " + r + " 0 0 1 " + (12 + r * 0.707) + " " + (19 - r * 0.707);
+        stroke: root.bars > i ? root.ink : root.dim;
+        stroke-width: root.sw;
+        stroke-line-cap: round;
+    }
+}
+
+// One adapter in the Network card: its icon, its name, the model after it
+// (full card only, cut with an ellipsis first), and at the right what it
+// moves now, or "Not connected".
+component AdapterLine inherits Rectangle {
+    in property <NetAdapterItem> item;
+    in property <bool> show-model;
+    height: 19px;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.item.label;
+    NetIcon {
+        x: 0;
+        y: (root.height - self.height) / 2;
+        wifi: root.item.wifi;
+        bars: root.item.bars;
+        ink: root.item.connected || root.item.wifi ? Theme.mute : Theme.mute.with-alpha(0.42);
+    }
+
+    // The right part: "↓ 1.6 MB/s ↑ 190 KB/s" or "Not connected".
+    speeds := HorizontalLayout {
+        x: root.width - self.preferred-width;
+        height: root.height;
+        spacing: 3px;
+        if root.item.connected: Text {
+            text: "\u{2193}";
+            font-family: "Inter";
+            font-size: 12.5px;
+            color: Theme.mute;
+            vertical-alignment: center;
+        }
+        if root.item.connected: Text {
+            text: root.item.down;
+            font-family: "Inter";
+            font-size: 12.5px;
+            font-weight: 600;
+            color: Theme.ink;
+            vertical-alignment: center;
+        }
+        if root.item.connected: Rectangle {
+            width: 3px;
+        }
+        if root.item.connected: Text {
+            text: "\u{2191}";
+            font-family: "Inter";
+            font-size: 12.5px;
+            color: Theme.mute;
+            vertical-alignment: center;
+        }
+        if root.item.connected: Text {
+            text: root.item.up;
+            font-family: "Inter";
+            font-size: 12.5px;
+            font-weight: 600;
+            color: Theme.ink;
+            vertical-alignment: center;
+        }
+        if !root.item.connected: Text {
+            text: "Not connected";
+            font-family: "Inter";
+            font-size: 12.5px;
+            color: Theme.mute;
+            vertical-alignment: center;
+        }
+    }
+
+    property <length> avail: max(0px, speeds.x - 8px - name-t.x);
+    name-t := Text {
+        x: 20px;
+        width: min(self.preferred-width, root.avail);
+        height: root.height;
+        text: root.item.name;
+        font-family: "Inter";
+        font-size: 12.5px;
+        color: Theme.ink;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    if root.show-model && root.item.model != "": Text {
+        x: name-t.x + name-t.width + 8px;
+        width: max(0px, speeds.x - 8px - self.x);
+        visible: self.width >= 24px;
+        height: root.height;
+        text: root.item.model;
+        font-family: "Inter";
+        font-size: 12px;
+        color: Theme.mute;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+// The Network card: download (an area) and upload (a muted line) over the
+// range on one scale, a legend naming them (full card), and each Ethernet
+// and Wi-Fi adapter on one line. It has no More: what Windows gives without
+// administrator rights all fits above.
+component NetworkCard inherits Rectangle {
+    in property <NetCardData> d;
+    in property <[NetAdapterItem]> adapters;
+    in property <bool> dense;
+    in property <int> range;
+    in property <length> join-x;
+    in property <length> join-w;
+    in property <length> join: 8px;
+    callback range-picked(int);
+    callback link-clicked;
+    // As in `MemoryCard`. No More row: `more-top` and `prev-top` are its
+    // whole height, so More's reveal is never asked of it.
+    out property <length> full-h: frame.height;
+    out property <length> more-top: frame.height;
+    out property <length> prev-top: frame.height;
+    out property <length> pad: root.dense ? 8px : 10px;
+    property <length> plot-w: root.dense ? 342px : 300px;
+    property <length> plot-h: root.dense ? 34px : 54px;
+    height: frame.height;
+    frame := CardFrame {
+        join-x: root.join-x;
+        join-w: root.join-w;
+        join: root.join;
+        dense: root.dense;
+        body-h: body.preferred-height;
+        body := VerticalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            padding-top: root.dense ? 8px : 10px;
+            padding-bottom: root.dense ? 8px : 10px;
+            alignment: start;
+            CardHead {
+                dense: root.dense;
+                range: root.range;
+                link: "Network settings";
+                link-hint: "Opens Network & internet in Windows Settings";
+                range-picked(i) => {
+                    root.range-picked(i);
+                }
+                link-clicked => {
+                    root.link-clicked();
+                }
+            }
+
+            Rectangle {
+                height: 6px;
+            }
+
+            Rectangle {
+                height: chart.height;
+                chart := HistoryChart {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    strip: root.dense;
+                    plot-w: root.plot-w;
+                    plot-h: root.plot-h;
+                    line: root.d.line;
+                    fill: root.d.fill;
+                    empty: root.d.empty;
+                    started: root.d.started;
+                    started2: root.d.started2;
+                    scale: root.d.scale;
+                    ago: root.d.ago;
+                    accent: Theme.c-net;
+                }
+
+                // Upload, on the download's scale. Slint fits a path inside
+                // its stroke: this thinner line is placed so its points land
+                // where the 2 px download line's would.
+                Path {
+                    x: 0.25px;
+                    y: 0.25px;
+                    width: root.plot-w - 0.5px;
+                    height: root.plot-h - 0.5px;
+                    viewbox-x: 0;
+                    viewbox-y: 0;
+                    viewbox-width: root.plot-w / 1px;
+                    viewbox-height: root.plot-h / 1px;
+                    commands: root.d.up-line;
+                    stroke: Theme.mute;
+                    stroke-width: 1.5px;
+                    stroke-line-join: round;
+                }
+            }
+
+            if !root.dense: Rectangle {
+                height: 4px;
+            }
+
+            if !root.dense: HorizontalLayout {
+                height: 18px;
+                spacing: 12px;
+                alignment: start;
+                LegendItem {
+                    swatch: Theme.c-net;
+                    label: "Down";
+                }
+
+                LegendItem {
+                    swatch: Theme.mute;
+                    label: "Up";
+                }
+            }
+
+            Rectangle {
+                height: 8px;
+            }
+
+            for a[i] in root.adapters: VerticalLayout {
+                padding-top: i == 0 ? 0px : 6px;
+                AdapterLine {
+                    item: a;
+                    show-model: !root.dense;
+                }
+            }
+
+            if root.d.none != "": CardCaption {
+                text: root.d.none;
+                font-size: 12.5px;
+            }
+        }
+    }
+}
+
 export component PanelWindow inherits Window {
     in property <string> status: "";
     in property <bool> status-warn: false;
@@ -3042,6 +3347,8 @@ export component PanelWindow inherits Window {
     in property <CpuCardData> cpu-card;
     in property <[float]> cpu-cores;
     in property <[AppItem]> cpu-apps;
+    in property <NetCardData> net-card;
+    in property <[NetAdapterItem]> net-adapters;
     callback card-toggled(int);
     callback card-range-picked(int);
     callback card-more-toggled;
@@ -3255,9 +3562,9 @@ export component PanelWindow inherits Window {
     property <length> drive-low-prev-top: 0px;
 
     // Network (5), as Graphics.
-    property <length> net-low-full: 0px;
-    property <length> net-low-more-top: 0px;
-    property <length> net-low-prev-top: 0px;
+    property <length> net-low-full: root.card == 5 ? net.full-h : 0px;
+    property <length> net-low-more-top: root.card == 5 ? net.more-top : 0px;
+    property <length> net-low-prev-top: root.card == 5 ? net.prev-top : 0px;
 
     // The open low card's height, 0 when none is open.
     property <length> low-full: max(root.gpu-low-full, root.drive-low-full, root.net-low-full);
@@ -3643,6 +3950,12 @@ export component PanelWindow inherits Window {
         s: root.net-sub;
         bar: false;
         accent: Theme.c-net;
+        tappable: !root.settings-open;
+        open: root.card == 5;
+        label: "Network details";
+        clicked => {
+            root.card-toggled(5);
+        }
     }
 
     if !root.compact && root.show-bat: Rectangle {
@@ -3764,9 +4077,12 @@ export component PanelWindow inherits Window {
         y: root.foot-y + 5px;
         width: net-fig.width + 8px;
         visible: root.compact && root.show-net;
-        tappable: false;
-        open: false;
+        tappable: !root.settings-open;
+        open: root.card == 5;
         label: "Network details";
+        clicked => {
+            root.card-toggled(5);
+        }
         net-fig := FootFig {
             x: 4px;
             y: 2px;
@@ -3816,6 +4132,22 @@ export component PanelWindow inherits Window {
             // Drives card (4).
 
             // Network card (5).
+            net := NetworkCard {
+                y: 0;
+                width: parent.width;
+                visible: root.shown-card == 5;
+                join: 0px;
+                dense: root.compact;
+                d: root.net-card;
+                adapters: root.net-adapters;
+                range: root.card-range;
+                range-picked(i) => {
+                    root.card-range-picked(i);
+                }
+                link-clicked => {
+                    root.card-link(5);
+                }
+            }
         }
     }
 

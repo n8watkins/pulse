@@ -190,7 +190,7 @@ pub enum OpenHook {
     },
 }
 
-/// `PULSE_OPEN=settings|settings-end|drives|cards|memory|memory-more|processor|processor-more`
+/// `PULSE_OPEN=settings|settings-end|drives|cards|memory|memory-more|processor|processor-more|network`
 /// (any case); anything else opens nothing.
 pub fn parse_open(v: &str) -> Option<OpenHook> {
     use crate::detail::Card;
@@ -204,6 +204,8 @@ pub fn parse_open(v: &str) -> Option<OpenHook> {
         "memory-more" => card(Card::Memory, true),
         "processor" => card(Card::Processor, false),
         "processor-more" => card(Card::Processor, true),
+        // The Network card has no More.
+        "network" => card(Card::Network, false),
         _ => None,
     }
 }
@@ -244,6 +246,63 @@ pub fn apply_hide(shown: TilesShown, v: &str) -> TilesShown {
     out
 }
 
+/// `PULSE_NET=ethernet|wifi-off|wifi-weak|wifi-nosignal|none` (a test hook):
+/// reshapes the adapters a reading listed, to picture the Network card's
+/// cases on any PC. `ethernet` keeps the Ethernet adapters only; `wifi-off`
+/// leaves every Wi-Fi adapter disconnected; `wifi-weak` and `wifi-nosignal`
+/// keep the Wi-Fi adapters only, connected and carrying all the traffic
+/// (`down`, `up`), at -88 dBm or with no signal from Windows; `none` lists
+/// nothing. `stress` (from `PULSE_STRESS`) gives every adapter a very long
+/// name and model. A reading that listed no adapters (the panel was hidden)
+/// is left alone; unknown words change nothing.
+pub fn apply_net(net: &mut pulse_readings::NetDetail, v: &str, down: u64, up: u64) {
+    use pulse_readings::NetKind;
+    if net.adapters.is_empty() {
+        return;
+    }
+    let wifi_only = |net: &mut pulse_readings::NetDetail, dbm: Option<i32>| {
+        net.adapters.retain(|a| a.kind == NetKind::WiFi);
+        for a in &mut net.adapters {
+            a.connected = true;
+            a.signal_dbm = dbm;
+            (a.down_bps, a.up_bps) = (down, up);
+        }
+    };
+    match v.trim().to_ascii_lowercase().as_str() {
+        "ethernet" => {
+            net.adapters.retain(|a| a.kind == NetKind::Ethernet);
+            for a in &mut net.adapters {
+                (a.down_bps, a.up_bps) = (down, up);
+            }
+        }
+        "wifi-off" => {
+            for a in net.adapters.iter_mut().filter(|a| a.kind == NetKind::WiFi) {
+                a.connected = false;
+                a.signal_dbm = None;
+                (a.down_bps, a.up_bps) = (0, 0);
+            }
+        }
+        "wifi-weak" => wifi_only(net, Some(-88)),
+        "wifi-nosignal" => wifi_only(net, None),
+        "none" => net.adapters.clear(),
+        "stress" => {
+            for (i, a) in net.adapters.iter_mut().enumerate() {
+                let kind = if a.kind == NetKind::WiFi {
+                    "Wi-Fi"
+                } else {
+                    "Ethernet"
+                };
+                a.name = format!("{kind} connection to the upstairs office {}", i + 1);
+                a.model = format!("Intel(R) {kind} Controller with a very long model name");
+                if a.connected {
+                    (a.down_bps, a.up_bps) = (999 * (1 << 20), 999 * (1 << 20));
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Which readings the reader thread may skip, as the bits it reads: 1 the
 /// graphics cards (they are read only while the Graphics tile is shown), 2
 /// the drives' speeds (only while the Drive tile is shown).
@@ -275,6 +334,8 @@ mod tests {
         assert_eq!(parse_open("Memory-More"), card(Card::Memory, true));
         assert_eq!(parse_open("processor"), card(Card::Processor, false));
         assert_eq!(parse_open(" PROCESSOR-more"), card(Card::Processor, true));
+        assert_eq!(parse_open("Network"), card(Card::Network, false));
+        assert_eq!(parse_open("network-more"), None);
         use crate::history::Range;
         assert_eq!(parse_range("24h"), Some(Range::Hour24));
         assert_eq!(parse_range(" 3M "), Some(Range::Min3));
@@ -283,6 +344,63 @@ mod tests {
         for bad in ["", "1", "list", "drive", "cpu", "processor-less"] {
             assert_eq!(parse_open(bad), None, "{bad:?}");
         }
+    }
+
+    #[test]
+    fn the_net_hook_reshapes_only_listed_adapters() {
+        use pulse_readings::{NetAdapter, NetDetail, NetKind};
+        let two = || NetDetail {
+            adapters: vec![
+                NetAdapter {
+                    name: "Ethernet".into(),
+                    kind: NetKind::Ethernet,
+                    connected: true,
+                    down_bps: 90,
+                    ..NetAdapter::default()
+                },
+                NetAdapter {
+                    name: "Wi-Fi".into(),
+                    kind: NetKind::WiFi,
+                    connected: true,
+                    down_bps: 10,
+                    signal_dbm: Some(-58),
+                    ..NetAdapter::default()
+                },
+            ],
+        };
+        let mut n = two();
+        apply_net(&mut n, "Ethernet", 100, 7);
+        assert_eq!(n.adapters.len(), 1);
+        assert_eq!((n.adapters[0].down_bps, n.adapters[0].up_bps), (100, 7));
+        let mut n = two();
+        apply_net(&mut n, "wifi-off", 100, 7);
+        assert!(n.adapters[0].connected && !n.adapters[1].connected);
+        assert_eq!(
+            (n.adapters[1].down_bps, n.adapters[1].signal_dbm),
+            (0, None)
+        );
+        let mut n = two();
+        apply_net(&mut n, "wifi-weak", 100, 7);
+        assert_eq!(n.adapters.len(), 1);
+        assert_eq!(n.adapters[0].signal_dbm, Some(-88));
+        assert_eq!(n.adapters[0].down_bps, 100);
+        let mut n = two();
+        apply_net(&mut n, "wifi-nosignal", 100, 7);
+        assert_eq!(n.adapters[0].signal_dbm, None);
+        let mut n = two();
+        apply_net(&mut n, "stress", 100, 7);
+        assert!(n.adapters[1].name.starts_with("Wi-Fi connection"));
+        assert_eq!(n.adapters[0].up_bps, 999 << 20);
+        let mut n = two();
+        apply_net(&mut n, "none", 100, 7);
+        assert!(n.adapters.is_empty());
+        let mut n = two();
+        apply_net(&mut n, "nonsense", 100, 7);
+        assert_eq!(n, two());
+        // A hidden reading listed nothing: nothing is made up.
+        let mut empty = NetDetail::default();
+        apply_net(&mut empty, "ethernet", 100, 7);
+        assert!(empty.adapters.is_empty());
     }
 
     #[test]
