@@ -184,9 +184,9 @@ impl HistoryRange {
     }
 }
 
-/// A graphics card chosen as the favorite, by what survives a restart: its
-/// name, and which of the cards with that name it is (0 for the first in the
-/// reader's order). The adapter id changes between boots, so it is not kept.
+/// A graphics card, by what survives a restart: its name, and which of the
+/// cards with that name it is (0 for the first in the reader's order). The
+/// adapter id changes between boots, so it is not kept.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CardChoice {
     pub name: String,
@@ -221,12 +221,16 @@ pub struct Settings {
     pub low_mem_level: u8,
     /// The bottom tiles that are shown.
     pub tiles: TilesShown,
-    /// The favorite drive by its name ("D:"); `None` is Automatic (the drive
-    /// Windows runs from). Kept even while the drive is away.
-    pub favorite_drive: Option<String>,
-    /// The favorite graphics card; `None` is Automatic (the card with the
-    /// most video memory). Kept even while the card is away.
-    pub favorite_card: Option<CardChoice>,
+    /// The drives starred in the Drives card, by name ("C:", "D:"): the
+    /// Drives tile takes turns between those that are on the PC. Empty is
+    /// the default, the drive Windows runs from. A drive that is away stays
+    /// starred, so it comes back with the drive. A file from before the
+    /// stars has `favorite_drive`, which becomes the one star.
+    pub drive_stars: Vec<String>,
+    /// The graphics cards starred in the Graphics card, as `drive_stars`:
+    /// empty is the default, the card with the most video memory. A file
+    /// from before the stars has `favorite_card`, which becomes the one star.
+    pub card_stars: Vec<CardChoice>,
     /// Whether tapping a tile opens its detail card. On by default.
     pub detail_cards: bool,
     /// The range every detail card opens on (1 hour by default).
@@ -252,8 +256,8 @@ impl Default for Settings {
             low_mem_alert: true,
             low_mem_level: DEFAULT_LOW_MEM_LEVEL,
             tiles: TilesShown::default(),
-            favorite_drive: None,
-            favorite_card: None,
+            drive_stars: Vec::new(),
+            card_stars: Vec::new(),
             detail_cards: true,
             history_range: HistoryRange::Hour1,
         }
@@ -408,20 +412,40 @@ impl Settings {
         if let Some(v) = map.get("tiles") {
             out.tiles = TilesShown::from_value(v);
         }
-        out.favorite_drive = map
-            .get("favorite_drive")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
-        out.favorite_card = map.get("favorite_card").and_then(|v| {
+        let drive = |v: &Value| {
+            v.as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        };
+        let card = |v: &Value| {
             let name = v.get("name")?.as_str()?.trim();
             let nth = v.get("nth").and_then(Value::as_u64).unwrap_or(0);
             (!name.is_empty()).then(|| CardChoice {
                 name: name.to_owned(),
                 nth: u32::try_from(nth).unwrap_or(0),
             })
-        });
+        };
+        // The stars, or from a file before them the one favorite (none:
+        // the default). A list, even an empty one, wins over the favorite.
+        out.drive_stars = match map.get("drive_stars") {
+            Some(Value::Array(a)) => {
+                dedup(a.iter().filter_map(drive), |a, b| a.eq_ignore_ascii_case(b))
+            }
+            _ => map
+                .get("favorite_drive")
+                .and_then(drive)
+                .into_iter()
+                .collect(),
+        };
+        out.card_stars = match map.get("card_stars") {
+            Some(Value::Array(a)) => dedup(a.iter().filter_map(card), |a, b| a == b),
+            _ => map
+                .get("favorite_card")
+                .and_then(card)
+                .into_iter()
+                .collect(),
+        };
         if let Some(b) = map.get("detail_cards").and_then(Value::as_bool) {
             out.detail_cards = b;
         }
@@ -442,6 +466,17 @@ impl Settings {
         }
         out
     }
+}
+
+/// The items in their order, each once (`same` tells two apart).
+fn dedup<T>(items: impl Iterator<Item = T>, same: impl Fn(&T, &T) -> bool) -> Vec<T> {
+    let mut out: Vec<T> = Vec::new();
+    for i in items {
+        if !out.iter().any(|o| same(o, &i)) {
+            out.push(i);
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -507,8 +542,8 @@ mod tests {
             let s = Settings::from_json(old);
             assert_eq!(s.tiles, TilesShown::default(), "{old}");
             assert!(s.tiles.graphics && s.tiles.drive && s.tiles.network && s.tiles.battery);
-            assert_eq!(s.favorite_drive, None, "{old}");
-            assert_eq!(s.favorite_card, None, "{old}");
+            assert!(s.drive_stars.is_empty(), "{old}");
+            assert!(s.card_stars.is_empty(), "{old}");
         }
     }
 
@@ -532,21 +567,21 @@ mod tests {
     }
 
     #[test]
-    fn the_favorites_are_kept_by_name_and_odd_ones_mean_automatic() {
+    fn an_old_favorite_becomes_the_one_star_and_odd_ones_mean_the_default() {
         let s = Settings::from_json(
             r#"{"favorite_drive":" D: ","favorite_card":{"name":"NVIDIA GeForce RTX 4090","nth":2}}"#,
         );
-        assert_eq!(s.favorite_drive.as_deref(), Some("D:"));
+        assert_eq!(s.drive_stars, ["D:"]);
         assert_eq!(
-            s.favorite_card,
-            Some(CardChoice {
+            s.card_stars,
+            [CardChoice {
                 name: "NVIDIA GeForce RTX 4090".into(),
                 nth: 2
-            })
+            }]
         );
         // No order given: the first card of that name.
         let s = Settings::from_json(r#"{"favorite_card":{"name":"X"}}"#);
-        assert_eq!(s.favorite_card.map(|c| c.nth), Some(0));
+        assert_eq!(s.card_stars.first().map(|c| c.nth), Some(0));
         for odd in [
             r#"{"favorite_drive":"","favorite_card":{"name":""}}"#,
             r#"{"favorite_drive":5,"favorite_card":"X"}"#,
@@ -554,26 +589,49 @@ mod tests {
             r#"{"favorite_card":{"nth":1}}"#,
         ] {
             let s = Settings::from_json(odd);
-            assert_eq!(s.favorite_drive, None, "{odd}");
-            assert_eq!(s.favorite_card, None, "{odd}");
+            assert!(s.drive_stars.is_empty(), "{odd}");
+            assert!(s.card_stars.is_empty(), "{odd}");
         }
     }
 
     #[test]
-    fn a_saved_favorite_survives_save_and_load_by_name_only() {
-        let dir = temp("favorites");
+    fn the_stars_win_over_an_old_favorite_and_skip_odd_or_repeated_entries() {
+        let s = Settings::from_json(
+            r#"{"favorite_drive":"D:","drive_stars":["C:"," e: ","",7,"c:"],
+                "favorite_card":{"name":"Old"},"card_stars":[{"name":"A"},{"name":"A","nth":1},{"name":"A"},{"nth":3},"B"]}"#,
+        );
+        assert_eq!(s.drive_stars, ["C:", "e:"]);
+        let names: Vec<(&str, u32)> = s
+            .card_stars
+            .iter()
+            .map(|c| (c.name.as_str(), c.nth))
+            .collect();
+        assert_eq!(names, [("A", 0), ("A", 1)]);
+        // An empty list is the default, whatever the old favorite said.
+        let s = Settings::from_json(r#"{"favorite_drive":"D:","drive_stars":[]}"#);
+        assert!(s.drive_stars.is_empty());
+        // Not a list: the old favorite, as in a file from before the stars.
+        let s = Settings::from_json(r#"{"favorite_drive":"D:","drive_stars":"C:"}"#);
+        assert_eq!(s.drive_stars, ["D:"]);
+    }
+
+    #[test]
+    fn saved_stars_survive_save_and_load_by_name_only() {
+        let dir = temp("stars");
         let path = dir.join("settings.json");
         let s = Settings {
-            favorite_drive: Some("E:".into()),
-            favorite_card: Some(CardChoice {
+            drive_stars: vec!["E:".into(), "C:".into()],
+            card_stars: vec![CardChoice {
                 name: "Card".into(),
                 nth: 0,
-            }),
+            }],
             ..Settings::default()
         };
         s.save_to(&path).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"E:\"") && text.contains("\"Card\""));
+        assert!(text.contains("\"drive_stars\"") && text.contains("\"E:\""));
+        assert!(text.contains("\"card_stars\"") && text.contains("\"Card\""));
+        assert!(!text.contains("favorite"));
         assert!(!text.to_ascii_lowercase().contains("luid"));
         assert_eq!(Settings::load_from(&path), s);
         let _ = std::fs::remove_dir_all(&dir);
@@ -622,11 +680,11 @@ mod tests {
                 network: false,
                 battery: true,
             },
-            favorite_drive: Some("D:".to_owned()),
-            favorite_card: Some(CardChoice {
+            drive_stars: vec!["D:".to_owned()],
+            card_stars: vec![CardChoice {
                 name: "AMD Radeon RX 7800 XT".to_owned(),
                 nth: 1,
-            }),
+            }],
             detail_cards: false,
             history_range: HistoryRange::Min3,
         };

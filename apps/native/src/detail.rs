@@ -6,8 +6,9 @@
 //! components): change them together.
 
 use crate::history::{self, Grower, Point, Range, Series, Store};
+use crate::stars;
 use crate::view::{self, AppView};
-use pulse_platform::Sort;
+use pulse_platform::{CardChoice, Sort};
 use pulse_readings::Snapshot;
 use std::fmt::Write as _;
 use std::time::Instant;
@@ -89,6 +90,55 @@ pub fn dense_height(card: Card) -> f32 {
 /// The tallest closed card in the compact panel (see [`dense_height`]).
 pub fn dense_height_max() -> f32 {
     Card::ALL.into_iter().map(dense_height).fold(0.0, f32::max)
+}
+
+/// The compact panel's cards from the bottom row (Graphics, Drives and
+/// Network) grow with what the PC has: their own heights (no joiner), as
+/// `GraphicsCard`, `DrivesCard` and `NetworkCard` in `panel.slint` add them
+/// up, for `gpus` cards, drives whose lines are `drive_rows` tall (see
+/// [`drive_line_h`]) and `adapters` network adapters, in that order. Round
+/// 11 keeps the compact panel tall enough for each to open whole.
+#[allow(clippy::cast_precision_loss)]
+pub fn dense_low_heights(gpus: usize, drive_rows: &[f32], adapters: usize) -> [f32; 3] {
+    // Padding 8, range row 24, strip 6 + 34; padding 8 at the end.
+    const TOP: f32 = 8.0 + 24.0 + 6.0 + 34.0;
+    const END: f32 = 8.0;
+    const CAPTION: f32 = 18.0;
+    // Legend 4 + 18 with two cards or more, then 8 and a 24 px row each.
+    let graphics = TOP
+        + if gpus > 1 { 4.0 + 18.0 } else { 0.0 }
+        + 8.0
+        + if gpus == 0 {
+            CAPTION
+        } else {
+            24.0 * gpus as f32
+        }
+        + END;
+    // Read and write legend 4 + 18, 2, the list's heading 20, then the list
+    // (its first five lines; past them it scrolls).
+    let shown: f32 = drive_rows.iter().take(DRIVE_LINES_SHOWN).sum();
+    let all: f32 = drive_rows.iter().sum();
+    let drives = TOP + 4.0 + 18.0 + 2.0 + 20.0 + all.min(shown.max(DRIVE_ROW_H)) + END;
+    // 8, then a 19 px line per adapter 6 apart, or a caption.
+    let network = TOP
+        + 8.0
+        + if adapters == 0 {
+            CAPTION
+        } else {
+            19.0 * adapters as f32 + 6.0 * (adapters - 1) as f32
+        }
+        + END;
+    [graphics, drives, network]
+}
+
+/// A drive's line in the Drives card, its health line included: NVMe drives
+/// have one (see [`HealthLine`]).
+pub fn drive_line_h(info: Option<&pulse_readings::DiskInfo>) -> f32 {
+    if info.is_some_and(|i| i.bus == Some(pulse_readings::DriveBus::Nvme)) {
+        DRIVE_ROW_H + HEALTH_ROW_H
+    } else {
+        DRIVE_ROW_H
+    }
 }
 
 /// A chart: the line and the area under it as path commands in plot px,
@@ -655,8 +705,10 @@ pub struct DriveRow {
     pub used_frac: f32,
     pub free: String,
     pub low: bool,
-    /// The drive the tile shows (a filled star) and the charted one.
+    /// A drive the tile shows (a filled star), the last one it shows (its
+    /// star cannot be taken away) and the charted one.
     pub star: bool,
+    pub last: bool,
     pub charted: bool,
     pub health: HealthLine,
     /// Life used as a share for the small bar (0 to 1) and in words ("6%"),
@@ -701,10 +753,10 @@ pub struct DrivesAsk<'a> {
     pub range: Range,
     pub dense: bool,
     /// The drive picked for the chart, by name; `None` (or a drive that is
-    /// gone) charts the tile's drive.
+    /// gone) charts the first drive the tile shows.
     pub charted: Option<&'a str>,
-    /// The saved favorite drive and the system drive, as the tile reads them.
-    pub favorite: Option<&'a str>,
+    /// The saved stars and the system drive, as the tile reads them.
+    pub stars: &'a [String],
     pub system: Option<&'a str>,
 }
 
@@ -917,7 +969,7 @@ fn drive_row(
         HealthLine::None => {}
     }
     if star {
-        said.push_str(" Shown on the Drive tile.");
+        said.push_str(" Shown on the Drives tile.");
     }
     let health_tip = match health {
         HealthLine::Good => health_tip(&life, &temp, ""),
@@ -931,6 +983,7 @@ fn drive_row(
         free,
         low: d.free_under(view::DISK_LOW),
         star,
+        last: false,
         charted,
         health,
         life_frac,
@@ -960,11 +1013,11 @@ pub fn drives(
     now: Instant,
     ask: DrivesAsk<'_>,
 ) -> DrivesCard {
-    let shown = pulse_readings::favorite_drive(drives, ask.favorite, ask.system);
+    let shown = stars::shown_drives(drives, ask.stars, ask.system);
     let charted = ask
         .charted
         .and_then(|n| drives.iter().find(|d| d.name.eq_ignore_ascii_case(n)))
-        .or(shown);
+        .or(shown.first().copied());
     let plot = if ask.dense { PLOT_STRIP } else { PLOT_DRIVES };
     let t = store.t(now);
     let empty = Series::default();
@@ -988,13 +1041,16 @@ pub fn drives(
     let rows: Vec<DriveRow> = drives
         .iter()
         .map(|d| {
-            drive_row(
+            let star = drives.len() > 1 && shown.iter().any(|s| std::ptr::eq(*s, d));
+            let mut row = drive_row(
                 d,
                 detail.of(&d.name),
-                drives.len() > 1 && shown.is_some_and(|s| std::ptr::eq(s, d)),
+                star,
                 drives.len() > 1 && charted.is_some_and(|c| std::ptr::eq(c, d)),
                 detail.speeds,
-            )
+            );
+            row.last = star && shown.len() == 1;
+            row
         })
         .collect();
     DrivesCard {
@@ -1089,9 +1145,16 @@ pub struct GpuRow {
     /// compact row's "8.3/16 GB" or "0.4 GB". Empty when unknown.
     pub mem: String,
     pub mem_short: String,
-    /// "54 °C" and "hotspot 69 °C", each empty when the driver gives none.
+    /// "54 °C" and "hotspot 69 °C", each empty when the driver gives none;
+    /// `no_temp` when the driver gives no temperature at all (the full card
+    /// says "Temp not available").
     pub temp: String,
     pub hotspot: String,
+    pub no_temp: bool,
+    /// With several cards: one the Graphics tile shows (a filled star), and
+    /// the last one it shows (its star cannot be taken away).
+    pub star: bool,
+    pub last: bool,
 }
 
 /// The Graphics card, ready to draw.
@@ -1108,15 +1171,22 @@ pub struct GraphicsCard {
     /// The legend's names, one per line ("RX 7800 XT", "Built-in"); empty
     /// with one card, whose line needs no name.
     pub legend: Vec<String>,
+    /// More than one card: each row has a star, and the legend ends in
+    /// "on the tile", with ", taking turns" when more than one is starred
+    /// (`turns`).
+    pub stars: bool,
+    pub turns: bool,
     pub rows: Vec<GpuRow>,
 }
 
 /// What the Graphics card needs besides the snapshot and the store.
 #[derive(Clone, Copy, Debug)]
-pub struct GraphicsAsk {
+pub struct GraphicsAsk<'a> {
     pub range: Range,
     /// The compact panel's card (a strip chart).
     pub dense: bool,
+    /// The saved stars, as the tile reads them.
+    pub stars: &'a [CardChoice],
 }
 
 /// A polyline as dashes, 5 px on and 3 px off along its length (the chart
@@ -1174,7 +1244,12 @@ fn gpu_work(g: &pulse_readings::Gpu) -> &'static str {
 /// Builds the Graphics card from the newest reading and the store: one line
 /// per card in one chart, and one row per card with only what the PC reads.
 #[allow(clippy::cast_precision_loss)]
-pub fn graphics(snap: &Snapshot, store: &Store, now: Instant, ask: GraphicsAsk) -> GraphicsCard {
+pub fn graphics(
+    snap: &Snapshot,
+    store: &Store,
+    now: Instant,
+    ask: GraphicsAsk<'_>,
+) -> GraphicsCard {
     let plot = if ask.dense { PLOT_STRIP } else { PLOT_GPU };
     let t = store.t(now);
     let cards: Vec<&pulse_readings::Gpu> = snap.gpus.iter().take(GPU_CHART_LINES).collect();
@@ -1219,21 +1294,18 @@ pub fn graphics(snap: &Snapshot, store: &Store, now: Instant, ask: GraphicsAsk) 
     let legend = if cards.len() > 1 {
         cards
             .iter()
-            .map(|g| {
-                if built_in(g) {
-                    "Built-in".to_owned()
-                } else {
-                    view::short_gpu_name(&g.name)
-                }
-            })
+            .map(|g| view::card_title(g, &snap.gpu_detail))
             .collect()
     } else {
         Vec::new()
     };
+    let many = snap.gpus.len() > 1;
+    let shown = stars::shown_cards(&snap.gpus, ask.stars);
     let rows = snap
         .gpus
         .iter()
         .map(|g| {
+            let star = many && shown.iter().any(|s| std::ptr::eq(*s, g));
             let d = detail(g);
             let built = built_in(g);
             let shared = d.and_then(|d| d.shared_used);
@@ -1269,6 +1341,9 @@ pub fn graphics(snap: &Snapshot, store: &Store, now: Instant, ask: GraphicsAsk) 
                 hotspot: d
                     .and_then(|d| d.hotspot_c)
                     .map_or_else(String::new, |h| format!("hotspot {h:.0} \u{b0}C")),
+                no_temp: d.and_then(|d| d.temp_c).is_none(),
+                star,
+                last: star && shown.len() == 1,
             }
         })
         .collect();
@@ -1278,6 +1353,8 @@ pub fn graphics(snap: &Snapshot, store: &Store, now: Instant, ask: GraphicsAsk) 
         scale: format!("{max:.0}%"),
         ago: ask.range.ago().to_owned(),
         legend,
+        stars: many,
+        turns: many && shown.len() > 1,
         rows,
     }
 }
@@ -1930,7 +2007,7 @@ mod tests {
         range: Range::Hour1,
         dense: false,
         charted: None,
-        favorite: None,
+        stars: &[],
         system: Some("C:"),
     };
 
@@ -1970,6 +2047,8 @@ mod tests {
         let (a, b) = (&c.rows[0], &c.rows[1]);
         assert_eq!((a.name.as_str(), a.label.as_str()), ("C:", "Windows"));
         assert!(a.star && a.charted && !b.star && !b.charted);
+        // C: is the only one on the tile: its star cannot be taken away.
+        assert!(a.last && !b.last);
         assert_eq!(a.free, "296 GB");
         assert!((a.used_frac - 635.0 / 931.0).abs() < 1e-4);
         assert!(!a.low && b.low, "38 of 931 GB is under 8% free");
@@ -1982,7 +2061,7 @@ mod tests {
         assert_eq!(
             a.said,
             "C: Windows, NVMe SSD \u{b7} Model C:. 296 GB free of 931 GB. 6% of its life used, \
-             38 \u{b0}C, Good. Shown on the Drive tile."
+             38 \u{b0}C, Good. Shown on the Drives tile."
         );
         // The line's tip holds what round 10's More row did (kind, model,
         // size), the speeds and the health; the health line's tip the
@@ -2124,14 +2203,15 @@ mod tests {
         // C: reads 3 MB/s: the scale's top is 5 MB/s.
         assert_eq!(c.scale, "5 MB/s");
         assert!(!c.chart.line.is_empty() && !c.write_line.is_empty());
-        // The favorite is D:: the tile and the chart show it.
+        // D: is the one starred: the tile and the chart show it.
+        let starred = ["d:".to_owned()];
         let fav = DrivesAsk {
-            favorite: Some("d:"),
+            stars: &starred,
             ..DRV_ASK
         };
         let c = drives(&list, &detail, &store, now, fav);
         assert_eq!(c.chart_name, "D:");
-        assert!(c.rows[1].star && c.rows[1].charted);
+        assert!(c.rows[1].star && c.rows[1].charted && c.rows[1].last);
         assert_eq!(c.scale, "500 MB/s");
         // A picked drive wins for the chart; the star stays on the tile's.
         let picked = DrivesAsk {
@@ -2141,6 +2221,21 @@ mod tests {
         let c = drives(&list, &detail, &store, now, picked);
         assert_eq!(c.chart_name, "C:");
         assert!(c.rows[0].charted && !c.rows[0].star && c.rows[1].star);
+        // Both starred: both stars filled, neither the last; the chart opens
+        // on the first starred drive of the list.
+        let both = ["D:".to_owned(), "C:".to_owned()];
+        let c = drives(
+            &list,
+            &detail,
+            &store,
+            now,
+            DrivesAsk {
+                stars: &both,
+                ..DRV_ASK
+            },
+        );
+        assert!(c.rows.iter().all(|r| r.star && !r.last));
+        assert_eq!(c.chart_name, "C:");
         // A picked drive that is gone falls back to the tile's.
         let gone = DrivesAsk {
             charted: Some("Q:"),
@@ -2489,9 +2584,10 @@ mod tests {
         s
     }
 
-    const GPU_ASK: GraphicsAsk = GraphicsAsk {
+    const GPU_ASK: GraphicsAsk<'static> = GraphicsAsk {
         range: Range::Hour1,
         dense: false,
+        stars: &[],
     };
 
     #[test]
@@ -2585,6 +2681,8 @@ mod tests {
                 r.temp.is_empty() && r.hotspot.is_empty() && !r.built_in,
                 "{r:?}"
             );
+            // The full card says "Temp not available" for it.
+            assert!(r.no_temp, "{r:?}");
         }
         assert_eq!(c.rows[1].busy, "Not reported");
         assert!(c.rows[1].work.is_empty());
@@ -2596,6 +2694,72 @@ mod tests {
         let c = graphics(&s, &Store::new(Instant::now()), Instant::now(), GPU_ASK);
         assert!(c.rows[0].work.is_empty());
         assert_eq!(c.rows[1].work, "3D");
+    }
+
+    #[test]
+    fn each_card_has_a_star_and_the_legend_says_when_the_tile_takes_turns() {
+        let s = gpu_snap(17.0, 2.0);
+        let now = Instant::now();
+        let store = Store::new(now);
+        // No star saved: the card with the most video memory is on the tile,
+        // alone, so its star cannot be taken away.
+        let c = graphics(&s, &store, now, GPU_ASK);
+        assert!(c.stars && !c.turns);
+        let flags: Vec<(bool, bool)> = c.rows.iter().map(|r| (r.star, r.last)).collect();
+        assert_eq!(flags, [(true, true), (false, false)]);
+        assert!(c.rows.iter().all(|r| !r.no_temp));
+        // Both starred: the tile takes turns, and either star can go.
+        let both = [
+            CardChoice {
+                name: "AMD Radeon(TM) Graphics".into(),
+                nth: 0,
+            },
+            CardChoice {
+                name: "AMD Radeon RX 7800 XT".into(),
+                nth: 0,
+            },
+        ];
+        let ask = GraphicsAsk {
+            stars: &both,
+            ..GPU_ASK
+        };
+        let c = graphics(&s, &store, now, ask);
+        assert!(c.stars && c.turns);
+        assert!(c.rows.iter().all(|r| r.star && !r.last));
+        // One card: no stars at all.
+        let mut one = s.clone();
+        one.gpus.truncate(1);
+        let c = graphics(&one, &store, now, ask);
+        assert!(!c.stars && !c.turns);
+        assert!(!c.rows[0].star && !c.rows[0].last);
+        // A driver that gives no temperature for one card.
+        let mut cold = s.clone();
+        cold.gpu_detail[1].temp_c = None;
+        let c = graphics(&cold, &store, now, GPU_ASK);
+        assert!(!c.rows[0].no_temp && c.rows[1].no_temp);
+        assert!(c.rows[1].temp.is_empty());
+    }
+
+    #[test]
+    fn the_compact_bottom_cards_grow_with_what_the_pc_has() {
+        // Round 11's normal PC: two cards 158, two NVMe drives 206, two
+        // adapters (the app's lines are 19 px, round 11's were taller).
+        let h = dense_low_heights(2, &[41.0, 41.0], 2);
+        assert_eq!(h, [158.0, 206.0, 132.0]);
+        // One card has no legend; a SATA drive has no health line.
+        let h = dense_low_heights(1, &[25.0], 1);
+        assert_eq!(h, [112.0, 149.0, 107.0]);
+        // Past five lines the Drives list scrolls: it stops at five.
+        let seven = [41.0; 7];
+        assert_eq!(dense_low_heights(1, &seven, 1)[1], 124.0 + 5.0 * 41.0);
+        // Nothing at all: a caption in place of the rows.
+        assert_eq!(dense_low_heights(0, &[], 0), [106.0, 124.0, 106.0]);
+        let nvme = pulse_readings::DiskInfo {
+            bus: Some(pulse_readings::DriveBus::Nvme),
+            ..pulse_readings::DiskInfo::default()
+        };
+        assert_eq!(drive_line_h(Some(&nvme)), 41.0);
+        assert_eq!(drive_line_h(None), 25.0);
     }
 
     #[test]
