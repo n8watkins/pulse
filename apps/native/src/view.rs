@@ -708,7 +708,7 @@ pub fn set_mem_full_level(alert_level: Option<u8>) {
     );
 }
 /// A drive under this share free (percent) is "nearly full".
-const DISK_LOW: u8 = 8;
+pub const DISK_LOW: u8 = 8;
 /// On battery at or under this charge (percent) the battery bar warns.
 const BATTERY_LOW: u8 = 15;
 /// Uptime from which a restart is suggested.

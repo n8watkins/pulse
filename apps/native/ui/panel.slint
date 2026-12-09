@@ -2084,6 +2084,46 @@ export struct CpuCardData {
     speed: string,
 }
 
+// The Drives card's figures, from `detail::DrivesCard` in src/detail.rs (the
+// drives are a model of their own).
+export struct DrivesCardData {
+    line: string,
+    fill: string,
+    write-line: string,
+    empty: float,
+    started: string,
+    started2: string,
+    scale: string,
+    ago: string,
+    chart-name: string,
+    read: string,
+    write: string,
+    speed-note: string,
+    count: string,
+    stars: bool,
+    more-label: string,
+}
+
+// One drive of the Drives card (`detail::DriveRow`). `health`: 0 no line
+// (not NVMe), 1 good, 2 a warning, 3 not available.
+export struct DriveItem {
+    name: string,
+    label: string,
+    used-frac: float,
+    free: string,
+    low: bool,
+    star: bool,
+    charted: bool,
+    health: int,
+    life-frac: float,
+    life: string,
+    temp: string,
+    status: string,
+    detail: string,
+    size: string,
+    said: string,
+}
+
 // The time range: 3 min, 1 hour, 24 hours (0 to 2).
 component RangeSeg inherits Rectangle {
     in property <int> current;
@@ -3017,6 +3057,580 @@ component ProcessorCard inherits Rectangle {
     }
 }
 
+// A link into Windows shown as an icon, for a card with two links (the
+// accessible name says where it goes; there is no tooltip).
+component CardIconLink inherits Rectangle {
+    in property <image> source;
+    in property <string> label;
+    callback clicked;
+    width: 28px;
+    height: 24px;
+    border-radius: 6px;
+    background: ta.has-hover ? Theme.soft : transparent;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.label;
+    accessible-action-default => {
+        root.clicked();
+    }
+    Image {
+        width: 16px;
+        height: 16px;
+        source: root.source;
+        colorize: Theme.ink;
+    }
+
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    ta := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    Ring {
+        active: fs.has-focus;
+        radius: 6px;
+    }
+}
+
+// The star of a drive line: filled on the drive the Drive tile shows. A
+// control of its own, beside the line's own button, never inside it.
+component DriveStar inherits Rectangle {
+    in property <bool> on;
+    in property <string> name;
+    callback clicked;
+    width: 20px;
+    height: 20px;
+    border-radius: 5px;
+    background: ta.has-hover ? Theme.bg.with-alpha(0.5) : transparent;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.on ? root.name + " is on the Drive tile. Back to Automatic" : "Show " + root.name + " on the Drive tile";
+    accessible-checked: root.on;
+    accessible-action-default => {
+        root.clicked();
+    }
+    Image {
+        width: 14px;
+        height: 14px;
+        source: root.on ? @image-url("star-filled.svg") : @image-url("star.svg");
+        colorize: root.on ? Theme.c-drive : (ta.has-hover ? Theme.ink : Theme.mute);
+    }
+
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    ta := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    Ring {
+        active: fs.has-focus;
+        radius: 5px;
+    }
+}
+
+// The Drives card: read and write speed of one drive over the range, then
+// one line per drive (letter, label, a used bar and free space) with a health
+// line under each NVMe drive; past five lines the list scrolls inside the
+// card. A drive's line is a button that charts it; its star, a separate
+// button beside it, puts it on the Drive tile.
+component DrivesCard inherits Rectangle {
+    in property <DrivesCardData> d;
+    in property <[DriveItem]> drives;
+    in property <bool> dense;
+    in property <int> range;
+    in property <bool> more-open;
+    // The list's most height before it scrolls: its first five lines.
+    in property <length> list-max;
+    callback range-picked(int);
+    // 0 This PC, 1 Disks and volumes.
+    callback link-clicked(int);
+    callback more-toggled;
+    // A drive's line (charts it) or its star (puts it on the tile).
+    callback drive-picked(int);
+    callback star-clicked(int);
+    // As in `MemoryCard`, from the card's own top: a card from the bottom
+    // row has no joiner of its own (the panel draws it under the card). The
+    // row above More is the last line of the list.
+    out property <length> full-h: frame.height;
+    out property <length> more-top: more-row.y;
+    out property <length> prev-top: list.y + max(0px, list.height - root.last-h);
+    out property <length> pad: root.dense ? 8px : 10px;
+    property <length> row-h: 25px;
+    property <length> health-h: 16px;
+    property <length> last-h: root.drives.length == 0 ? 0px : (root.drives[root.drives.length - 1].health != 0 ? root.row-h + root.health-h : root.row-h);
+    // The columns: star, letter, label, used bar, free (no star with one drive).
+    property <length> id-x: root.d.stars ? 25px : 0px;
+    property <length> name-x: root.id-x + 25px;
+    property <length> bar-w: root.d.stars ? 44px : 56px;
+    property <length> free-w: 68px;
+    height: frame.height;
+    frame := CardFrame {
+        join: 0px;
+        dense: root.dense;
+        body-h: body.preferred-height;
+        body := VerticalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            padding-top: root.dense ? 8px : 10px;
+            padding-bottom: root.dense ? 8px : 10px;
+            alignment: start;
+            Rectangle {
+                height: root.dense ? 24px : 26px;
+                RangeSeg {
+                    x: 0;
+                    y: 0;
+                    dense: root.dense;
+                    current: root.range;
+                    picked(i) => {
+                        root.range-picked(i);
+                    }
+                }
+
+                HorizontalLayout {
+                    x: parent.width - self.width + 4px;
+                    y: (parent.height - 24px) / 2;
+                    width: self.preferred-width;
+                    height: 24px;
+                    spacing: 2px;
+                    CardIconLink {
+                        source: @image-url("monitor.svg");
+                        label: "Open This PC";
+                        clicked => {
+                            root.link-clicked(0);
+                        }
+                    }
+
+                    CardIconLink {
+                        source: @image-url("hard-drive.svg");
+                        label: "Disks and volumes in Settings";
+                        clicked => {
+                            root.link-clicked(1);
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 6px;
+            }
+
+            Rectangle {
+                height: chart.height;
+                chart := HistoryChart {
+                    x: 0;
+                    y: 0;
+                    strip: root.dense;
+                    plot-w: root.dense ? 342px : 290px;
+                    plot-h: 34px;
+                    line: root.d.line;
+                    fill: root.d.fill;
+                    empty: root.d.empty;
+                    started: root.d.started;
+                    started2: "";
+                    scale: root.d.scale;
+                    ago: root.d.ago;
+                    accent: Theme.c-drive;
+                }
+
+                // The write speed: a second line, without an area.
+                Path {
+                    x: 0;
+                    y: 0;
+                    width: chart.plot-w;
+                    height: chart.plot-h;
+                    viewbox-x: 0;
+                    viewbox-y: 0;
+                    viewbox-width: chart.plot-w / 1px;
+                    viewbox-height: chart.plot-h / 1px;
+                    commands: root.d.write-line;
+                    stroke: Theme.mute;
+                    stroke-width: 1.5px;
+                    stroke-line-join: round;
+                }
+            }
+
+            Rectangle {
+                height: 4px;
+            }
+
+            HorizontalLayout {
+                height: 18px;
+                spacing: 12px;
+                alignment: start;
+                accessible-role: AccessibleRole.text;
+                accessible-label: root.d.speed-note != "" ? root.d.chart-name + ": " + root.d.speed-note : root.d.chart-name + " read " + root.d.read + ", write " + root.d.write;
+                if root.d.chart-name != "": Text {
+                    text: root.d.chart-name;
+                    font-family: "Inter";
+                    font-size: 12.5px;
+                    font-weight: 600;
+                    color: Theme.ink;
+                    vertical-alignment: center;
+                }
+
+                if root.d.speed-note == "": LegendItem {
+                    swatch: Theme.c-drive;
+                    label: "Read";
+                    value: root.d.read;
+                }
+
+                if root.d.speed-note == "": LegendItem {
+                    swatch: Theme.mute;
+                    label: "Write";
+                    value: root.d.write;
+                }
+
+                if root.d.speed-note != "": CardCaption {
+                    text: root.d.speed-note;
+                    font-size: 12.5px;
+                }
+            }
+
+            Rectangle {
+                height: 2px;
+            }
+
+            // The list's heading.
+            Rectangle {
+                height: 20px;
+                Text {
+                    x: root.id-x;
+                    width: parent.width - self.x - root.bar-w - root.free-w - 10px;
+                    height: parent.height;
+                    text: root.d.count;
+                    font-family: "Inter";
+                    font-size: 11.5px;
+                    color: Theme.mute;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                Text {
+                    x: parent.width - root.free-w - 5px - root.bar-w;
+                    height: parent.height;
+                    text: "Used";
+                    font-family: "Inter";
+                    font-size: 11.5px;
+                    color: Theme.mute;
+                    vertical-alignment: center;
+                }
+
+                Text {
+                    x: parent.width - self.width;
+                    width: self.preferred-width;
+                    height: parent.height;
+                    text: "Free";
+                    font-family: "Inter";
+                    font-size: 11.5px;
+                    color: Theme.mute;
+                    vertical-alignment: center;
+                }
+            }
+
+            list := Scroll {
+                height: min(lines.preferred-height, max(root.row-h, root.list-max));
+                content-h: lines.preferred-height;
+                thumb-inset: 3px;
+                lines := VerticalLayout {
+                    width: list.width - (lines.preferred-height > list.height + 0.5px ? 8px : 0px);
+                    alignment: start;
+                    for drive[i] in root.drives: Rectangle {
+                        height: drive.health != 0 ? root.row-h + root.health-h : root.row-h;
+                        property <length> row-w: self.width;
+                        // The charted line's mark.
+                        Rectangle {
+                            y: 0;
+                            height: root.row-h;
+                            border-radius: 6px;
+                            background: drive.charted ? Theme.c-drive.with-alpha(0.16) : (pick-ta.has-hover && root.d.stars ? Theme.bg.with-alpha(0.45) : transparent);
+                        }
+
+                        Text {
+                            x: root.id-x;
+                            y: 0;
+                            width: 25px;
+                            height: root.row-h;
+                            text: drive.name;
+                            font-family: "Inter";
+                            font-size: 12.5px;
+                            font-weight: 600;
+                            color: Theme.ink;
+                            vertical-alignment: center;
+                        }
+
+                        Text {
+                            x: root.name-x;
+                            y: 0;
+                            width: max(0px, parent.row-w - self.x - root.bar-w - root.free-w - 10px);
+                            height: root.row-h;
+                            text: drive.label;
+                            font-family: "Inter";
+                            font-size: 12.5px;
+                            color: Theme.ink;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        Rectangle {
+                            x: parent.row-w - root.free-w - 5px - root.bar-w;
+                            y: (root.row-h - 5px) / 2;
+                            width: root.bar-w;
+                            height: 5px;
+                            border-radius: 3px;
+                            background: Theme.line;
+                            clip: true;
+                            Rectangle {
+                                x: 0;
+                                width: parent.width * drive.used-frac;
+                                border-radius: 3px;
+                                background: drive.low ? Theme.warn : Theme.c-drive;
+                            }
+                        }
+
+                        Text {
+                            x: parent.row-w - root.free-w;
+                            y: 0;
+                            width: root.free-w;
+                            height: root.row-h;
+                            text: drive.free;
+                            font-family: "Inter";
+                            font-size: 12.5px;
+                            font-weight: 600;
+                            color: drive.low ? Theme.warn : Theme.ink;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+
+                        // The health line, under the label: life used as a
+                        // small bar and in words, the temperature, the status.
+                        if drive.health == 1 || drive.health == 2: HorizontalLayout {
+                            x: root.name-x;
+                            y: root.row-h - 3px;
+                            width: parent.row-w - self.x - 4px;
+                            height: root.health-h;
+                            spacing: 8px;
+                            Rectangle {
+                                width: 40px;
+                                Rectangle {
+                                    y: (parent.height - 4px) / 2;
+                                    height: 4px;
+                                    border-radius: 2px;
+                                    background: Theme.ink.with-alpha(0.16);
+                                    clip: true;
+                                    Rectangle {
+                                        x: 0;
+                                        width: parent.width * drive.life-frac;
+                                        background: Theme.c-drive;
+                                    }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                horizontal-stretch: 0;
+                                spacing: 3px;
+                                Text {
+                                    text: drive.life;
+                                    font-family: "Inter";
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    color: Theme.ink;
+                                    vertical-alignment: center;
+                                }
+
+                                Text {
+                                    text: "life used";
+                                    font-family: "Inter";
+                                    font-size: 12px;
+                                    color: Theme.mute;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            if drive.temp != "": Text {
+                                horizontal-stretch: 0;
+                                text: drive.temp;
+                                font-family: "Inter";
+                                font-size: 12px;
+                                color: Theme.mute;
+                                vertical-alignment: center;
+                            }
+
+                            HorizontalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 4px;
+                                Rectangle {
+                                    width: 7px;
+                                    Rectangle {
+                                        y: (parent.height - 7px) / 2;
+                                        height: 7px;
+                                        border-radius: 3.5px;
+                                        background: drive.health == 2 ? Theme.warn : Theme.dot;
+                                    }
+                                }
+
+                                Text {
+                                    min-width: 0px;
+                                    text: drive.status;
+                                    font-family: "Inter";
+                                    font-size: 12px;
+                                    font-weight: drive.health == 2 ? 600 : 400;
+                                    color: drive.health == 2 ? Theme.warn : Theme.ink;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+
+                        if drive.health == 3: Text {
+                            x: root.name-x;
+                            y: root.row-h - 3px;
+                            width: parent.row-w - self.x - 4px;
+                            height: root.health-h;
+                            text: drive.status;
+                            font-family: "Inter";
+                            font-size: 12px;
+                            color: Theme.mute;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        // The line's own button (with several drives): charts
+                        // this drive. It starts after the star, never around it.
+                        if root.d.stars: Rectangle {
+                            x: root.id-x - 3px;
+                            width: parent.row-w - self.x;
+                            height: parent.height;
+                            border-radius: 6px;
+                            accessible-role: AccessibleRole.button;
+                            accessible-label: drive.said;
+                            accessible-checked: drive.charted;
+                            accessible-description: drive.charted ? "In the chart" : "Show in the chart";
+                            accessible-action-default => {
+                                root.drive-picked(i);
+                            }
+                            pick-fs := FocusScope {
+                                key-pressed(e) => {
+                                    if (e.text == " " || e.text == "\n") {
+                                        root.drive-picked(i);
+                                        return accept;
+                                    }
+                                    return reject;
+                                }
+                            }
+
+                            Ring {
+                                active: pick-fs.has-focus;
+                                radius: 6px;
+                            }
+                        }
+
+                        pick-ta := TouchArea {
+                            x: root.id-x - 3px;
+                            width: parent.row-w - self.x;
+                            enabled: root.d.stars;
+                            clicked => {
+                                root.drive-picked(i);
+                            }
+                        }
+
+                        if root.d.stars: DriveStar {
+                            x: 0;
+                            y: (root.row-h - self.height) / 2;
+                            on: drive.star;
+                            name: drive.name;
+                            clicked => {
+                                root.star-clicked(i);
+                            }
+                        }
+
+                        // One drive: the line only says what it is.
+                        if !root.d.stars: Rectangle {
+                            accessible-role: AccessibleRole.text;
+                            accessible-label: drive.said;
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 6px;
+            }
+
+            more-row := MoreRow {
+                open: root.more-open;
+                label: root.d.more-label;
+                toggled => {
+                    root.more-toggled();
+                }
+            }
+
+            // Under More: what each drive is, and its size.
+            if root.more-open: VerticalLayout {
+                alignment: start;
+                Rectangle {
+                    height: 6px;
+                }
+
+                for drive in root.drives: Rectangle {
+                    height: 22px;
+                    Text {
+                        x: 0;
+                        width: 25px;
+                        height: parent.height;
+                        text: drive.name;
+                        font-family: "Inter";
+                        font-size: 12.5px;
+                        font-weight: 600;
+                        color: Theme.ink;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
+                        x: 25px;
+                        width: max(0px, parent.width - self.x - size-t.width - 8px);
+                        height: parent.height;
+                        text: drive.detail;
+                        font-family: "Inter";
+                        font-size: 12.5px;
+                        color: Theme.ink;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    size-t := Text {
+                        x: parent.width - self.width;
+                        width: self.preferred-width;
+                        height: parent.height;
+                        text: drive.size;
+                        font-family: "Inter";
+                        font-size: 12.5px;
+                        color: Theme.mute;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}
+
 export component PanelWindow inherits Window {
     in property <string> status: "";
     in property <bool> status-warn: false;
@@ -3042,6 +3656,17 @@ export component PanelWindow inherits Window {
     in property <CpuCardData> cpu-card;
     in property <[float]> cpu-cores;
     in property <[AppItem]> cpu-apps;
+    // The Drives card: its figures, its drives and the list's most height
+    // before it scrolls (its first five lines).
+    in property <DrivesCardData> drives-card;
+    in property <[DriveItem]> drives-rows;
+    in property <length> drives-list-max: 172px;
+    // A drive's line in the Drives card was picked for the chart, or its
+    // star clicked (the drive's index); one of the card's two links (0 This
+    // PC, 1 Disks and volumes).
+    callback drive-charted(int);
+    callback drive-starred(int);
+    callback drives-link(int);
     callback card-toggled(int);
     callback card-range-picked(int);
     callback card-more-toggled;
@@ -3250,9 +3875,9 @@ export component PanelWindow inherits Window {
     property <length> gpu-low-prev-top: 0px;
 
     // Drives (4), as Graphics.
-    property <length> drive-low-full: 0px;
-    property <length> drive-low-more-top: 0px;
-    property <length> drive-low-prev-top: 0px;
+    property <length> drive-low-full: root.card == 4 ? drv.full-h : 0px;
+    property <length> drive-low-more-top: root.card == 4 ? drv.more-top : 0px;
+    property <length> drive-low-prev-top: root.card == 4 ? drv.prev-top : 0px;
 
     // Network (5), as Graphics.
     property <length> net-low-full: 0px;
@@ -3626,11 +4251,11 @@ export component PanelWindow inherits Window {
         bar: !root.drive-missing;
         frac: root.drive-frac;
         accent: root.drive-low ? Theme.warn : Theme.c-drive;
-        more: root.drive-more;
-        open: root.list-open == 1;
-        label: "Drives: show all " + root.drive-list.length;
+        tappable: !root.settings-open;
+        open: root.card == 4;
+        label: "Drives details";
         clicked => {
-            root.list-open = root.list-open == 1 ? 0 : 1;
+            root.card-toggled(4);
         }
     }
 
@@ -3746,9 +4371,12 @@ export component PanelWindow inherits Window {
         y: root.foot-y + 5px;
         width: drive-fig.width + 8px;
         visible: root.compact && root.show-drive;
-        tappable: false;
-        open: false;
+        tappable: !root.settings-open;
+        open: root.card == 4;
         label: "Drives details";
+        clicked => {
+            root.card-toggled(4);
+        }
         drive-fig := FootFig {
             x: 4px;
             y: 2px;
@@ -3814,6 +4442,32 @@ export component PanelWindow inherits Window {
             // Graphics card (3).
 
             // Drives card (4).
+            drv := DrivesCard {
+                y: 0;
+                width: parent.width;
+                visible: root.shown-card == 4;
+                dense: root.compact;
+                d: root.drives-card;
+                drives: root.drives-rows;
+                list-max: root.drives-list-max;
+                range: root.card-range;
+                more-open: root.card-more;
+                range-picked(i) => {
+                    root.card-range-picked(i);
+                }
+                link-clicked(i) => {
+                    root.drives-link(i);
+                }
+                more-toggled => {
+                    root.card-more-toggled();
+                }
+                drive-picked(i) => {
+                    root.drive-charted(i);
+                }
+                star-clicked(i) => {
+                    root.drive-starred(i);
+                }
+            }
 
             // Network card (5).
         }

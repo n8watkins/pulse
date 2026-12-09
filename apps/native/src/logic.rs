@@ -179,18 +179,17 @@ pub enum OpenHook {
     Settings,
     /// Settings, scrolled to its end.
     SettingsEnd,
-    /// The list of drives over the tiles.
-    Drives,
     /// The list of graphics cards over the tiles.
     Cards,
-    /// A detail card, More closed or (`memory-more`, `processor-more`) open.
+    /// A detail card, More closed or (`memory-more`, `processor-more`,
+    /// `drives-more`) open.
     Card {
         card: crate::detail::Card,
         more: bool,
     },
 }
 
-/// `PULSE_OPEN=settings|settings-end|drives|cards|memory|memory-more|processor|processor-more`
+/// `PULSE_OPEN=settings|settings-end|cards|memory|memory-more|processor|processor-more|drives|drives-more`
 /// (any case); anything else opens nothing.
 pub fn parse_open(v: &str) -> Option<OpenHook> {
     use crate::detail::Card;
@@ -198,12 +197,13 @@ pub fn parse_open(v: &str) -> Option<OpenHook> {
     match v.trim().to_ascii_lowercase().as_str() {
         "settings" => Some(OpenHook::Settings),
         "settings-end" => Some(OpenHook::SettingsEnd),
-        "drives" => Some(OpenHook::Drives),
         "cards" => Some(OpenHook::Cards),
         "memory" => card(Card::Memory, false),
         "memory-more" => card(Card::Memory, true),
         "processor" => card(Card::Processor, false),
         "processor-more" => card(Card::Processor, true),
+        "drives" => card(Card::Drives, false),
+        "drives-more" => card(Card::Drives, true),
         _ => None,
     }
 }
@@ -267,10 +267,11 @@ mod tests {
     fn the_open_hook_parses() {
         assert_eq!(parse_open("settings"), Some(OpenHook::Settings));
         assert_eq!(parse_open("Settings-End"), Some(OpenHook::SettingsEnd));
-        assert_eq!(parse_open(" Drives "), Some(OpenHook::Drives));
         assert_eq!(parse_open("CARDS"), Some(OpenHook::Cards));
         use crate::detail::Card;
         let card = |card, more| Some(OpenHook::Card { card, more });
+        assert_eq!(parse_open(" Drives "), card(Card::Drives, false));
+        assert_eq!(parse_open("drives-MORE"), card(Card::Drives, true));
         assert_eq!(parse_open("memory"), card(Card::Memory, false));
         assert_eq!(parse_open("Memory-More"), card(Card::Memory, true));
         assert_eq!(parse_open("processor"), card(Card::Processor, false));

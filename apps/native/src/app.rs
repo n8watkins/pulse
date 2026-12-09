@@ -308,6 +308,10 @@ struct Panel {
     /// The Processor card's bars and its programs under More.
     cpu_cores: Rc<VecModel<f32>>,
     cpu_apps: Rc<VecModel<AppItem>>,
+    /// The Drives card's drives, and the drive picked for its chart (`None`:
+    /// the drive the tile shows).
+    drives_rows: Rc<VecModel<DriveItem>>,
+    charted_drive: RefCell<Option<String>>,
 }
 
 /// The open card's figures, built while the newest reading is locked and
@@ -315,6 +319,7 @@ struct Panel {
 enum CardView {
     Memory(MemCardData, Vec<AppView>),
     Processor(CpuCardData, Vec<f32>, Vec<AppView>),
+    Drives(DrivesCardData, Vec<DriveItem>, f32),
 }
 
 /// A second start or `--quit` that arrived before the window existed.
@@ -429,7 +434,7 @@ impl Panel {
         let has_battery = l.extra.battery.is_some();
         let bottom = Bottom::new(mode.shown, has_battery);
         self.reading_at.set(l.at);
-        let card = self.card_view(&l.snap, mode.view == PanelView::Compact);
+        let card = self.card_view(&l.snap, &l.extra, mode.view == PanelView::Compact);
         drop(guard);
         match card {
             Some(CardView::Memory(data, apps)) => {
@@ -442,6 +447,11 @@ impl Panel {
                 fill(&self.cpu_cores, cores.into_iter());
                 let items: Vec<AppItem> = apps.into_iter().map(|a| self.app_item(a)).collect();
                 fill(&self.cpu_apps, items.into_iter());
+            }
+            Some(CardView::Drives(data, rows, list_max)) => {
+                self.ui.set_drives_card(data);
+                self.ui.set_drives_list_max(list_max);
+                fill(&self.drives_rows, rows.into_iter());
             }
             None => {}
         }
@@ -572,11 +582,102 @@ impl Panel {
 
     /// The open card's figures from the newest reading and the store; `None`
     /// with no card open (nothing is built for a closed card).
-    fn card_view(&self, snap: &Snapshot, dense: bool) -> Option<CardView> {
+    fn card_view(&self, snap: &Snapshot, extra: &view::Extra, dense: bool) -> Option<CardView> {
         match self.card.get()? {
             Card::Memory => Some(self.memory_view(snap, dense)),
             Card::Processor => Some(self.processor_view(snap, dense)),
+            Card::Drives => Some(self.drives_view(snap, extra, dense)),
         }
+    }
+
+    /// The Drives card lists the drives as the tile sees them (`extra`, which
+    /// the stress run replaces) with the disks the snapshot read.
+    fn drives_view(&self, snap: &Snapshot, extra: &view::Extra, dense: bool) -> CardView {
+        let charted = self.charted_drive.borrow().clone();
+        let favorite = self.settings.borrow().favorite_drive.clone();
+        let ask = detail::DrivesAsk {
+            range: self.range.get(),
+            dense,
+            charted: charted.as_deref(),
+            favorite: favorite.as_deref(),
+            system: self.system_drive.as_deref(),
+        };
+        let c = {
+            let store = self
+                .store
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            detail::drives(
+                &extra.drives,
+                &snap.drive_detail,
+                &store,
+                Instant::now(),
+                ask,
+            )
+        };
+        let data = DrivesCardData {
+            line: c.chart.line.into(),
+            fill: c.chart.fill.into(),
+            write_line: c.write_line.into(),
+            empty: c.chart.empty,
+            started: c.chart.started.into(),
+            started2: c.chart.started2.into(),
+            scale: c.scale.into(),
+            ago: c.ago.into(),
+            chart_name: c.chart_name.into(),
+            read: c.read.into(),
+            write: c.write.into(),
+            speed_note: c.speed_note.into(),
+            count: c.count.into(),
+            stars: c.stars,
+            more_label: c.more_label.into(),
+        };
+        let rows = c
+            .rows
+            .into_iter()
+            .map(|r| DriveItem {
+                name: r.name.into(),
+                label: r.label.into(),
+                used_frac: r.used_frac,
+                free: r.free.into(),
+                low: r.low,
+                star: r.star,
+                charted: r.charted,
+                health: match r.health {
+                    detail::HealthLine::None => 0,
+                    detail::HealthLine::Good => 1,
+                    detail::HealthLine::Warn => 2,
+                    detail::HealthLine::Missing => 3,
+                },
+                life_frac: r.life_frac,
+                life: r.life.into(),
+                temp: r.temp.into(),
+                status: r.status.into(),
+                detail: r.detail.into(),
+                size: r.size.into(),
+                said: r.said.into(),
+            })
+            .collect();
+        CardView::Drives(data, rows, c.list_max)
+    }
+
+    /// A drive's line in the Drives card was picked: chart that drive.
+    fn chart_drive(&self, index: usize) {
+        let Some(row) = self.drives_rows.row_data(index) else {
+            return;
+        };
+        *self.charted_drive.borrow_mut() = Some(row.name.to_string());
+        self.apply_latest();
+    }
+
+    /// One of the Drives card's links: This PC (0) or the disks and volumes
+    /// page of Settings (1).
+    fn drives_link(&self, which: i32) {
+        win::open_program(if which == 0 {
+            detail::THIS_PC
+        } else {
+            detail::DISKS_AND_VOLUMES
+        });
     }
 
     fn processor_view(&self, snap: &Snapshot, dense: bool) -> CardView {
@@ -666,6 +767,8 @@ impl Panel {
         self.card.set(asked);
         self.range.set(self.first_range);
         self.more.set(false);
+        // The Drives card opens charting the tile's drive.
+        *self.charted_drive.borrow_mut() = None;
         self.ui
             .set_card_range(i32::try_from(self.first_range.index()).unwrap_or(1));
         self.ui.set_card_more(false);
@@ -1495,6 +1598,15 @@ fn spawn_reader(
                 // A development knob: shows the warning colors.
                 snap.cpu_pct = 92.0;
                 snap.uptime_s = 9 * 86_400;
+                // And the first NVMe drive that reports its health warns.
+                if let Some(h) = snap
+                    .drive_detail
+                    .drives
+                    .iter_mut()
+                    .find_map(|d| d.health.as_mut())
+                {
+                    h.media_errors = 8;
+                }
             }
             if let Some(n) = drives_sim {
                 // A development knob: made-up drives after the real ones.
@@ -1529,6 +1641,11 @@ fn spawn_reader(
             if stress {
                 extra = view::Extra::stress(snap.drives.len());
                 extra.gpus.clone_from(&snap.gpus);
+                // The Drives card: long labels and models, every health line.
+                for d in extra.drives.iter_mut().step_by(2) {
+                    d.label = Some("Games, photos and everything else I keep".into());
+                }
+                snap.drive_detail.drives = detail::stress_disks(&extra.drives);
             }
             *latest
                 .lock()
@@ -1681,6 +1798,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     ui.set_cpu_cores(ModelRc::from(cpu_cores.clone()));
     let cpu_apps = Rc::new(VecModel::<AppItem>::default());
     ui.set_cpu_apps(ModelRc::from(cpu_apps.clone()));
+    let drives_rows = Rc::new(VecModel::<DriveItem>::default());
+    ui.set_drives_rows(ModelRc::from(drives_rows.clone()));
     let shown = Arc::new(AtomicBool::new(false));
     let knobs = Knobs {
         refresh: Arc::new(AtomicU8::new(settings.hidden_refresh_s)),
@@ -1761,6 +1880,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         mem_apps,
         cpu_cores,
         cpu_apps,
+        drives_rows,
+        charted_drive: RefCell::new(None),
     });
     PANEL.with(|p| *p.borrow_mut() = Some(panel.clone()));
     panel.sync_settings_ui();
@@ -1848,6 +1969,17 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .ui
         .on_card_more_toggled(|| with_panel(|p| p.toggle_more()));
     panel.ui.on_card_link(|i| with_panel(|p| p.card_link(i)));
+    panel.ui.on_drive_charted(|i| {
+        with_panel(|p| p.chart_drive(usize::try_from(i).unwrap_or(0)));
+    });
+    // A star in the Drives card does what the list's star did: it makes the
+    // drive the tile's, or puts a filled one back to Automatic.
+    panel.ui.on_drive_starred(|i| {
+        with_panel(|p| p.star_clicked(false, usize::try_from(i).unwrap_or(0)));
+    });
+    panel
+        .ui
+        .on_drives_link(|i| with_panel(|p| p.drives_link(i)));
 
     // Tray: left click toggles, right click opens the menu.
     let menu = Menu::new();
@@ -2040,7 +2172,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         // The sheet stays scrolled to its end as rows come in.
                         p.ui.set_scroll_end(true);
                     }
-                    Some(OpenHook::Drives) => p.ui.set_list_open(1),
                     Some(OpenHook::Cards) => p.ui.set_list_open(2),
                     Some(OpenHook::Card { card, more }) => {
                         p.toggle_card(card as i32);
