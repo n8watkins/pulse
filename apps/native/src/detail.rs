@@ -19,17 +19,19 @@ const GB: f64 = 1_073_741_824.0;
 pub enum Card {
     Memory = 1,
     Processor = 2,
+    Graphics = 3,
     Network = 5,
 }
 
 impl Card {
     /// Every card, for what must hold for all of them.
-    pub const ALL: [Card; 3] = [Card::Memory, Card::Processor, Card::Network];
+    pub const ALL: [Card; 4] = [Card::Memory, Card::Processor, Card::Graphics, Card::Network];
 
     pub fn from_index(i: i32) -> Option<Self> {
         match i {
             1 => Some(Card::Memory),
             2 => Some(Card::Processor),
+            3 => Some(Card::Graphics),
             5 => Some(Card::Network),
             _ => None,
         }
@@ -63,6 +65,10 @@ pub fn dense_height(card: Card) -> f32 {
         // padding 8, range row 24, strip 6 + 34, cores 8 + 18, counts
         // 8 + 20, More row 6 + 26, padding 8, joiner 8.
         Card::Processor => 174.0,
+        // With two graphics cards: padding 8, range row 24, strip 6 + 34,
+        // legend 4 + 18, rows 8 + 2 x 24, padding 8, joiner 8 (under the
+        // card: it opens above its footer figure). More cards scroll inside.
+        Card::Graphics => 166.0,
         // padding 8, range row 24, strip 6 + 34, two adapters 8 + 19 + 6 +
         // 19, padding 8, joiner 8 (no More row: the card has nothing more).
         Card::Network => 140.0,
@@ -107,6 +113,49 @@ pub fn chart(
     chart_of(&points, range, now, max, alert, plot)
 }
 
+/// The y of value `v` in a plot scaled to `max`, px from the plot's top.
+fn plot_y(v: f32, max: f32, plot: Plot) -> f32 {
+    let f = if max > 0.0 {
+        (v / max).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    plot.h - 2.0 - f * (plot.h - 5.0)
+}
+
+/// The line's pieces in plot px: a gap longer than the range bridges starts a
+/// new piece, and a lone bucket is a short dash so it shows.
+#[allow(clippy::cast_possible_truncation)]
+fn pieces(points: &[Point], range: Range, now: f64, max: f32, plot: Plot) -> Vec<Vec<(f32, f32)>> {
+    let span = range.span().as_secs_f64();
+    let x = |t: f64| (plot.w as f64 * (1.0 - (now - t) / span)).clamp(0.0, plot.w as f64) as f32;
+    let bridge = history::bridge_s(range);
+    let mut segs: Vec<Vec<(f32, f32)>> = Vec::new();
+    let mut last_t: Option<f64> = None;
+    for p in points {
+        if last_t.is_none_or(|lt| p.t - lt > bridge) {
+            segs.push(Vec::new());
+        }
+        if let Some(s) = segs.last_mut() {
+            s.push((x(p.t), plot_y(p.mean, max, plot)));
+        }
+        last_t = Some(p.t);
+    }
+    segs.into_iter()
+        .filter_map(|s| {
+            let first = *s.first()?;
+            Some(if s.len() == 1 {
+                vec![
+                    ((first.0 - 1.5).max(0.0), first.1),
+                    ((first.0 + 1.5).min(plot.w), first.1),
+                ]
+            } else {
+                s
+            })
+        })
+        .collect()
+}
+
 #[allow(clippy::cast_possible_truncation)]
 fn chart_of(
     points: &[Point],
@@ -117,47 +166,15 @@ fn chart_of(
     plot: Plot,
 ) -> Chart {
     let span = range.span().as_secs_f64();
-    let x = |t: f64| (plot.w as f64 * (1.0 - (now - t) / span)).clamp(0.0, plot.w as f64) as f32;
-    let y = |v: f32| {
-        let f = if max > 0.0 {
-            (v / max).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        plot.h - 2.0 - f * (plot.h - 5.0)
-    };
-    let bridge = history::bridge_s(range);
-    let mut segs: Vec<Vec<(f32, f32)>> = Vec::new();
-    let mut last_t: Option<f64> = None;
-    for p in points {
-        if last_t.is_none_or(|lt| p.t - lt > bridge) {
-            segs.push(Vec::new());
-        }
-        if let Some(s) = segs.last_mut() {
-            s.push((x(p.t), y(p.mean)));
-        }
-        last_t = Some(p.t);
-    }
+    let y = |v: f32| plot_y(v, max, plot);
     let (mut line, mut fill) = (String::new(), String::new());
-    for s in &segs {
-        let Some(first) = s.first() else {
-            continue;
-        };
-        // A lone bucket is drawn as a short dash so it shows.
-        let pts: Vec<(f32, f32)> = if s.len() == 1 {
-            vec![
-                ((first.0 - 1.5).max(0.0), first.1),
-                ((first.0 + 1.5).min(plot.w), first.1),
-            ]
-        } else {
-            s.clone()
-        };
+    for pts in &pieces(points, range, now, max, plot) {
         for (i, (px, py)) in pts.iter().enumerate() {
             let _ = write!(line, "{}{px:.1} {py:.1} ", if i == 0 { "M" } else { "L" });
         }
         let (fx, lx) = (pts[0].0, pts[pts.len() - 1].0);
         let _ = write!(fill, "M{fx:.1} {:.1} ", plot.h);
-        for (px, py) in &pts {
+        for (px, py) in pts {
             let _ = write!(fill, "L{px:.1} {py:.1} ");
         }
         let _ = write!(fill, "L{lx:.1} {:.1} Z ", plot.h);
@@ -553,6 +570,229 @@ pub fn processor(snap: &Snapshot, store: &Store, now: Instant, ask: ProcessorAsk
         apps,
     }
 }
+
+/// The Graphics card's plot: the card's inside width less 48 px for the
+/// scale; 56 px tall less the time labels.
+pub const PLOT_GPU: Plot = Plot { w: 290.0, h: 40.0 };
+
+/// The most graphics cards that get a line of their own in the chart (the
+/// store keeps no more, see [`history::GPU_LINES`]).
+pub const GPU_CHART_LINES: usize = history::GPU_LINES;
+
+/// One graphics card's row in the Graphics card.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GpuRow {
+    /// As the driver names it ("AMD Radeon RX 7800 XT").
+    pub name: String,
+    /// Built into the processor: AMD's library says so (`integrated`).
+    pub built_in: bool,
+    /// "17%", or "Not reported"; and the leading kind of work ("compute",
+    /// "3D"), empty under 1% or without a reading.
+    pub busy: String,
+    pub work: String,
+    /// 0 to 1, for the bar.
+    pub frac: f32,
+    /// Video memory: "8.3 of 16 GB", or for a card built into the processor
+    /// the shared memory it uses ("0.4 GB shared"); `mem_short` is the
+    /// compact row's "8.3/16 GB" or "0.4 GB". Empty when unknown.
+    pub mem: String,
+    pub mem_short: String,
+    /// "54 °C" and "hotspot 69 °C", each empty when the driver gives none.
+    pub temp: String,
+    pub hotspot: String,
+}
+
+/// The Graphics card, ready to draw.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GraphicsCard {
+    /// The first card's line with the area under it, and the started notes.
+    pub chart: Chart,
+    /// The other cards' lines, dashed (path commands, one per card).
+    pub more_lines: Vec<String>,
+    /// The top of the scale ("25%", "50%" or "100%": the smallest that holds
+    /// every line over the range) and the chart's left end ("1 hour ago").
+    pub scale: String,
+    pub ago: String,
+    /// The legend's names, one per line ("RX 7800 XT", "Built-in"); empty
+    /// with one card, whose line needs no name.
+    pub legend: Vec<String>,
+    pub rows: Vec<GpuRow>,
+}
+
+/// What the Graphics card needs besides the snapshot and the store.
+#[derive(Clone, Copy, Debug)]
+pub struct GraphicsAsk {
+    pub range: Range,
+    /// The compact panel's card (a strip chart).
+    pub dense: bool,
+}
+
+/// A polyline as dashes, 5 px on and 3 px off along its length (the chart
+/// draws no dashed strokes of its own).
+fn dashed(pts: &[(f32, f32)], out: &mut String) {
+    const ON: f32 = 5.0;
+    const OFF: f32 = 3.0;
+    // Where along the current dash or gap the walk is, and whether drawing.
+    let (mut left, mut on) = (ON, true);
+    let mut pen_down = false;
+    for w in pts.windows(2) {
+        let ((x0, y0), (x1, y1)) = (w[0], w[1]);
+        let len = (x1 - x0).hypot(y1 - y0);
+        let mut at = 0.0;
+        while at < len {
+            let step = left.min(len - at);
+            let p = |d: f32| (x0 + (x1 - x0) * d / len, y0 + (y1 - y0) * d / len);
+            if on {
+                if !pen_down {
+                    let (px, py) = p(at);
+                    let _ = write!(out, "M{px:.1} {py:.1} ");
+                    pen_down = true;
+                }
+                let (px, py) = p(at + step);
+                let _ = write!(out, "L{px:.1} {py:.1} ");
+            }
+            at += step;
+            left -= step;
+            if left <= 1e-3 {
+                on = !on;
+                left = if on { ON } else { OFF };
+                pen_down = false;
+            }
+        }
+    }
+}
+
+/// The kind of work leading on a card, for its row: as on the tile, but
+/// drawing says "3D" too (the row has the room).
+fn gpu_work(g: &pulse_readings::Gpu) -> &'static str {
+    use pulse_readings::GpuEngine;
+    if g.busy_pct.is_none_or(|b| b.round() < 1.0) {
+        return "";
+    }
+    match g.lead {
+        None => "",
+        Some(GpuEngine::ThreeD) => "3D",
+        Some(GpuEngine::Compute) => "compute",
+        Some(GpuEngine::Copy) => "copying",
+        Some(GpuEngine::VideoDecode | GpuEngine::VideoEncode | GpuEngine::Video) => "video",
+        Some(GpuEngine::Other) => "other",
+    }
+}
+
+/// Builds the Graphics card from the newest reading and the store: one line
+/// per card in one chart, and one row per card with only what the PC reads.
+#[allow(clippy::cast_precision_loss)]
+pub fn graphics(snap: &Snapshot, store: &Store, now: Instant, ask: GraphicsAsk) -> GraphicsCard {
+    let plot = if ask.dense { PLOT_STRIP } else { PLOT_GPU };
+    let t = store.t(now);
+    let cards: Vec<&pulse_readings::Gpu> = snap.gpus.iter().take(GPU_CHART_LINES).collect();
+    let points: Vec<Vec<Point>> = (0..cards.len())
+        .map(|i| {
+            let nth = pulse_readings::gpu_ordinal(&snap.gpus, i);
+            store
+                .gpus
+                .get(&history::gpu_key(&cards[i].name, nth))
+                .map_or_else(Vec::new, |s| s.points(ask.range, t))
+        })
+        .collect();
+    let peak = points.iter().flatten().map(|p| p.mean).fold(0.0, f32::max);
+    let max = if peak <= 24.0 {
+        25.0
+    } else if peak <= 48.0 {
+        50.0
+    } else {
+        100.0
+    };
+    let chart = chart_of(
+        points.first().map_or(&[][..], Vec::as_slice),
+        ask.range,
+        t,
+        max,
+        None,
+        plot,
+    );
+    let more_lines = points
+        .iter()
+        .skip(1)
+        .map(|p| {
+            let mut s = String::new();
+            for piece in pieces(p, ask.range, t, max, plot) {
+                dashed(&piece, &mut s);
+            }
+            s.trim_end().to_owned()
+        })
+        .collect();
+    let detail = |g: &pulse_readings::Gpu| pulse_readings::gpu_detail(&snap.gpu_detail, g.luid);
+    let built_in = |g: &pulse_readings::Gpu| detail(g).is_some_and(|d| d.integrated == Some(true));
+    let legend = if cards.len() > 1 {
+        cards
+            .iter()
+            .map(|g| {
+                if built_in(g) {
+                    "Built-in".to_owned()
+                } else {
+                    view::short_gpu_name(&g.name)
+                }
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let rows = snap
+        .gpus
+        .iter()
+        .map(|g| {
+            let d = detail(g);
+            let built = built_in(g);
+            let shared = d.and_then(|d| d.shared_used);
+            let (mem, mem_short) = match shared {
+                // A built-in card's video memory is the system memory it shares.
+                Some(s) if built => {
+                    let v = format!("{:.1} GB", s as f64 / GB);
+                    (format!("{v} shared"), v)
+                }
+                _ => {
+                    let long = view::video_memory(g.mem_used, g.mem_total);
+                    let short = long.replacen(" of ", "/", 1).replace(" used", "");
+                    (long, short)
+                }
+            };
+            let deg = |c: Option<f32>| c.map_or_else(String::new, |c| format!("{c:.0} \u{b0}C"));
+            GpuRow {
+                name: if g.name.is_empty() {
+                    "Graphics card".to_owned()
+                } else {
+                    g.name.clone()
+                },
+                built_in: built,
+                busy: g.busy_pct.map_or_else(
+                    || "Not reported".to_owned(),
+                    |b| format!("{}%", view::round_half_up(f64::from(b))),
+                ),
+                work: gpu_work(g).to_owned(),
+                frac: g.busy_pct.map_or(0.0, |b| (b / 100.0).clamp(0.0, 1.0)),
+                mem,
+                mem_short,
+                temp: deg(d.and_then(|d| d.temp_c)),
+                hotspot: d
+                    .and_then(|d| d.hotspot_c)
+                    .map_or_else(String::new, |h| format!("hotspot {h:.0} \u{b0}C")),
+            }
+        })
+        .collect();
+    GraphicsCard {
+        chart,
+        more_lines,
+        scale: format!("{max:.0}%"),
+        ago: ask.range.ago().to_owned(),
+        legend,
+        rows,
+    }
+}
+
+/// Windows' Graphics settings page (per-app graphics preferences), the
+/// Graphics card's first link; Task Manager is its second.
+pub const GRAPHICS_SETTINGS: &str = "ms-settings:display-advancedgraphics";
 
 /// The Network card's plot: 8 px shorter than the others (the adapters need
 /// the room), and 20 px narrower so the scale's widest label ("500 KB/s")
@@ -1312,7 +1552,167 @@ mod tests {
     fn the_compact_panel_keeps_room_for_the_tallest_card() {
         assert_eq!(dense_height_max(), dense_height(Card::Memory));
         assert!(dense_height(Card::Processor) <= dense_height_max());
+        assert!(dense_height(Card::Graphics) <= dense_height_max());
         assert!(dense_height(Card::Network) <= dense_height_max());
+    }
+
+    fn gpu(luid: u64, name: &str, busy: Option<f32>) -> pulse_readings::Gpu {
+        pulse_readings::Gpu {
+            luid,
+            name: name.into(),
+            busy_pct: busy,
+            lead: busy.map(|_| pulse_readings::GpuEngine::Compute),
+            mem_used: Some(8_900 << 20),
+            mem_total: Some(16 << 30),
+        }
+    }
+
+    fn gpu_snap(a: f32, b: f32) -> Snapshot {
+        let mut s = snap(20);
+        s.gpus = vec![
+            gpu(1, "AMD Radeon RX 7800 XT", Some(a)),
+            gpu(2, "AMD Radeon(TM) Graphics", Some(b)),
+        ];
+        s.gpu_detail = vec![
+            pulse_readings::GpuDetail {
+                luid: 1,
+                temp_c: Some(54.0),
+                hotspot_c: Some(69.0),
+                integrated: Some(false),
+                shared_used: Some(310 << 20),
+            },
+            pulse_readings::GpuDetail {
+                luid: 2,
+                temp_c: Some(46.0),
+                hotspot_c: None,
+                integrated: Some(true),
+                shared_used: Some(430 << 20),
+            },
+        ];
+        s
+    }
+
+    const GPU_ASK: GraphicsAsk = GraphicsAsk {
+        range: Range::Hour1,
+        dense: false,
+    };
+
+    #[test]
+    fn one_chart_with_a_line_per_card_and_a_legend() {
+        let start = Instant::now();
+        let mut store = Store::new(start);
+        for i in 0..=1_800u64 {
+            store.push(&gpu_snap(17.0, 2.0), start + Duration::from_secs(i * 2));
+        }
+        let now = start + Duration::from_secs(3_600);
+        let c = graphics(&gpu_snap(17.0, 2.0), &store, now, GPU_ASK);
+        assert_eq!(c.chart.empty, 0.0);
+        assert!(c.chart.fill.ends_with('Z'));
+        // The second card is dashed: many short pieces across the plot.
+        assert_eq!(c.more_lines.len(), 1);
+        assert!(c.more_lines[0].matches('M').count() > 30);
+        // Both lines under 24%: the scale stops at 25%; 17% sits 39 px down
+        // the 57 px of the plot's height that it uses.
+        assert_eq!(c.scale, "25%");
+        let y = plot_y(17.0, 25.0, PLOT_GPU);
+        assert!(
+            c.chart.line.contains(&format!(" {y:.1}")),
+            "{}",
+            c.chart.line
+        );
+        assert_eq!(c.legend, vec!["RX 7800 XT", "Built-in"]);
+        assert_eq!(c.ago, "1 hour ago");
+        // A busier card takes the scale to 50% or 100%.
+        let mut busy = Store::new(start);
+        for i in 0..=100u64 {
+            busy.push(&gpu_snap(40.0, 2.0), start + Duration::from_secs(i * 2));
+        }
+        let at = start + Duration::from_secs(200);
+        assert_eq!(
+            graphics(&gpu_snap(40.0, 2.0), &busy, at, GPU_ASK).scale,
+            "50%"
+        );
+        for i in 101..=200u64 {
+            busy.push(&gpu_snap(90.0, 2.0), start + Duration::from_secs(i * 2));
+        }
+        let at = start + Duration::from_secs(400);
+        assert_eq!(
+            graphics(&gpu_snap(90.0, 2.0), &busy, at, GPU_ASK).scale,
+            "100%"
+        );
+    }
+
+    #[test]
+    fn one_card_has_one_line_and_no_legend() {
+        let mut s = gpu_snap(17.0, 2.0);
+        s.gpus.truncate(1);
+        let c = graphics(&s, &Store::new(Instant::now()), Instant::now(), GPU_ASK);
+        assert!(c.legend.is_empty() && c.more_lines.is_empty());
+        assert_eq!(c.rows.len(), 1);
+        // No history yet: nothing drawn, and the chart says Pulse just started.
+        assert!(c.chart.line.is_empty());
+        assert_eq!(c.chart.started, "Pulse started just now");
+    }
+
+    #[test]
+    fn the_rows_show_only_what_is_read() {
+        let c = graphics(
+            &gpu_snap(17.4, 2.0),
+            &Store::new(Instant::now()),
+            Instant::now(),
+            GPU_ASK,
+        );
+        let (rx, igp) = (&c.rows[0], &c.rows[1]);
+        assert_eq!(rx.name, "AMD Radeon RX 7800 XT");
+        assert!(!rx.built_in);
+        assert_eq!((rx.busy.as_str(), rx.work.as_str()), ("17%", "compute"));
+        assert!((rx.frac - 0.174).abs() < 1e-6);
+        assert_eq!(rx.mem, "8.7 of 16 GB");
+        assert_eq!(rx.mem_short, "8.7/16 GB");
+        assert_eq!(rx.temp, "54 \u{b0}C");
+        assert_eq!(rx.hotspot, "hotspot 69 \u{b0}C");
+        // Built in: the shared memory, and no hotspot where none is read.
+        assert!(igp.built_in);
+        assert_eq!(igp.mem, "0.4 GB shared");
+        assert_eq!(igp.mem_short, "0.4 GB");
+        assert_eq!(igp.temp, "46 \u{b0}C");
+        assert!(igp.hotspot.is_empty());
+        // A card the driver tells nothing more about: no temperature, no
+        // "built in", no placeholder; no reading of use is "Not reported".
+        let mut s = gpu_snap(17.0, 2.0);
+        s.gpu_detail.clear();
+        s.gpus[1] = gpu(2, "NVIDIA GeForce RTX 4090", None);
+        let c = graphics(&s, &Store::new(Instant::now()), Instant::now(), GPU_ASK);
+        for r in &c.rows {
+            assert!(
+                r.temp.is_empty() && r.hotspot.is_empty() && !r.built_in,
+                "{r:?}"
+            );
+        }
+        assert_eq!(c.rows[1].busy, "Not reported");
+        assert!(c.rows[1].work.is_empty());
+        assert_eq!(c.rows[1].frac, 0.0);
+        assert_eq!(c.legend, vec!["RX 7800 XT", "RTX 4090"]);
+        // Under 1% the kind of work is not named; drawing is "3D".
+        let mut s = gpu_snap(0.4, 2.0);
+        s.gpus[1].lead = Some(pulse_readings::GpuEngine::ThreeD);
+        let c = graphics(&s, &Store::new(Instant::now()), Instant::now(), GPU_ASK);
+        assert!(c.rows[0].work.is_empty());
+        assert_eq!(c.rows[1].work, "3D");
+    }
+
+    #[test]
+    fn a_dashed_line_is_5_on_and_3_off() {
+        let mut s = String::new();
+        dashed(&[(0.0, 10.0), (20.0, 10.0)], &mut s);
+        assert_eq!(
+            s.trim_end(),
+            "M0.0 10.0 L5.0 10.0 M8.0 10.0 L13.0 10.0 M16.0 10.0 L20.0 10.0"
+        );
+        // A dash goes on round a corner.
+        let mut s = String::new();
+        dashed(&[(0.0, 0.0), (3.0, 0.0), (3.0, 4.0)], &mut s);
+        assert_eq!(s.trim_end(), "M0.0 0.0 L3.0 0.0 L3.0 2.0");
     }
 
     #[test]
@@ -1329,7 +1729,8 @@ mod tests {
         assert_eq!(Card::from_index(1), Some(Card::Memory));
         assert_eq!(Card::from_index(2), Some(Card::Processor));
         assert_eq!(Card::from_index(0), None);
-        assert_eq!(Card::from_index(3), None);
+        assert_eq!(Card::from_index(3), Some(Card::Graphics));
+        assert_eq!(Card::from_index(6), None);
         assert_eq!(Card::from_index(5), Some(Card::Network));
         assert_eq!(ghz(3_800), "3.8 GHz");
     }
