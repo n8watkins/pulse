@@ -7,15 +7,25 @@
 
 use serde::Serialize;
 
+mod detail;
+pub use detail::{
+    DiskInfo, DriveBus, DriveDetail, GpuDetail, NetAdapter, NetDetail, NetKind, NvmeHealth,
+    NvmeWarning, gpu_detail,
+};
+
+// The pure logic builds everywhere so its tests run on Linux too.
+#[cfg_attr(not(windows), allow(dead_code))]
+mod adlx;
 #[cfg(windows)]
 mod cards;
-// The pure logic builds everywhere so its tests run on Linux too.
 #[cfg_attr(not(windows), allow(dead_code))]
 mod drives;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod gpu;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod group;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod health;
 #[cfg(windows)]
 mod icon;
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -28,6 +38,8 @@ mod perf;
 mod scale;
 #[cfg(windows)]
 mod win;
+#[cfg(windows)]
+mod wlan;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod wsl;
 
@@ -76,6 +88,14 @@ pub struct Snapshot {
     pub battery: Option<Battery>,
     /// Memory beyond in use and total, for the Memory card (see [`MemDetail`]).
     pub mem: MemDetail,
+    /// Temperatures and more for the Graphics card, one per card of `gpus`
+    /// (see [`GpuDetail`]). Empty while the panel is hidden.
+    pub gpu_detail: Vec<GpuDetail>,
+    /// What each drive is and its health, for the Drives card (see
+    /// [`DriveDetail`]).
+    pub drive_detail: DriveDetail,
+    /// Each network adapter, for the Network card (see [`NetDetail`]).
+    pub net_detail: NetDetail,
 }
 
 /// Memory figures for the Memory card, all of them readable without
@@ -771,6 +791,12 @@ impl Source for Sample {
         };
         snap.mem = sample_mem(snap.mem_used, snap.mem_total, with_apps);
         snap.set_drives(vec![c]);
+        if with_apps {
+            snap.gpu_detail = sample_gpu_detail(&snap.gpus, busy);
+            snap.drive_detail.drives = sample_disks(busy);
+            snap.net_detail = sample_net(snap.net_down_bps, snap.net_up_bps);
+        }
+        snap.drive_detail.speeds = true;
         snap
     }
 
@@ -797,6 +823,115 @@ impl Source for Sample {
         .collect();
         v.sort_by_key(|a| std::cmp::Reverse(a.mem_bytes));
         v
+    }
+}
+
+/// The sample cards' detail: the AMD card has its temperatures, as AMD's
+/// library gives them; the NVIDIA one has none (Pulse reads only AMD's
+/// library today), the "Temp not available" case.
+#[allow(clippy::cast_possible_truncation)]
+fn sample_gpu_detail(gpus: &[Gpu], busy: f64) -> Vec<GpuDetail> {
+    gpus.iter()
+        .map(|g| {
+            let amd = g.name.starts_with("AMD");
+            let temp = (44.0 + 14.0 * busy).round() as f32;
+            GpuDetail {
+                luid: g.luid,
+                temp_c: amd.then_some(temp),
+                hotspot_c: amd.then_some(temp + 15.0),
+                integrated: amd.then_some(false),
+                shared_used: Some(if amd { 310 * MB } else { 620 * MB }),
+            }
+        })
+        .collect()
+}
+
+/// The sample drives' disks: C: an NVMe drive with its health, and for the
+/// made-up drives of `PULSE_DRIVES` a SATA SSD, a second NVMe drive, a SATA
+/// hard disk and a USB drive (only NVMe drives report health). Entries for
+/// drives that are not listed are simply never looked up.
+#[allow(clippy::cast_possible_truncation)]
+fn sample_disks(busy: f64) -> Vec<DiskInfo> {
+    vec![
+        DiskInfo {
+            name: "C:".into(),
+            model: Some("Samsung SSD 990 PRO 1TB".into()),
+            bus: Some(DriveBus::Nvme),
+            ssd: Some(true),
+            health: Some(NvmeHealth {
+                life_used_pct: 6,
+                temp_c: Some((37.0 + 4.0 * busy).round() as i16),
+                spare_pct: 100,
+                spare_threshold_pct: 10,
+                critical_warning: 0,
+                media_errors: 0,
+            }),
+        },
+        // The drives `simulate_drives` adds after C: (PULSE_DRIVES), in its
+        // order: Games, Data, Backup and Spare.
+        DiskInfo {
+            name: "D:".into(),
+            model: Some("Samsung SSD 870 EVO 1TB".into()),
+            bus: Some(DriveBus::Sata),
+            ssd: Some(true),
+            health: None,
+        },
+        DiskInfo {
+            name: "E:".into(),
+            model: Some("WD_BLACK SN850X 2000GB".into()),
+            bus: Some(DriveBus::Nvme),
+            ssd: Some(true),
+            health: Some(NvmeHealth {
+                life_used_pct: 41,
+                temp_c: Some(44),
+                spare_pct: 97,
+                spare_threshold_pct: 10,
+                critical_warning: 0,
+                media_errors: 0,
+            }),
+        },
+        DiskInfo {
+            name: "F:".into(),
+            model: Some("ST4000DM004-2U9104".into()),
+            bus: Some(DriveBus::Sata),
+            ssd: Some(false),
+            health: None,
+        },
+        DiskInfo {
+            name: "G:".into(),
+            model: Some("Samsung PSSD T7".into()),
+            bus: Some(DriveBus::Usb),
+            ssd: Some(true),
+            health: None,
+        },
+    ]
+}
+
+/// The sample adapters: Ethernet carrying nearly everything, and Wi-Fi
+/// connected too with a good signal and a trickle of traffic.
+fn sample_net(down: u64, up: u64) -> NetDetail {
+    let (wd, wu) = (down / 50, up / 50);
+    NetDetail {
+        adapters: vec![
+            NetAdapter {
+                name: "Ethernet".into(),
+                model: "Realtek PCIe 2.5GbE Family Controller".into(),
+                kind: NetKind::Ethernet,
+                connected: true,
+                down_bps: down - wd,
+                up_bps: up - wu,
+                signal_dbm: None,
+            },
+            NetAdapter {
+                name: "Wi-Fi".into(),
+                model: "Intel(R) Wi-Fi 6E AX211 160MHz".into(),
+                kind: NetKind::WiFi,
+                connected: true,
+                down_bps: wd,
+                up_bps: wu,
+                signal_dbm: Some(-58),
+            },
+        ],
     }
 }
 
@@ -883,6 +1018,65 @@ mod tests {
         assert_eq!((x.disk_free, x.disk_total), (296 * GB, 953 * GB));
         assert_eq!(x.disk_read_bps, c.read_bps);
         assert!(c.read_bps > 0 && c.write_bps > 0);
+    }
+
+    #[test]
+    fn the_sample_has_every_detail_figure_with_the_apps_and_none_without() {
+        let mut s = Sample::with_cards(2);
+        let hidden = s.read(false);
+        assert!(hidden.gpu_detail.is_empty());
+        assert!(hidden.drive_detail.drives.is_empty() && hidden.drive_detail.speeds);
+        assert!(hidden.net_detail.adapters.is_empty());
+        let x = s.read(true);
+        // Graphics: one detail per card, tied by luid; AMD has temperatures.
+        assert_eq!(x.gpu_detail.len(), 2);
+        let rx = gpu_detail(&x.gpu_detail, x.gpus[0].luid).unwrap();
+        let t = rx.temp_c.unwrap();
+        assert!((40.0..70.0).contains(&t) && rx.hotspot_c.unwrap() > t);
+        assert_eq!(rx.integrated, Some(false));
+        let nv = gpu_detail(&x.gpu_detail, x.gpus[1].luid).unwrap();
+        assert_eq!((nv.temp_c, nv.hotspot_c), (None, None));
+        assert!(x.gpu_detail.iter().all(|d| d.shared_used.is_some()));
+        // Drives: an NVMe drive with its health, a SATA drive with none.
+        let c = x.drive_detail.of("C:").unwrap();
+        assert_eq!(c.bus, Some(DriveBus::Nvme));
+        let h = c.health.unwrap();
+        assert!(h.good() && h.temp_c.is_some() && h.life_used_pct < 100);
+        // The drives PULSE_DRIVES adds have theirs too: SATA, NVMe, a hard
+        // disk and USB, and only the NVMe ones have health.
+        let mut drives = x.drives.clone();
+        simulate_drives(&mut drives, 5);
+        let kinds: Vec<_> = drives
+            .iter()
+            .map(|v| {
+                let d = x.drive_detail.of(&v.name).expect("a detail per drive");
+                (d.bus, d.ssd, d.health.is_some())
+            })
+            .collect();
+        let (n, s, u) = (
+            Some(DriveBus::Nvme),
+            Some(DriveBus::Sata),
+            Some(DriveBus::Usb),
+        );
+        assert_eq!(
+            kinds,
+            [
+                (n, Some(true), true),
+                (s, Some(true), false),
+                (n, Some(true), true),
+                (s, Some(false), false),
+                (u, Some(true), false),
+            ]
+        );
+        // Network: Ethernet and Wi-Fi, adding up to the totals.
+        let a = &x.net_detail.adapters;
+        assert_eq!(a.len(), 2);
+        assert_eq!((a[0].kind, a[1].kind), (NetKind::Ethernet, NetKind::WiFi));
+        assert_eq!(a[0].signal_dbm, None);
+        assert!(a[1].signal_pct().is_some_and(|p| p > 50));
+        assert_eq!(a.iter().map(|x| x.down_bps).sum::<u64>(), x.net_down_bps);
+        assert_eq!(a.iter().map(|x| x.up_bps).sum::<u64>(), x.net_up_bps);
+        assert_eq!(x.net_detail.in_use().unwrap().name, "Ethernet");
     }
 
     #[test]

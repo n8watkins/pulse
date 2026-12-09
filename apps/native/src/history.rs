@@ -224,6 +224,92 @@ impl Series {
     }
 }
 
+/// One series per item of a kind that comes and goes (a graphics card, a
+/// drive), by a key, at most `cap` of them: a new key past the cap takes the
+/// place of the one fed longest ago, so memory stays bounded however many
+/// items appear over time.
+#[derive(Clone, Debug)]
+pub struct Lines {
+    cap: usize,
+    /// (key, time of the last reading, series), in the order first seen.
+    list: Vec<(String, f64, Series)>,
+}
+
+impl Lines {
+    fn new(cap: usize) -> Self {
+        Self {
+            cap,
+            list: Vec::new(),
+        }
+    }
+
+    /// The series of `key`, `None` when it has had no reading.
+    // The Graphics and Drives cards (built in their own changes) read it.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn get(&self, key: &str) -> Option<&Series> {
+        self.list
+            .iter()
+            .find(|(k, _, _)| k == key)
+            .map(|(_, _, s)| s)
+    }
+
+    /// Adds a reading of `key` taken at `t`.
+    pub fn push(&mut self, key: &str, t: f64, v: f32) {
+        let at = match self.list.iter().position(|(k, _, _)| k == key) {
+            Some(i) => i,
+            None if self.list.len() < self.cap => {
+                self.list.push((key.to_owned(), t, Series::default()));
+                self.list.len() - 1
+            }
+            None => {
+                // Only a line not fed for a while gives way, so items that
+                // are all still there keep their lines (the newcomer gets
+                // none) instead of taking turns at being wiped.
+                let Some(i) = self
+                    .list
+                    .iter()
+                    .enumerate()
+                    .min_by(|a, b| a.1.1.total_cmp(&b.1.1))
+                    .filter(|(_, e)| t - e.1 > GONE_S)
+                    .map(|(i, _)| i)
+                else {
+                    return;
+                };
+                self.list[i] = (key.to_owned(), t, Series::default());
+                i
+            }
+        };
+        let e = &mut self.list[at];
+        e.1 = t;
+        e.2.push(t, v);
+    }
+
+    #[cfg(test)]
+    fn bytes(&self) -> usize {
+        size_of::<Self>()
+            + self.list.capacity() * size_of::<(String, f64, Series)>()
+            + self
+                .list
+                .iter()
+                .map(|(k, _, s)| k.capacity() + s.bytes() - size_of::<Series>())
+                .sum::<usize>()
+    }
+}
+
+/// The key of a graphics card's line: its name and which of that name it is
+/// (the adapter id changes when the driver restarts), as the settings name a
+/// chosen card.
+pub fn gpu_key(name: &str, nth: usize) -> String {
+    format!("{nth}:{name}")
+}
+
+/// The most graphics cards and drives with a history line. Past that a new
+/// one replaces the one fed longest ago.
+pub const GPU_LINES: usize = 4;
+pub const DRIVE_LINES: usize = 8;
+/// A line not fed for this long (seconds) counts as gone and may be replaced.
+const GONE_S: f64 = 120.0;
+
 /// The longest gap a range's chart line bridges, in seconds.
 pub fn bridge_s(range: Range) -> f64 {
     f64::from(range.tier().bridge_s)
@@ -375,14 +461,27 @@ pub struct Store {
     /// Processor use, percent.
     pub cpu: Series,
     pub apps: AppHistory,
+    /// Each graphics card's use, percent, by [`gpu_key`]. Fed only while
+    /// the card's use is read.
+    pub gpus: Lines,
+    /// Each drive's read and write speed, MB/s (1024 based), by drive name
+    /// ("C:"). Fed only while the speeds are measured.
+    pub drive_read: Lines,
+    pub drive_write: Lines,
+    /// Network down and up over all adapters, MB/s (1024 based).
+    pub net_down: Series,
+    pub net_up: Series,
 }
 
-/// The most the store may hold, in bytes: two series (about 5.7 KB each), a
-/// full hour of program scans (61 of 32 programs, 8 bytes each, about
-/// 16 KB) and the newest scan's 32 names. A test proves it after two
-/// simulated days of readings and program churn.
+/// The most the store may hold, in bytes: the memory, processor and network
+/// series (four, about 5.7 KB each), lines for up to 4 graphics cards and 8
+/// drives (two each), a full hour of program scans (61 of 32 programs, 8
+/// bytes each, about 16 KB) and the newest scan's 32 names. A test proves it
+/// after two simulated days of readings, program churn and more cards and
+/// drives than have lines. A PC with two cards and two drives holds about
+/// 85 KB.
 #[cfg(test)]
-pub const BUDGET: usize = 40 * 1024;
+pub const BUDGET: usize = 40 * 1024 + 22 * 5_900;
 
 impl Store {
     pub fn new(start: Instant) -> Self {
@@ -392,6 +491,11 @@ impl Store {
             mem: Series::default(),
             cpu: Series::default(),
             apps: AppHistory::default(),
+            gpus: Lines::new(GPU_LINES),
+            drive_read: Lines::new(DRIVE_LINES),
+            drive_write: Lines::new(DRIVE_LINES),
+            net_down: Series::default(),
+            net_up: Series::default(),
         }
     }
 
@@ -409,6 +513,12 @@ impl Store {
             seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
             f64::from((seed >> 16) & 0x7fff) / 32_768.0 - 0.5
         };
+        let mut seed2 = 11u32;
+        let mut more = || {
+            seed2 = seed2.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            f64::from((seed2 >> 16) & 0x7fff) / 32_768.0 - 0.5
+        };
+        let gpus = pulse_readings::sample_gpus(2, 0.0);
         let mut t = 0.0;
         while t < day {
             let f = t / day;
@@ -423,6 +533,26 @@ impl Store {
             let step = if day - t > 3_600.0 { 30.0 } else { 2.0 };
             s.mem.push(t, (base + 0.25 * rnd()) as f32);
             s.cpu.push(t, (22.0 + 30.0 * rnd().abs()) as f32);
+            // The sample's cards, drives and network, busier in the evening
+            // (the last third of the day), from a generator of their own so
+            // the memory and processor days stay as they were.
+            let rnd = &mut more;
+            let eve = if f > 0.66 { 1.0 } else { 0.3 };
+            s.gpus.push(
+                &gpu_key(&gpus[0].name, 0),
+                t,
+                (6.0 + 40.0 * eve * rnd().abs()) as f32,
+            );
+            s.gpus
+                .push(&gpu_key(&gpus[1].name, 0), t, (55.0 + 30.0 * rnd()) as f32);
+            s.drive_read
+                .push("C:", t, (0.3 + 4.0 * eve * rnd().abs()) as f32);
+            s.drive_write
+                .push("C:", t, (0.1 + 1.5 * eve * rnd().abs()) as f32);
+            s.drive_read.push("D:", t, (0.4 * eve * rnd().abs()) as f32);
+            s.drive_write.push("D:", t, 0.0);
+            s.net_down.push(t, (0.05 + 2.4 * eve * rnd().abs()) as f32);
+            s.net_up.push(t, (0.01 + 0.3 * eve * rnd().abs()) as f32);
             t += step;
         }
         for m in 0..=60u64 {
@@ -456,18 +586,44 @@ impl Store {
         let t = self.t(at);
         self.mem.push(t, (snap.mem_used as f64 / GB) as f32);
         self.cpu.push(t, snap.cpu_pct);
+        for (i, g) in snap.gpus.iter().enumerate() {
+            if let Some(v) = g.busy_pct {
+                let nth = pulse_readings::gpu_ordinal(&snap.gpus, i);
+                self.gpus.push(&gpu_key(&g.name, nth), t, v);
+            }
+        }
+        if snap.drive_detail.speeds {
+            for d in &snap.drives {
+                self.drive_read
+                    .push(&d.name, t, (d.read_bps as f64 / MB) as f32);
+                self.drive_write
+                    .push(&d.name, t, (d.write_bps as f64 / MB) as f32);
+            }
+        }
+        self.net_down
+            .push(t, (snap.net_down_bps as f64 / MB) as f32);
+        self.net_up.push(t, (snap.net_up_bps as f64 / MB) as f32);
     }
 
     #[cfg(test)]
     pub fn bytes(&self) -> usize {
-        size_of::<Self>() - 2 * size_of::<Series>() - size_of::<AppHistory>()
+        size_of::<Self>()
+            - 4 * size_of::<Series>()
+            - size_of::<AppHistory>()
+            - 3 * size_of::<Lines>()
             + self.mem.bytes()
             + self.cpu.bytes()
+            + self.net_down.bytes()
+            + self.net_up.bytes()
             + self.apps.bytes()
+            + self.gpus.bytes()
+            + self.drive_read.bytes()
+            + self.drive_write.bytes()
     }
 }
 
 const GB: f64 = 1_073_741_824.0;
+const MB: f64 = 1_048_576.0;
 
 #[cfg(test)]
 mod tests {
@@ -598,16 +754,44 @@ mod tests {
     fn the_store_stays_inside_its_budget() {
         let start = Instant::now();
         let mut store = Store::new(start);
-        let snap = pulse_readings::Snapshot {
+        // More cards and drives than have lines, with long names, and the
+        // drives renamed every few hours (drives plugged in and out).
+        let snap_at = |hour: u64| pulse_readings::Snapshot {
             mem_used: 12 << 30,
             cpu_pct: 30.0,
+            gpus: (0..6)
+                .map(|k| pulse_readings::Gpu {
+                    name: format!("A graphics card with a rather long name {k}"),
+                    busy_pct: Some(40.0),
+                    ..Default::default()
+                })
+                .collect(),
+            drives: (0..12)
+                .map(|k| pulse_readings::Drive {
+                    name: format!("{}:", char::from(b'A' + ((k + hour / 5) % 26) as u8)),
+                    total: 1 << 40,
+                    read_bps: 5 << 20,
+                    write_bps: 1 << 20,
+                    ..Default::default()
+                })
+                .collect(),
+            drive_detail: pulse_readings::DriveDetail {
+                speeds: true,
+                drives: Vec::new(),
+            },
+            net_down_bps: 3 << 20,
+            net_up_bps: 1 << 20,
             ..Default::default()
         };
         // Two days of a reading every 2 s, a scan every minute, and programs
         // that come and go (new names every scan) to churn the name table.
         let mut n = 0u64;
+        let mut snap = snap_at(0);
         for i in 0..86_400u64 {
             let at = start + Duration::from_secs(i * 2);
+            if i % 1_800 == 0 {
+                snap = snap_at(i / 1_800);
+            }
             store.push(&snap, at);
             let t = store.t(at);
             if store.apps.due(t) {
@@ -622,6 +806,9 @@ mod tests {
         }
         let bytes = store.bytes();
         assert!(bytes <= BUDGET, "{bytes} bytes");
+        assert_eq!(store.gpus.list.len(), GPU_LINES);
+        assert_eq!(store.drive_read.list.len(), DRIVE_LINES);
+        assert_eq!(store.drive_write.list.len(), DRIVE_LINES);
         assert_eq!(store.apps.scans.len(), APP_SCANS);
         assert_eq!(store.apps.names.len(), pulse_readings::APP_TOTALS);
         println!("store after two days: {bytes} bytes (budget {BUDGET})");
@@ -640,11 +827,98 @@ mod tests {
         let g = s.apps.grew_most().expect("chrome grew");
         assert_eq!((g.exe.as_str(), g.secs), ("chrome.exe", 40 * 60));
         assert_eq!(g.bytes, 880 << 20);
+        // The cards, drives and network have their day too.
+        let rx = s.gpus.get(&gpu_key("AMD Radeon RX 7800 XT", 0)).unwrap();
+        assert_eq!(rx.points(Range::Hour24, t).len(), 143);
+        for l in [&s.drive_read, &s.drive_write] {
+            assert_eq!(l.get("C:").unwrap().points(Range::Hour1, t).len(), 119);
+            assert!(l.get("D:").is_some());
+        }
+        assert_eq!(s.net_down.points(Range::Min3, t).len(), 89);
+        assert_eq!(s.net_up.points(Range::Hour24, t).len(), 143);
         // Twice the same: the pictures are the same on every run.
         let again = Store::sample(start);
         assert_eq!(
             again.mem.points(Range::Hour1, t),
             s.mem.points(Range::Hour1, t)
+        );
+    }
+
+    #[test]
+    fn lines_are_capped_and_only_a_gone_item_gives_way() {
+        let mut l = Lines::new(2);
+        l.push("A", 0.0, 1.0);
+        l.push("B", 0.0, 2.0);
+        // Both still fed: a third gets no line, the two keep theirs.
+        for i in 1..30 {
+            let t = f64::from(i) * 2.0;
+            l.push("A", t, 1.0);
+            l.push("B", t, 2.0);
+            l.push("C", t, 3.0);
+        }
+        assert!(l.get("C").is_none());
+        assert_eq!(l.get("A").unwrap().points(Range::Min3, 58.0).len(), 30);
+        // B is unplugged; once it has been gone a while, C takes its place,
+        // starting empty.
+        for i in 30..200 {
+            let t = f64::from(i) * 2.0;
+            l.push("A", t, 1.0);
+            l.push("C", t, 3.0);
+        }
+        assert!(l.get("B").is_none());
+        let c = l.get("C").unwrap().points(Range::Hour24, 398.0);
+        assert!(
+            c.iter().all(|p| (p.mean - 3.0).abs() < f32::EPSILON),
+            "{c:?}"
+        );
+        assert_eq!(l.list.len(), 2);
+    }
+
+    #[test]
+    fn a_reading_feeds_the_card_drive_and_network_lines() {
+        let start = Instant::now();
+        let mut store = Store::new(start);
+        let mut s = pulse_readings::Sample::with_cards(2);
+        let snap = pulse_readings::Source::read(&mut s, false);
+        store.push(&snap, start);
+        let t = store.t(start);
+        let one = |s: Option<&Series>| s.map(|s| s.points(Range::Min3, t).len());
+        assert_eq!(
+            one(store.gpus.get(&gpu_key("AMD Radeon RX 7800 XT", 0))),
+            Some(1)
+        );
+        assert_eq!(
+            one(store.gpus.get(&gpu_key("NVIDIA GeForce RTX 4090", 0))),
+            Some(1)
+        );
+        assert_eq!(one(store.drive_read.get("C:")), Some(1));
+        assert_eq!(one(store.drive_write.get("C:")), Some(1));
+        let down = store.net_down.points(Range::Min3, t)[0].mean;
+        assert!((f64::from(down) - snap.net_down_bps as f64 / MB).abs() < 1e-3);
+        // Speeds not measured (the Drive tile hidden): no drive reading, so
+        // the line shows a gap, never a made-up idle.
+        let mut store = Store::new(start);
+        let mut quiet = snap.clone();
+        quiet.drive_detail.speeds = false;
+        quiet.gpus[1].busy_pct = None;
+        store.push(&quiet, start);
+        assert!(store.drive_read.get("C:").is_none());
+        assert!(
+            store
+                .gpus
+                .get(&gpu_key("NVIDIA GeForce RTX 4090", 0))
+                .is_none()
+        );
+        // Two cards of one name have a line each.
+        let mut twins = snap;
+        twins.gpus[1].name = twins.gpus[0].name.clone();
+        let mut store = Store::new(start);
+        store.push(&twins, start);
+        assert!(
+            store
+                .gpus
+                .get(&gpu_key("AMD Radeon RX 7800 XT", 1))
+                .is_some()
         );
     }
 

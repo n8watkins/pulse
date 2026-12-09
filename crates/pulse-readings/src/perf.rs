@@ -2,8 +2,9 @@
 
 use crate::cards::Cards;
 use crate::drives::Drives;
-use crate::net::Counters;
-use crate::{Battery, Drive, Gpu, Wanted};
+use crate::net::{Counters, Flags};
+use crate::wlan::Wlan;
+use crate::{Battery, Drive, DriveDetail, Gpu, GpuDetail, NetAdapter, NetDetail, NetKind, Wanted};
 use core::ffi::c_void;
 use core::ptr::null_mut;
 use std::time::{Duration, Instant};
@@ -16,6 +17,7 @@ use windows_sys::Win32::System::Performance::{
     PdhGetFormattedCounterValue, PdhOpenQueryW,
 };
 use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+use windows_sys::core::GUID;
 
 /// The battery changes slowly: read it at most this often (drives keep their
 /// own pace, see `drives.rs`).
@@ -23,8 +25,6 @@ const SLOW: Duration = Duration::from_secs(30);
 /// A rate over a shorter span than this is noise: keep the previous figure.
 const MIN_SPAN: Duration = Duration::from_millis(250);
 
-const IF_TYPE_ETHERNET: u32 = 6;
-const IF_TYPE_WIFI: u32 = 71;
 const IF_OPER_UP: i32 = 1;
 
 fn wide(s: &str) -> Vec<u16> {
@@ -150,9 +150,12 @@ unsafe impl Send for Query {}
 #[derive(Default)]
 pub(crate) struct Extra {
     pub gpus: Vec<Gpu>,
+    pub gpu_detail: Vec<GpuDetail>,
     pub drives: Vec<Drive>,
+    pub drive_detail: DriveDetail,
     pub net_down_bps: u64,
     pub net_up_bps: u64,
+    pub net_detail: NetDetail,
     pub battery: Option<Battery>,
 }
 
@@ -161,6 +164,9 @@ pub(crate) struct Extras {
     drives: Drives,
     net: Option<(Instant, Counters)>,
     net_last: (u64, u64),
+    /// The last adapter list, repeated by a read that follows too soon.
+    adapters_last: Vec<NetAdapter>,
+    wlan: Wlan,
     battery: Option<(Instant, Option<Battery>)>,
 }
 
@@ -171,47 +177,116 @@ impl Extras {
             drives: Drives::new(),
             net: None,
             net_last: (0, 0),
+            adapters_last: Vec::new(),
+            wlan: Wlan::default(),
             battery: None,
         }
     }
 
-    pub fn read(&mut self, want: Wanted) -> Extra {
-        let gpus = if want.graphics {
-            self.gpu.read()
+    /// One read; `with_apps` adds what only the open panel shows.
+    pub fn read(&mut self, want: Wanted, with_apps: bool) -> Extra {
+        let (gpus, gpu_detail) = if want.graphics {
+            let gpus = self.gpu.read();
+            let detail = if with_apps {
+                self.gpu.detail(&gpus)
+            } else {
+                Vec::new()
+            };
+            (gpus, detail)
         } else {
-            Vec::new()
+            (Vec::new(), Vec::new())
         };
         let drives = self.drives.read(want.drive_speed);
-        let (net_down_bps, net_up_bps) = self.network();
+        let drive_detail = DriveDetail {
+            speeds: want.drive_speed,
+            drives: if with_apps {
+                self.drives.detail()
+            } else {
+                Vec::new()
+            },
+        };
+        let (net_down_bps, net_up_bps, adapters) = self.network(with_apps);
         Extra {
             gpus,
+            gpu_detail,
             drives,
+            drive_detail,
             net_down_bps,
             net_up_bps,
+            net_detail: NetDetail { adapters },
             battery: self.battery(),
         }
     }
 
-    /// Bytes per second since the previous read, over real adapters only.
-    fn network(&mut self) -> (u64, u64) {
+    /// Bytes per second since the previous read, over real adapters only;
+    /// with `adapters` the adapters one by one (with their Wi-Fi signal).
+    fn network(&mut self, adapters: bool) -> (u64, u64, Vec<NetAdapter>) {
         let now = Instant::now();
-        let Some(cur) = octets() else {
-            return self.net_last;
+        let Some(rows) = interfaces(adapters) else {
+            let keep = if adapters {
+                self.adapters_last.clone()
+            } else {
+                Vec::new()
+            };
+            return (self.net_last.0, self.net_last.1, keep);
         };
-        match &self.net {
-            Some((t, prev)) => {
-                let dt = now.duration_since(*t);
-                if dt < MIN_SPAN {
-                    return self.net_last;
-                }
-                let (down, up) = crate::net::delta(prev, &cur);
-                let secs = dt.as_secs_f64();
-                self.net_last = ((down as f64 / secs) as u64, (up as f64 / secs) as u64);
+        let cur: Counters = rows
+            .iter()
+            .filter(|r| r.up)
+            .map(|r| (r.luid, r.octets))
+            .collect();
+        let secs = match &self.net {
+            Some((t, _)) if now.duration_since(*t) < MIN_SPAN => {
+                // Too soon: repeat the figures, keep the older baseline.
+                let keep = if adapters {
+                    self.adapters_last.clone()
+                } else {
+                    Vec::new()
+                };
+                return (self.net_last.0, self.net_last.1, keep);
             }
-            None => self.net_last = (0, 0),
-        }
+            Some((t, prev)) => {
+                let (down, up) = crate::net::delta(prev, &cur);
+                let secs = now.duration_since(*t).as_secs_f64();
+                self.net_last = ((down as f64 / secs) as u64, (up as f64 / secs) as u64);
+                secs
+            }
+            None => {
+                self.net_last = (0, 0);
+                0.0
+            }
+        };
+        let list = if adapters {
+            let prev = self.net.as_ref().map(|(_, p)| p);
+            let list: Vec<NetAdapter> = rows
+                .into_iter()
+                .map(|r| {
+                    let (down_bps, up_bps) = match (prev, r.up) {
+                        (Some(p), true) => crate::net::rate(p, r.luid, r.octets, secs),
+                        _ => (0, 0),
+                    };
+                    let signal_dbm = (r.up && r.kind == NetKind::WiFi)
+                        .then(|| self.wlan.signal(&r.guid))
+                        .flatten();
+                    NetAdapter {
+                        name: r.name,
+                        model: r.model,
+                        kind: r.kind,
+                        connected: r.up,
+                        down_bps,
+                        up_bps,
+                        signal_dbm,
+                    }
+                })
+                .collect();
+            self.adapters_last.clone_from(&list);
+            list
+        } else {
+            self.adapters_last.clear();
+            Vec::new()
+        };
         self.net = Some((now, cur));
-        self.net_last
+        (self.net_last.0, self.net_last.1, list)
     }
 
     fn battery(&mut self) -> Option<Battery> {
@@ -237,11 +312,30 @@ impl Extras {
     }
 }
 
-/// Lifetime bytes (received, sent) of each real adapter, by `InterfaceLuid`.
-/// Real means Ethernet or Wi-Fi that is up, hardware, with a connector, and not
-/// a filter interface (virtual adapters and filters would count the same
-/// traffic twice).
-fn octets() -> Option<Counters> {
+/// One real adapter of the interface table.
+struct Iface {
+    luid: u64,
+    guid: GUID,
+    kind: NetKind,
+    /// Up (connected).
+    up: bool,
+    /// Lifetime bytes (received, sent).
+    octets: (u64, u64),
+    /// The alias and the description; empty unless `names` was asked.
+    name: String,
+    model: String,
+}
+
+/// The text of a fixed-size, null-terminated UTF-16 field.
+fn text(units: &[u16]) -> String {
+    let n = units.iter().position(|&u| u == 0).unwrap_or(units.len());
+    String::from_utf16_lossy(&units[..n]).trim().to_owned()
+}
+
+/// Every real adapter (Ethernet or Wi-Fi, hardware, with a connector, not a
+/// filter interface and not Bluetooth; see [`crate::net::adapter_kind`]), up
+/// or not, in the table's order. With `names`, the alias and description.
+fn interfaces(names: bool) -> Option<Vec<Iface>> {
     // SAFETY: the table is read inside its NumEntries and freed once.
     unsafe {
         let mut table: *mut MIB_IF_TABLE2 = null_mut();
@@ -249,21 +343,32 @@ fn octets() -> Option<Counters> {
             return None;
         }
         let rows = (&raw const (*table).Table).cast::<MIB_IF_ROW2>();
-        let mut out = Counters::new();
+        let mut out = Vec::new();
         for i in 0..(*table).NumEntries as usize {
             let r = &*rows.add(i);
             let flags = r.InterfaceAndOperStatusFlags._bitfield;
-            let hardware = flags & 1 != 0;
-            let filter = flags & 2 != 0;
-            let connector = flags & 4 != 0;
-            if (r.Type == IF_TYPE_ETHERNET || r.Type == IF_TYPE_WIFI)
-                && r.OperStatus == IF_OPER_UP
-                && hardware
-                && connector
-                && !filter
-            {
-                out.insert(r.InterfaceLuid.Value, (r.InOctets, r.OutOctets));
-            }
+            let Some(kind) = crate::net::adapter_kind(Flags {
+                if_type: r.Type,
+                medium: r.PhysicalMediumType as u32,
+                hardware: flags & 1 != 0,
+                filter: flags & 2 != 0,
+                connector: flags & 4 != 0,
+            }) else {
+                continue;
+            };
+            out.push(Iface {
+                luid: r.InterfaceLuid.Value,
+                guid: r.InterfaceGuid,
+                kind,
+                up: r.OperStatus == IF_OPER_UP,
+                octets: (r.InOctets, r.OutOctets),
+                name: if names { text(&r.Alias) } else { String::new() },
+                model: if names {
+                    text(&r.Description)
+                } else {
+                    String::new()
+                },
+            });
         }
         FreeMibTable(table.cast());
         Some(out)
