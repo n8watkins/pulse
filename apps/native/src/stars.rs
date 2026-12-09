@@ -85,6 +85,8 @@ pub fn toggle<T: Clone>(
 }
 
 /// Two drive names are the same drive whatever their case ("c:" is "C:").
+/// Takes `&String` to be [`toggle`]'s `same` for a list of names.
+#[allow(clippy::ptr_arg)]
 pub fn same_drive(a: &String, b: &String) -> bool {
     a.eq_ignore_ascii_case(b)
 }

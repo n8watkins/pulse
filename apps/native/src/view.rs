@@ -2718,7 +2718,7 @@ mod tests {
         let h = compact_height(&rows, b, low, 1000.0);
         // Whole 29 px rows from y 134 to at or past 335, then 4 + 49.
         let list: f32 = rows.iter().map(|r| row_height(r.kind, true)).sum();
-        assert!(list >= 335.0 - 134.0 && list < 335.0 - 134.0 + 29.0);
+        assert!((335.0 - 134.0..335.0 - 134.0 + 29.0).contains(&list));
         assert_eq!(h, 134.0 + list + 4.0 + 49.0);
         assert!((385.0..=420.0).contains(&h), "{h}");
         // The battery adds its own 46 px row; nothing else changes.

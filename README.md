@@ -41,7 +41,7 @@ Earlier notes and the 0.2.0 release said "about 1 MB hidden": that figure came f
 
 The webview shell is parked, not deleted: branch `spike/webview`, tag `parked/webview`.
 
-Two views: the expanded one (380 x 620, the "B Tighter" layout with room for a detail card) and a compact one (380 wide, about 345 tall: Processor and Memory as mini tiles, five one-line apps, a collapsible Linux row with its program and agent counts, one footer row of figures).
+Two views: the expanded one (380 x 620, the "B Tighter" layout with room for a detail card) and a compact one (380 wide, about 360 to 400 tall: Processor and Memory as mini tiles, one-line apps, a collapsible Linux row with its program and agent counts, and round 11's small Graphics, Drives and Network tiles at the bottom, with the battery's on a row of its own).
 The compact panel keeps room under its tiles for the tallest detail card and fills that room with app rows while no card is open.
 The Settings sheet has a one-line-per-setting form in the compact view and never changes the panel's height.
 
@@ -85,22 +85,24 @@ The Windows call lives in `apps/native/src/notice.rs`, so another platform can s
 Tapping a tile opens its detail card under it: a chart over 3 minutes, 1 hour or 24 hours, rows of figures, a More row for the rest (Graphics, Drives and Network have none), and one or two links into Windows at the top right (one as words, two as icons that name themselves in a tip).
 The tile takes the open look (`Theme.sel`) and a joiner ties it to the card; tapping it again, Esc or hiding the panel closes the card.
 Every card opens on the range chosen in Settings with More closed, and opens whole with no scrollbar in both panels at their full height.
-Settings has two rows for the cards, in both panels: "Detail cards" (a switch, on by default; off, the tiles and the compact footer figures are not buttons and open nothing, and an open card closes) and "History opens on" (3 min, 1 hour or 24 hours; 1 hour by default), saved as `detail_cards` and `history_range` (`"3m"`, `"1h"`, `"24h"`) in `settings.json`.
+Settings has two rows for the cards, in both panels: "Detail cards" (a switch, on by default; off, the tiles, the compact small tiles included, are not buttons and open nothing, and an open card closes) and "History opens on" (3 min, 1 hour or 24 hours; 1 hour by default), saved as `detail_cards` and `history_range` (`"3m"`, `"1h"`, `"24h"`) in `settings.json`.
 A file from before them loads with the defaults.
 The open card, the "Top apps" heading and the list scroll as one area under the Processor and Memory tiles, which stay in place; the thumb sits in the side margin.
-A card opened from the bottom row (Graphics, Drives, Network) opens above that row instead, standing on its tile with the joiner under it; in the compact panel it stands on its footer figure, which is a button for it.
+A card opened from the bottom row (Graphics, Drives, Network) opens above that row instead, standing on its tile with the joiner under it (8 px; 6 px over the compact panel's small tiles, as round 11).
 It takes its room from the list above and never grows past the room left under the Processor and Memory tiles; past that its own content scrolls inside it, and when less than the "Top apps" line would be left of the list, the card takes the whole room.
+The compact panel is as tall as round 11 makes it: its small tiles start low enough for the Memory and Processor cards to open whole under their tiles with 12 px to spare, for the tallest bottom card on this PC (its height grows with the cards, drives and adapters, `detail::dense_low_heights`) to open whole 6 px over its small tile with the header and 84 px above it in view, and never above y 254; the list fills that room with whole rows (`view::compact_tiles_top`).
 There are five cards, one per tile: Memory, Processor, Graphics, Drives and Network (the battery strip has none).
 The hooks that picture them (`PULSE_OPEN`, `PULSE_RANGE`, `PULSE_GPUS`, `PULSE_DRIVES`, `PULSE_NET`, `PULSE_WARN`, `PULSE_STRESS`) are described in one place, the list under "Build and measure".
 
 The Graphics card shows one chart with a line per graphics card (the first in the Graphics color with its area, the others dashed in a darker or paler shade), scaled to 25%, 50% or 100% (the smallest that holds every line over the range), with a legend naming the cards ("RX 7800 XT", "Built-in") when there are several.
-Under it each card has a row: its name, "built in" when it is part of the processor, its use and the kind of work leading (as on the tile, and "3D" for drawing), a bar, its video memory (for a built-in card, the system memory it shares) and its temperature and hotspot.
-The compact card has one line per card: name, use, video memory and temperature.
+Under it each card has a row: its name, "built in" when it is part of the processor, its use and the kind of work leading ("compute", "video", "copying", "3D" for drawing; the tile no longer shows it), a bar, its video memory (for a built-in card, the system memory it shares) and its temperature and hotspot, or "Temp not available" when the driver gives none.
+The compact card has one line per card: name, use, video memory and temperature (blank when there is none).
+With several cards each row starts with a star (round 11): a filled star in the Graphics color puts the card on the Graphics tile, and the legend ends in "★ on the tile", with ", taking turns" when more than one is starred (see "Graphics").
 Its two links are icons that name themselves in a tip: "Graphics settings" (Windows' per-app graphics page, `ms-settings:display-advancedgraphics`) and "Open Task Manager".
 It shows only what is read (see `GpuDetail` in `crates/pulse-readings` and `docs/HARDWARE-READINGS.md`):
 
 - Use, the kind of work and video memory: the same counters as the tile (see "Graphics"); the history is each card's use, kept per card by name and which of that name it is.
-- Temperature and hotspot: AMD's own library (ADLX), only on AMD cards and only where it answers; any other card shows no temperature at all, not a placeholder.
+- Temperature and hotspot: AMD's own library (ADLX), only on AMD cards and only where it answers; any other card says "Temp not available" in the full card and "N/A" on the tile (round 8 and 11).
 - "Built in" and the shared memory: from the same library, so only an AMD card says it is built in.
 - No power figure: the built-in Radeon's is the whole chip's, so none is shown for any card.
 
@@ -121,15 +123,15 @@ Every figure is one Windows gives without administrator rights, and all of them 
 
 The processor's temperature is not shown: Windows gives it only through a kernel driver.
 
-The Drives card opens from the Drive tile (in the compact panel, from the drive's footer figure).
+The Drives card opens from the Drives tile (in the compact panel, from its small tile).
 It charts one drive's read speed (the line with the area) and write speed (the muted line) over the range, on a scale of 1, 2 or 5 times a power of ten in MB/s, and in whole GB/s from 1 GB/s.
 The legend under the chart names the charted drive and its speeds now; when the speeds were not measured it says "Speed not measured" instead of showing 0 as if the drive were idle.
 Under it is one line per drive: its letter and label, a bar of the space used and the space free (sizes of 1,000 GB or more in TB with one decimal, in the warning color when under 8 percent is free).
-With more than one drive each line has two controls side by side: a star that puts the drive on the Drive tile (a filled star is the tile's drive; clicking it goes back to Automatic), and the line itself, a button that charts that drive and marks its line.
-The card opens charting the tile's drive.
+With more than one drive each line has two controls side by side: a star that puts the drive on the Drives tile (a filled star in the Drives color; several can be starred, and the tile takes turns between them), and the line itself, a button that charts that drive and marks its line.
+The card opens charting the first starred drive.
 Five lines show before the list scrolls inside the card.
 The card has no More row (round 11): pointing at a drive's line shows its kind, model, size, speeds and health in a tip ("C: Windows, NVMe SSD, Samsung SSD 990 PRO 1TB. 296 GB free of 931 GB. Read 3.2 MB/s, write 1.1 MB/s. Reported by the drive: 6% of its life used, 38 °C, no warnings."), and pointing at a health line what the drive reports ("Reported by the drive: 6% of its life used, 38 °C, no warnings").
-A star's tip says "Show on the tile", or "Shown on the tile. Click to stop" on the tile's drive.
+A star's tip says "Show on the tile", "Shown on the tile. Click to stop" on a starred drive, or "The tile always shows at least one" on the last one, which a click does not change (round 11; the Graphics card's stars say the same).
 Its two links are icons at the top right that name themselves in a tip, as on the Graphics card: "Open This PC" (`shell:MyComputerFolder`) and "Disks & volumes" in Settings (`ms-settings:disks-and-volumes`).
 Past five lines the list's edges fade in the card's color while it scrolls; it has no thumb of its own beside the card's.
 Where the figures come from (no administrator rights; `crates/pulse-readings/src/drives.rs` and `health.rs`, read only while the panel is open, except the speeds and free space):
@@ -141,7 +143,7 @@ Where the figures come from (no administrator rights; `crates/pulse-readings/src
   The line under the label shows life used as a small bar and in percent (it can pass 100), the drive's temperature, and "Good" or what the drive warns about (read-only, reliability degraded, spare blocks low, backup failed, media errors, temperature).
   An NVMe drive that does not answer (for example behind a RAID controller) says "Health not available"; any other kind of drive gets no health line, since it reports nothing without administrator rights.
 
-The Network card opens from the Network tile (expanded) or the network figure in the footer (compact), above the bottom row.
+The Network card opens from the Network tile (expanded) or its small tile (compact), above the bottom row.
 It shows download speed (an area) and upload speed (a muted line) over the range on one scale, which steps through 100, 200, 500 KB/s, 1, 2, 5, 10 MB/s and on to fit the busier of the two, and under it each Ethernet and Wi-Fi adapter: an icon (a small monitor with a plug for Ethernet, a Wi-Fi fan whose lit arcs show the signal), its name in Windows, in the full card its model after the name, and at the right what it moves now, all on one line (round 11).
 The model is cut with an ellipsis when it does not fit, and pointing at the name shows the whole of it in a tip ("Wi-Fi: Intel Wi-Fi 6E AX211 160MHz · strong signal").
 A connected Wi-Fi adapter ends the model with its signal ("· strong signal"): Windows' 0 to 100 signal quality from the received strength in dBm, strong from 67, fair from 34, weak below, with three, two or one arcs lit.
@@ -192,7 +194,7 @@ A push is a few additions; the chart paths are only built while a card is open.
    Two links show as icons through `CardHead`'s `icon1`/`name1` and `icon2`/`name2` (`key1`/`key2` name their tips for `PULSE_TIP`); the second link is `card-link-alt`.
    Anything that needs a tip uses the shared parts (see "Tips"), never one of its own.
    A bar in a card draws its empty part in `Theme.track` (so does a legend swatch for that part), never `Theme.line`, which is nearly the card's own color.
-4. The tile: `tappable: root.cards-tappable` (off while Settings is open or "Detail cards" is off), `open` and `clicked => { root.card-toggled(N) }` (a bottom tile and its compact footer place, `gpu-tap`, `drive-tap` or `net-tap`, both); in `app.rs`, `card_view` (a `CardView` of its own) and `card_link` (and `card_link_alt`) handle the new `Card`.
+4. The tile: `tappable: root.cards-tappable` (off while Settings is open or "Detail cards" is off), `open` and `clicked => { root.card-toggled(N) }` (a bottom tile and its compact small tile, a `Cell`, both); in `app.rs`, `card_view` (a `CardView` of its own) and `card_link` (and `card_link_alt`) handle the new `Card`.
 5. Pictures: add cases to `scripts/shots-cards.json` (a case may carry a `settings` object, written as `settings.json` before the start) and a `PULSE_OPEN` word in `logic::parse_open`, and add the word to `PULSE_OPEN` in the hook list under "Build and measure".
 
 ## Drives
@@ -203,12 +205,14 @@ Volumes without a letter are left out, and so is a drive whose size cannot be re
 The list and the free space are read again every 30 seconds (a volume label once, when its drive shows up), so a drive that is plugged in or removed shows up or goes away within 30 seconds, without a restart.
 The speed of each drive comes from its own `\LogicalDisk(<letter>:)\Disk Read Bytes/sec` and `Disk Write Bytes/sec` counters, read on every refresh; a drive that goes away has its counters closed.
 
-The Drive tile shows the favorite drive with its own free space and speed, titled with its letter, for example "Drive D: free".
-Free space of 1,000 GB or more is in TB with one decimal ("1.1 TB"), on the tile, in the compact footer and in the Drives card alike (`view::drive_size`).
-The favorite is Automatic by default: the drive Windows runs from (the `SystemDrive` variable, normally C:).
-With more than one drive, Settings has a "Drive" row that steps through Automatic and each drive, and the stars in the Drives card choose too (see "Detail cards").
-The choice is saved by the drive's name (`favorite_drive`, for example `"D:"`); a favorite that is not there (the drive was removed) acts as Automatic and stays saved, so it comes back with the drive.
-The tile always shows the favorite, also when another drive is nearly full: the alert line is what reports that, and the tile takes the warning color only when the drive it shows is itself under 8 percent free.
+The Drives tile shows a starred drive with its own free space and speed ("idle" when it moves nothing), titled with its letter, for example "Drive D: free" ("D: free" on the compact panel's small tile).
+Free space of 1,000 GB or more is in TB with one decimal ("1.1 TB"), on both tiles and in the Drives card alike (`view::drive_size`).
+Which drives it shows is chosen with the stars in the Drives card (round 11, see "Detail cards"): with no star, the drive Windows runs from (the `SystemDrive` variable, normally C:).
+Several drives can be starred: the tile then takes turns between them, in the list's order, every 5 seconds with a fade (the same clock as the alert line's turns), only while the panel is shown and Settings is closed, so a hidden Pulse runs no timer for it.
+The last star cannot be taken away (its tip says "The tile always shows at least one"), so the tile always shows something.
+The stars are saved by the drives' names (`drive_stars` in `settings.json`, for example `["C:", "D:"]`); a starred drive that is not there (removed) is left out of the turns and stays saved, so it comes back with the drive, and with none of the starred drives there the tile shows the system drive.
+A file from before the stars has `favorite_drive` (Settings' old "Drive" picker and the single star): that drive becomes the one star, and Automatic (no favorite) the default; the picker is gone, as round 11 has none.
+The tile shows the starred drives also when another drive is nearly full, and keeps the Drives color: the alert line is what reports a nearly full drive (round 11).
 The tile opens the Drives card on every PC, also with one drive.
 "Drive D: almost full" (the alert line and the warning color of the tray icon) shows for each drive under 8 percent free, one alert per drive (see "Alert line").
 With every drive above the line nothing is said.
@@ -219,9 +223,9 @@ Processor and memory warnings still come first.
 
 The Graphics tile shows how busy the graphics card is, the way Task Manager's GPU page does: each engine's use is summed over the processes, and the busiest engine of any kind is the figure.
 A card running a local model is busy on its compute engines while its 3D engine idles, so reading only 3D (as Pulse used to) showed about 1% on a card that was really working.
-When the leading engine is not drawing, a muted word after the percent says what it is: "Compute", "Video" (decode, encode or AMD's combined video engine), "Copying" or "Other".
-The second line is dedicated video memory in use and the card's total, for example "2.7 of 16 GB".
-The compact view's footer keeps only the percent: the memory does not fit next to the drive and network figures without crowding them.
+As round 11: the title is "Graphics", or with several cards the shown card's own ("RX 7800 XT", or "Built-in" for the processor's graphics, as in the Graphics card's legend), ending in "..." with the whole name in a tip when it does not fit; then the percent with the card's temperature small beside it ("17%" "54 °C", or "N/A" when the driver gives none); then dedicated video memory in use and the card's total, for example "2.7 of 16 GB".
+The kind of work leading ("compute") is only in the Graphics card (round 9).
+The compact panel's small tile has the title and the percent with the temperature.
 
 Where the figures come from (Windows, `crates/pulse-readings/src/cards.rs`, the pure rules in `gpu.rs`):
 
@@ -232,11 +236,11 @@ Where the figures come from (Windows, `crates/pulse-readings/src/cards.rs`, the 
 - Software adapters (such as "Microsoft Basic Render Driver") are left out; the processor's integrated graphics is a card like any other.
 
 `Snapshot::gpus` lists every card and `Snapshot::gpu_pct` stays the busiest card's figure.
-With several cards the tile shows the favorite card and its title is that card's short name ("RX 7800 XT" for "AMD Radeon RX 7800 XT") in place of "Graphics".
-The favorite is Automatic by default: the card with the most dedicated video memory (a tie goes to the busier one, then to the first listed), so the processor's built-in graphics, which sits near 0 percent and has little memory of its own, never takes the tile from the discrete card.
-Settings has a "Graphics card" row (only with several cards) that steps through Automatic and each card.
-The choice is saved by the card's name and which of that name it is (`favorite_card`, `{"name": "AMD Radeon RX 7800 XT", "nth": 0}`; two identical cards are told apart by their order): the adapter id changes between boots, so it is never saved.
-A favorite that is not there falls back to Automatic and stays saved.
+With several cards, the stars in the Graphics card choose what the tile shows, as the Drives tile's stars do: several starred take turns every 5 seconds, the last star stays.
+With no star the tile shows the card with the most dedicated video memory (a tie goes to the busier one, then to the first listed), so the processor's built-in graphics, which sits near 0 percent and has little memory of its own, never takes the tile from the discrete card.
+The stars are saved by the card's name and which of that name it is (`card_stars`, `[{"name": "AMD Radeon RX 7800 XT", "nth": 0}]`; two identical cards are told apart by their order): the adapter id changes between boots, so it is never saved.
+A starred card that is not there is left out of the turns and stays saved.
+A file from before the stars has `favorite_card` (Settings' old "Graphics card" picker), which becomes the one star; the picker is gone, as round 11 has none (its Settings row "Graphics cards", with a Show switch per card, can keep its stars in `card_stars` too).
 No reading at all stays "Not reported", never 0%.
 
 ## Tips
@@ -254,7 +258,7 @@ The parts, in `ui/panel.slint`:
 - `TipText`: a one-line text that ends in an ellipsis and shows its whole text in a tip, only while it is actually cut.
 
 A click anywhere, a turn of the wheel, scrolling, Esc (before it closes anything else) and hiding the panel take the tip away (`app.rs` hides it on the window's mouse and wheel events).
-The tips round 11 has: the header buttons ("Compact view" or "Expanded view", "Settings", "Hide Pulse"), the footer's shortcut ("Press Alt, Shift and P together, from anywhere in Windows"), the Network tile's icon ("Ethernet", "Wi-Fi, strong signal"), the cards' icon links, the Drives card's stars, lines and health lines, the Network card's adapters, and every cut name in the list and the cards' tables.
+The tips round 11 has: the header buttons ("Compact view" or "Expanded view", "Settings", "Hide Pulse"), the footer's shortcut ("Press Alt, Shift and P together, from anywhere in Windows"), the Network tile's icon ("Ethernet", "Wi-Fi, strong signal", in both panels), a cut title on the Graphics tile, the cards' icon links, the Drives and Graphics cards' stars, the Drives card's lines and health lines, the Network card's adapters, and every cut name in the list and the cards' tables.
 
 The footer shows the shortcut as key caps ("Alt", "Shift", "P") followed by "open or close Pulse", or "Click the tray icon to open Pulse" with the shortcut off.
 The expanded panel's battery strip is one line, 32 px tall ("Battery", the percent, then "plugged in", "on battery" or with Windows' estimate "on battery, 3 h left" (`BatteryLifeTime` of `GetSystemPowerStatus`; whole hours from an hour on, minutes under it), and a bar), so the cards still open whole with a battery shown.
@@ -265,11 +269,9 @@ Settings has a "Show" row with four toggles (a circuit board for Graphics, a har
 The expanded sheet shows them as labeled pills on a line of their own (a filled pill is on, an outlined muted one is off); the compact sheet keeps four small icon toggles.
 They are all on by default, and a settings file from before this keeps every tile (`tiles` in `settings.json`: `graphics`, `drive`, `network`, `battery`).
 In the expanded view the tiles that are shown share the row's width evenly (114 px each for three, 175 for two, the whole 358 for one); with none shown the row is gone and the apps list takes the space, and the battery strip under it goes the same way.
-In the compact footer a hidden tile's figure is left out, and with nothing shown the footer row is gone and the panel is that much shorter.
+The compact panel's small tiles do the same: the ones shown share the 362 px row evenly, 6 px apart; the battery's tile has a row of its own under them; with nothing shown the rows are gone and the panel is that much shorter.
 
-The Graphics tile opens the Graphics card (see "Detail cards"); the favorite card is chosen in Settings.
-The Drive tile opens the Drives card, whose lines have a star each: a filled star is the favorite; clicking another star makes it the favorite, clicking the filled one goes back to Automatic.
-With more than one drive, Settings chooses too.
+The Graphics tile opens the Graphics card and the Drives tile the Drives card (see "Detail cards"), whose stars choose what the tiles show.
 
 A hidden tile's reading is skipped where that is cheap and safe (`pulse_readings::Wanted`): with Graphics hidden the card counters (both PDH queries, which expand over every process) are not read; with Drive hidden the drives' speed counters are closed.
 The drives' free space is always read (the alert line reports a nearly full drive whether or not the tile is shown), and the network and battery readings are one cheap call each, kept, so the tray tooltip and the Settings row for a battery stay right.
@@ -408,9 +410,9 @@ Environment hooks, for tests and screenshots:
   `PULSE_STRESS_LEN=<n>` with it cuts or repeats the first Linux label to n characters, to sweep the lengths around the point where it starts to be cut.
 - `PULSE_SCALE=<factor>` (1.0 to 4.0) forces the display scale: Slint draws at that factor, the window is sized and placed (12 logical px from the work-area corner) at that factor, the app icons are asked for at the scaled pixel size (36 px at 1.5) and the tray icon size follows it.
   It simulates scaling on a 100% monitor for screenshots; it is not a real scaled monitor, and per-monitor DPI changes when dragging between monitors are untested.
-- `PULSE_DRIVES=<count>` adds made-up drives after the real ones (or the sample's C:) until there are that many (taking the free letters from D: to Z:), to see several drives on a PC with one: the first one added, D: "Games", is nearly full, so the alert line says "Drive D: almost full" while the Drive tile stays on the favorite.
-  With `PULSE_STRESS=1` the Drive tile instead gets that many drives with the widest figures ("Drive W: free", "999 GB", "999 MB/s"), and the Drives card long labels and models and every kind of health line (a drive warning about everything, one with "Health not available").
-- `PULSE_GPUS=0|1|2` replaces the graphics readings with that many made-up cards: none (the tile says "Not reported"), one, or two (the second one, with more video memory, is the card shown when nothing is chosen, named in the title).
+- `PULSE_DRIVES=<count>` adds made-up drives after the real ones (or the sample's C:) until there are that many (taking the free letters from D: to Z:), to see several drives on a PC with one: the first one added, D: "Games", is nearly full, so the alert line says "Drive D: almost full" while the Drives tile stays on its starred drive.
+  With `PULSE_STRESS=1` the Drives tile instead gets that many drives with the widest figures ("Drive W: free", "999 GB", "999 MB/s"), and the Drives card long labels and models and every kind of health line (a drive warning about everything, one with "Health not available").
+- `PULSE_GPUS=0|1|2` replaces the graphics readings with that many made-up cards: none (the tile says "Not reported"), one, or two (the second one, with more video memory, is the card shown when nothing is starred, named in the title; it is an NVIDIA card, for which the sample reads no temperature: "N/A" on the tile, "Temp not available" in the card).
   It works with `PULSE_SAMPLE=1`, with the real reader, and with `PULSE_STRESS=1`, whose cards carry the widest figures (100% on compute, a very long name, "95.9 of 96 GB"); without it the sample and the stress data have one card.
 - `PULSE_BATTERY=<percent>,<plugged 0|1>[,<minutes left>]` replaces the battery reading (for example `12,0`, `80,1` or `64,0,185`), to see the Battery tile on a desktop PC; the minutes left count only on battery.
 - `PULSE_WORK_H=<logical px>` pretends the work area is that tall, to check the panel on a short display.
@@ -422,7 +424,7 @@ Environment hooks, for tests and screenshots:
   With `PULSE_SAMPLE=1` the history starts with a made-up day, the same on every run, so every range is drawn whole.
 - `PULSE_HIDE=graphics,drive,network,battery` (or `all`) starts with those tiles hidden, whatever `settings.json` says; it only hides.
 - `PULSE_TIP=<key>` shows one tip without a pointer, 1.5 s after the start (after a `PULSE_OPEN` card has opened and the first reading is in), and keeps it until a click, a scroll or Esc, to picture tips.
-  The keys: `view`, `settings` and `hide` (the header buttons), `footer-keys` (the shortcut in the footer), `net-icon` (the Network tile's icon), `this-pc` and `disks` (the Drives card's links), `graphics-settings` and `graphics-task-manager` (the Graphics card's links), `drive-<letter>` and `health-<letter>` (a drive's line and its health line, `drive-C:`), `star-<letter>` (a drive's star), `adapter-<name>` (a Network card adapter, `adapter-Wi-Fi`), `alert-detail-<n>` (a problem's line of detail in the alert list, from 0, when cut), and `name-<name>` (a cut name: an app or Linux program in the list, an app in a card's table, a card in the compact Graphics card; it shows only when the name is cut).
+  The keys: `view`, `settings` and `hide` (the header buttons), `footer-keys` (the shortcut in the footer), `net-icon` (the Network tile's icon, in either panel), `title-<title>` (the Graphics tile's title when cut, `title-RTX 4090 Laptop GPU with a very long name` with `PULSE_STRESS=1 PULSE_GPUS=2`), `this-pc` and `disks` (the Drives card's links), `graphics-settings` and `graphics-task-manager` (the Graphics card's links), `drive-<letter>` and `health-<letter>` (a drive's line and its health line, `drive-C:`), `star-<letter>` (a drive's star) and `star-<card name>` (a graphics card's star, `star-AMD Radeon RX 7800 XT`), `adapter-<name>` (a Network card adapter, `adapter-Wi-Fi`), `alert-detail-<n>` (a problem's line of detail in the alert list, from 0, when cut), and `name-<name>` (a cut name: an app or Linux program in the list, an app in a card's table, a card in the compact Graphics card; it shows only when the name is cut).
   A key that names nothing on show shows nothing.
 - `PULSE_DEMO_SHORTCUT=recording|keys|taken|failed|invalid` (with `PULSE_OPEN=settings`) shows one state of the shortcut field without any key press: `recording` (waiting for keys), `keys` (Alt and Shift held, with the "hold two" warning), `taken` (another app has it), `failed`, `invalid`.
   It registers nothing.

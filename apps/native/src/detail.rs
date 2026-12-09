@@ -74,16 +74,10 @@ pub fn dense_height(card: Card) -> f32 {
         // padding 8, range row 24, strip 6 + 34, cores 8 + 18, counts
         // 8 + 20, More row 6 + 26, padding 8, joiner 8.
         Card::Processor => 174.0,
-        // A card from the bottom row opens above it and takes its room from
-        // the list there (see `low` in `panel.slint`), so it needs none
-        // kept under the top tiles.
-        Card::Drives => 0.0,
-        // With two graphics cards: padding 8, range row 24, strip 6 + 34,
-        // legend 4 + 18, rows 8 + 2 x 24, padding 8, joiner 8 (under the
-        // card: it opens above its footer figure). More cards scroll inside.
-        Card::Graphics => 166.0,
-        // As Drives: it opens above the bottom row.
-        Card::Network => 0.0,
+        // A card from the bottom row opens above its small tile and needs no
+        // room under the top tiles: the room it needs over the row grows
+        // with what the PC has (see [`dense_low_heights`]).
+        Card::Graphics | Card::Drives | Card::Network => 0.0,
     }
 }
 
