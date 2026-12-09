@@ -309,7 +309,10 @@ function Case-More($view, $name) {
     $margin = $(if ($view -eq "compact") { 9 } else { 11 })
     $bottom = [U]::RunDown($shot, [int](($margin + 4) * $pn.s), [int]($t.y + $t.h + 16 * $pn.s), $col.sel, 3)
     $rowC = [int]($bottom - ($pad + 10) * $pn.s)
-    $x0 = [int](( $margin + 80) * $pn.s); $x1 = [int](($margin + 230) * $pn.s)
+    # The row's band from its bold "More" (past the chevron, which turns when
+    # More opens) through its label: a band without "More" can match any
+    # mostly empty band of the card.
+    $x0 = [int](($margin + 29) * $pn.s); $x1 = [int](($margin + 230) * $pn.s)
     $th = [int](18 * $pn.s); $ty = $rowC - [int]($th / 2)
     $before = $shot
     [void][U]::Click($shot.L + [int](($margin + 45) * $pn.s), $shot.T + $rowC)
