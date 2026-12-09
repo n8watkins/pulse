@@ -28,6 +28,7 @@ on:
       - "scripts/shots-update.json"
       - "Cargo.lock"
       - ".github/workflows/update.yml"
+      - ".github/actions/nsis/**"
   workflow_dispatch:
 
 permissions:
@@ -84,19 +85,25 @@ jobs:
         run: |
           set -euo pipefail
           export PULSE_TEST_UPDATE_PUBKEY="$(cat "$RUNNER_TEMP/throwaway.key.pub")"
-          export PULSE_VERIFY_SETUP=dist/Pulse-9.8.7-setup.exe PULSE_VERIFY_SIG=dist/Pulse-9.8.7-setup.exe.sig
+          # Absolute: cargo runs the test in apps/native.
+          export PULSE_VERIFY_SETUP="$PWD/dist/Pulse-9.8.7-setup.exe" PULSE_VERIFY_SIG="$PWD/dist/Pulse-9.8.7-setup.exe.sig"
           PULSE_VERIFY_VERSION=9.8.7 cargo test --locked -p pulse-native --features test-updates -- --ignored release_setup_verifies --nocapture
-          if PULSE_VERIFY_VERSION=9.8.8 cargo test --locked -p pulse-native --features test-updates -- --ignored release_setup_verifies; then
+          # Refused for the right reason, not merely failed.
+          if PULSE_VERIFY_VERSION=9.8.8 cargo test --locked -p pulse-native --features test-updates -- --ignored release_setup_verifies > "$RUNNER_TEMP/wrong-version.log" 2>&1; then
             echo "::error::the check accepted a setup signed for another version"; exit 1
           fi
+          grep -F "signed for 9.8.7, but the feed announces 9.8.8" "$RUNNER_TEMP/wrong-version.log" \
+            || { cat "$RUNNER_TEMP/wrong-version.log"; echo "::error::refused, but not for the version"; exit 1; }
       - name: A build without the updater key refuses to verify anything
         run: |
           set -euo pipefail
           if grep -qE '^pub const PULSE_KEY: &str = "";' apps/native/src/update.rs; then
-            if PULSE_VERIFY_SETUP=dist/Pulse-9.8.7-setup.exe PULSE_VERIFY_SIG=dist/Pulse-9.8.7-setup.exe.sig PULSE_VERIFY_VERSION=9.8.7 \
-              cargo test --locked -p pulse-native -- --ignored release_setup_verifies; then
+            if PULSE_VERIFY_SETUP="$PWD/dist/Pulse-9.8.7-setup.exe" PULSE_VERIFY_SIG="$PWD/dist/Pulse-9.8.7-setup.exe.sig" PULSE_VERIFY_VERSION=9.8.7 \
+              cargo test --locked -p pulse-native -- --ignored release_setup_verifies > "$RUNNER_TEMP/no-key.log" 2>&1; then
               echo "::error::a build with no key verified a setup"; exit 1
             fi
+            grep -F "this build has no updater key" "$RUNNER_TEMP/no-key.log" \
+              || { cat "$RUNNER_TEMP/no-key.log"; echo "::error::refused, but not for the missing key"; exit 1; }
           fi
 
   end-to-end:
@@ -123,6 +130,8 @@ jobs:
             cargo build --release --locked -p pulse-native --features test-updates
           mkdir -p out/exe
           cp target/release/pulse-native.exe out/exe/test-updates.exe
+      - name: NSIS 3.11
+        uses: ./.github/actions/nsis
       - name: Two test setups of the same exe, the second offered as a newer version
         shell: pwsh
         run: |
@@ -133,12 +142,12 @@ jobs:
           $new = "$($Matches[1]).$([int]$Matches[2] + 1).0"
           "OLD=$old" | Out-File -Append $env:GITHUB_ENV
           "NEW=$new" | Out-File -Append $env:GITHUB_ENV
-          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-installer.ps1 -Exe out\exe\test-updates.exe -Out out\setup -TestName "Pulse Test"
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-installer.ps1 -Makensis $env:MAKENSIS -Exeout\exe\test-updates.exe -Out out\setup -TestName "Pulse Test"
           if ($LASTEXITCODE -ne 0) { throw "build-installer failed" }
-          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-installer.ps1 -Exe out\exe\test-updates.exe -Out out\setup -TestName "Pulse Test" -TestVersion $new
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-installer.ps1 -Makensis $env:MAKENSIS -Exeout\exe\test-updates.exe -Out out\setup -TestName "Pulse Test" -TestVersion $new
           if ($LASTEXITCODE -ne 0) { throw "build-installer failed" }
           # A release setup is refused from a test build (and from one without a key).
-          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-installer.ps1 -Exe out\exe\test-updates.exe -Out out\refused
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-installer.ps1 -Makensis $env:MAKENSIS -Exeout\exe\test-updates.exe -Out out\refused
           if ($LASTEXITCODE -eq 0) { throw "build-installer built a release setup from a test-updates exe" }
           Get-ChildItem out\setup | Format-Table Name, Length
       - name: Sign the newer setup and write the feeds

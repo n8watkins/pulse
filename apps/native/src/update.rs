@@ -966,14 +966,20 @@ mod tests {
     #[test]
     #[ignore = "a release step; needs PULSE_VERIFY_SETUP, PULSE_VERIFY_SIG and PULSE_VERIFY_VERSION"]
     fn release_setup_verifies() {
-        let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} is not set"));
-        let setup = std::fs::read(var("PULSE_VERIFY_SETUP")).unwrap();
-        let signature = std::fs::read_to_string(var("PULSE_VERIFY_SIG")).unwrap();
-        let version = var("PULSE_VERIFY_VERSION");
         assert!(
             !PUBLIC_KEY.is_empty(),
             "this build has no updater key (PULSE_KEY in apps/native/src/update.rs)"
         );
+        // Paths are read as given; cargo runs tests in apps/native, so give
+        // them absolute.
+        let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} is not set"));
+        let read = |k: &str| {
+            let path = var(k);
+            std::fs::read(&path).unwrap_or_else(|e| panic!("{k}={path}: {e}"))
+        };
+        let setup = read("PULSE_VERIFY_SETUP");
+        let signature = String::from_utf8(read("PULSE_VERIFY_SIG")).expect("the .sig is text");
+        let version = var("PULSE_VERIFY_VERSION");
         let verified = n8_update::verify(
             &setup,
             signature.trim(),

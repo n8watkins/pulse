@@ -15,6 +15,8 @@ set -euo pipefail
 TAURI_CLI="@tauri-apps/cli@2.12.4"
 
 setup="${1:?usage: scripts/sign-release.sh <path to Pulse-<version>-setup.exe>}"
+# Absolute: cargo runs the check below in apps/native.
+setup="$(realpath "$setup")"
 name="$(basename "$setup")"
 if [[ ! "$name" =~ ^Pulse-([0-9]+\.[0-9]+\.[0-9]+)-setup\.exe$ ]]; then
   echo "not a release setup name (Pulse-<version>-setup.exe): $name" >&2
