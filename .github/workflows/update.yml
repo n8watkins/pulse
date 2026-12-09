@@ -142,13 +142,21 @@ jobs:
           $new = "$($Matches[1]).$([int]$Matches[2] + 1).0"
           "OLD=$old" | Out-File -Append $env:GITHUB_ENV
           "NEW=$new" | Out-File -Append $env:GITHUB_ENV
-          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-installer.ps1 -Makensis $env:MAKENSIS -Exeout\exe\test-updates.exe -Out out\setup -TestName "Pulse Test"
-          if ($LASTEXITCODE -ne 0) { throw "build-installer failed" }
-          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-installer.ps1 -Makensis $env:MAKENSIS -Exeout\exe\test-updates.exe -Out out\setup -TestName "Pulse Test" -TestVersion $new
-          if ($LASTEXITCODE -ne 0) { throw "build-installer failed" }
-          # A release setup is refused from a test build (and from one without a key).
-          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-installer.ps1 -Makensis $env:MAKENSIS -Exeout\exe\test-updates.exe -Out out\refused
-          if ($LASTEXITCODE -eq 0) { throw "build-installer built a release setup from a test-updates exe" }
+          # In this PowerShell, not through powershell.exe -File: the NSIS path has spaces and
+          # parentheses, which do not survive being passed on as a native command line.
+          & .\scripts\build-installer.ps1 -Makensis $env:MAKENSIS -Exe out\exe\test-updates.exe -Out out\setup -TestName "Pulse Test"
+          & .\scripts\build-installer.ps1 -Makensis $env:MAKENSIS -Exe out\exe\test-updates.exe -Out out\setup -TestName "Pulse Test" -TestVersion $new
+          # A release setup is refused from a test build, for that reason.
+          $refusal = $null
+          try {
+            & .\scripts\build-installer.ps1 -Makensis $env:MAKENSIS -Exe out\exe\test-updates.exe -Out out\refused
+          } catch {
+            $refusal = "$_"
+          }
+          if (-not $refusal) { throw "build-installer built a release setup from a test-updates exe" }
+          if ($refusal -notmatch "test-updates feature") { throw "refused, but not for the test build: $refusal" }
+          Write-Output "Refused as it should be: $refusal"
+          if (Test-Path out\refused\*.exe) { throw "a refused release setup was written anyway" }
           Get-ChildItem out\setup | Format-Table Name, Length
       - name: Sign the newer setup and write the feeds
         shell: bash
