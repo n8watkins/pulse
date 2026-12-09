@@ -633,7 +633,7 @@ impl Source for Windows {
         } else {
             (Vec::new(), Vec::new(), None)
         };
-        let x = self.extras.read(self.wanted);
+        let x = self.extras.read(self.wanted, with_apps);
         let mut snap = Snapshot {
             cpu_pct,
             cores,
@@ -650,6 +650,9 @@ impl Source for Windows {
             battery: x.battery,
             mem,
             cpu,
+            gpu_detail: x.gpu_detail,
+            drive_detail: x.drive_detail,
+            net_detail: x.net_detail,
             ..Snapshot::default()
         };
         snap.set_drives(x.drives);
@@ -738,6 +741,221 @@ mod tests {
         // Hidden again: the baseline goes.
         assert_eq!(w.read(false).cpu, CpuDetail::default());
         assert!(w.core_base.is_none());
+    }
+
+    /// Any Windows (CI too, which has no AMD card): the Graphics, Drives and
+    /// Network cards' figures are read without administrator rights, hidden
+    /// reads leave them out, and a card without AMD's library has no
+    /// temperature rather than a wrong one.
+    #[test]
+    fn card_details_read_without_admin() {
+        let mut w = Windows::new();
+        let hidden = w.read(false);
+        assert!(hidden.gpu_detail.is_empty());
+        assert!(hidden.drive_detail.drives.is_empty());
+        assert!(hidden.drive_detail.speeds, "speeds are wanted by default");
+        assert!(hidden.net_detail.adapters.is_empty());
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let s = w.read(true);
+        // One detail per card, in the same order.
+        assert_eq!(s.gpu_detail.len(), s.gpus.len());
+        for (d, g) in s.gpu_detail.iter().zip(&s.gpus) {
+            assert_eq!(d.luid, g.luid);
+            assert!(
+                d.temp_c.is_none_or(|t| (-30.0..=150.0).contains(&t)),
+                "{d:?}"
+            );
+            assert!(
+                d.hotspot_c.is_none_or(|t| (-30.0..=150.0).contains(&t)),
+                "{d:?}"
+            );
+        }
+        // One disk entry per drive; an NVMe health is plausible when given,
+        // and only NVMe drives have one.
+        assert_eq!(s.drive_detail.drives.len(), s.drives.len());
+        for (d, v) in s.drive_detail.drives.iter().zip(&s.drives) {
+            assert_eq!(d.name, v.name);
+            if let Some(h) = d.health {
+                assert_eq!(d.bus, Some(crate::DriveBus::Nvme), "{d:?}");
+                assert!(h.temp_c.is_none_or(|t| (-20..=120).contains(&t)), "{d:?}");
+                assert!(h.spare_pct <= 100, "{d:?}");
+            }
+        }
+        let c = s.drive_detail.of("C:").expect("C: has an entry");
+        assert!(c.bus.is_some(), "the system drive's disk is found: {c:?}");
+        // Adapters: only Ethernet and Wi-Fi, a disconnected one moves nothing,
+        // and Ethernet has no signal.
+        for a in &s.net_detail.adapters {
+            assert!(a.connected || (a.down_bps, a.up_bps) == (0, 0), "{a:?}");
+            if a.kind == crate::NetKind::Ethernet {
+                assert_eq!(a.signal_dbm, None, "{a:?}");
+            }
+        }
+        // Closing the panel drops them again.
+        assert!(w.read(false).net_detail.adapters.is_empty());
+    }
+
+    /// The owner's PC: AMD temperatures for both cards, the 990 PRO's health
+    /// and the adapters, with the cost of each read. Prints what it reads.
+    #[test]
+    fn live_card_details() {
+        if !live("live_card_details") {
+            return;
+        }
+        let mut x = perf::Extras::new();
+        let w = Wanted::default();
+        let t = Instant::now();
+        let first = x.read(w, true);
+        println!("first open read: {:.1} ms", t.elapsed().as_secs_f64() * 1e3);
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let mut times = Vec::new();
+        let mut last = first;
+        for _ in 0..20 {
+            let t = Instant::now();
+            last = x.read(w, true);
+            times.push(t.elapsed().as_secs_f64() * 1e3);
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        }
+        times.sort_by(f64::total_cmp);
+        println!(
+            "open reads: median {:.2} ms, max {:.2} ms",
+            times[10], times[19]
+        );
+        let mut hidden = Vec::new();
+        for _ in 0..20 {
+            let t = Instant::now();
+            x.read(w, false);
+            hidden.push(t.elapsed().as_secs_f64() * 1e3);
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        }
+        hidden.sort_by(f64::total_cmp);
+        println!(
+            "hidden reads: median {:.2} ms, max {:.2} ms",
+            hidden[10], hidden[19]
+        );
+        for (g, d) in last.gpus.iter().zip(&last.gpu_detail) {
+            println!("gpu {:<28} {d:?}", g.name);
+        }
+        for d in &last.drive_detail.drives {
+            println!("drive {d:?}");
+        }
+        for a in &last.net_detail.adapters {
+            println!("adapter {a:?}");
+        }
+        assert!(
+            last.gpu_detail.iter().any(|d| d.temp_c.is_some()),
+            "an AMD card has a temperature"
+        );
+        assert!(
+            last.drive_detail.drives.iter().any(|d| d.health.is_some()),
+            "the NVMe drive has its health"
+        );
+        assert!(!last.net_detail.adapters.is_empty());
+    }
+
+    /// (working set, private bytes) of this process, MB.
+    fn own_memory() -> (f64, f64) {
+        use windows_sys::Win32::System::ProcessStatus::{
+            K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX,
+        };
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        // SAFETY: a zeroed plain-data struct with its size given.
+        unsafe {
+            let mut c: PROCESS_MEMORY_COUNTERS_EX = core::mem::zeroed();
+            let cb = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+            c.cb = cb;
+            K32GetProcessMemoryInfo(GetCurrentProcess(), (&raw mut c).cast(), cb);
+            let mb = |b: usize| b as f64 / 1_048_576.0;
+            (mb(c.WorkingSetSize), mb(c.PrivateUsage))
+        }
+    }
+
+    /// The cost of each new read on this PC, and what loading AMD's library
+    /// adds to the process and gives back when the worker ends.
+    #[test]
+    fn live_detail_costs() {
+        if !live("live_detail_costs") {
+            return;
+        }
+        let ms = |t: Instant| t.elapsed().as_secs_f64() * 1e3;
+        let median = |mut v: Vec<f64>| {
+            v.sort_by(f64::total_cmp);
+            (v[v.len() / 2], v[v.len() - 1])
+        };
+        let gpus = crate::perf::Extras::new()
+            .read(Wanted::default(), false)
+            .gpus;
+        let before = own_memory();
+        let mut temps = crate::adlx::Temps::default();
+        let t = Instant::now();
+        let first = temps.read();
+        println!(
+            "adlx first read (load, start, read): {:.1} ms, {} cards",
+            ms(t),
+            first.len()
+        );
+        let loaded = own_memory();
+        let mut v = Vec::new();
+        for _ in 0..50 {
+            let t = Instant::now();
+            temps.read();
+            v.push(ms(t));
+        }
+        let (m, x) = median(v);
+        println!("adlx read: median {m:.3} ms, max {x:.3} ms");
+        drop(temps);
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let after = own_memory();
+        println!(
+            "memory (working set, private MB): before {before:.1?}, loaded {loaded:.1?}, unloaded {after:.1?}"
+        );
+        let mut v = Vec::new();
+        for _ in 0..20 {
+            let t = Instant::now();
+            crate::health::win::identify("C:");
+            v.push(ms(t));
+        }
+        let (m, x) = median(v);
+        println!("identify C: median {m:.3} ms, max {x:.3} ms");
+        let (disk, ..) = crate::health::win::identify("C:").expect("C: disk");
+        let mut nsid = 0;
+        let mut v = Vec::new();
+        for _ in 0..50 {
+            let t = Instant::now();
+            crate::health::win::health(disk, &mut nsid);
+            v.push(ms(t));
+        }
+        let (m, x) = median(v);
+        println!("nvme health (open, read, close): median {m:.3} ms, max {x:.3} ms");
+        let mut cards = crate::cards::Cards::new();
+        let mut v = Vec::new();
+        for _ in 0..20 {
+            let t = Instant::now();
+            cards.detail(&gpus);
+            v.push(ms(t));
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let (m, x) = median(v);
+        println!(
+            "graphics detail (shared memory counter and temperatures): median {m:.3} ms, max {x:.3} ms"
+        );
+        let mut x = crate::perf::Extras::new();
+        let w = Wanted {
+            graphics: false,
+            drive_speed: false,
+        };
+        let (mut open, mut hid) = (Vec::new(), Vec::new());
+        for i in 0..40 {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let t = Instant::now();
+            x.read(w, i % 2 == 0);
+            if i % 2 == 0 { &mut open } else { &mut hid }.push(ms(t));
+        }
+        let (mo, xo) = median(open);
+        let (mh, xh) = median(hid);
+        println!(
+            "drives and network only: open {mo:.3} ms (max {xo:.3}), hidden {mh:.3} ms (max {xh:.3})"
+        );
     }
 
     #[test]
