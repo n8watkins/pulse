@@ -742,6 +742,28 @@ pub fn network(snap: &Snapshot, store: &Store, now: Instant, ask: NetworkAsk) ->
     }
 }
 
+/// The Network tile's icon: the connection in use (see
+/// [`pulse_readings::NetDetail::in_use`]) as the panel's `net-icon` (0 none,
+/// 1 Ethernet, 2 Wi-Fi) and its lit arcs, with the words a screen reader
+/// says. `None` when the reading did not list the adapters: the tile keeps
+/// what it showed.
+pub fn tile_icon(net: &pulse_readings::NetDetail, listed: bool) -> Option<(i32, i32, String)> {
+    if !listed {
+        return None;
+    }
+    Some(match net.in_use() {
+        None => (0, 0, String::new()),
+        Some(a) if a.kind == pulse_readings::NetKind::WiFi => {
+            let r = adapter_row(a);
+            let words = a
+                .signal_pct()
+                .map_or(String::new(), |p| format!(", {}", signal_words(p).0));
+            (2, r.bars, format!("Wi-Fi{words}"))
+        }
+        Some(_) => (1, 0, "Ethernet".to_owned()),
+    })
+}
+
 /// The Network card's link: Windows' Settings page "Network & internet".
 pub const NETWORK_SETTINGS: &str = "ms-settings:network";
 
@@ -1237,6 +1259,29 @@ mod tests {
         a.model = String::new();
         a.signal_dbm = Some(-75);
         assert_eq!(adapter_row(&a).model, "fair signal, 50%");
+    }
+
+    #[test]
+    fn the_tile_shows_how_the_pc_is_connected() {
+        let mut n = pulse_readings::NetDetail {
+            adapters: vec![
+                adapter("Ethernet", false, true),
+                adapter("Wi-Fi", true, true),
+            ],
+        };
+        // Both move the same: Ethernet on a tie.
+        assert_eq!(tile_icon(&n, true), Some((1, 0, "Ethernet".to_owned())));
+        n.adapters[0].connected = false;
+        assert_eq!(
+            tile_icon(&n, true),
+            Some((2, 3, "Wi-Fi, strong signal".to_owned()))
+        );
+        n.adapters[1].signal_dbm = None;
+        assert_eq!(tile_icon(&n, true), Some((2, 3, "Wi-Fi".to_owned())));
+        n.adapters[1].connected = false;
+        assert_eq!(tile_icon(&n, true), Some((0, 0, String::new())));
+        // A hidden reading: keep what the tile shows.
+        assert_eq!(tile_icon(&n, false), None);
     }
 
     #[test]

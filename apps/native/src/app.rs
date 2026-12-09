@@ -436,6 +436,7 @@ impl Panel {
         let bottom = Bottom::new(mode.shown, has_battery);
         self.reading_at.set(l.at);
         let card = self.card_view(&l.snap, l.listed, mode.view == PanelView::Compact);
+        let net_icon = detail::tile_icon(&l.snap.net_detail, l.listed);
         drop(guard);
         match card {
             Some(CardView::Memory(data, apps)) => {
@@ -534,6 +535,11 @@ impl Panel {
         ui.set_net_sub(t.net_sub.into());
         ui.set_net_down(t.net_down.into());
         ui.set_net_up(t.net_up.into());
+        if let Some((kind, bars, words)) = net_icon {
+            ui.set_net_icon(kind);
+            ui.set_net_icon_bars(bars);
+            ui.set_net_icon_label(words.into());
+        }
         if let Some(b) = t.battery {
             ui.set_bat_big(b.big.into());
             ui.set_bat_sub(b.sub.into());

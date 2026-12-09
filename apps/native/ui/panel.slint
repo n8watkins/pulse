@@ -3349,6 +3349,11 @@ export component PanelWindow inherits Window {
     in property <[AppItem]> cpu-apps;
     in property <NetCardData> net-card;
     in property <[NetAdapterItem]> net-adapters;
+    // The Network tile's icon after its title: how the PC is connected (0
+    // not known, 1 Ethernet, 2 Wi-Fi), the lit arcs and the words for it.
+    in property <int> net-icon: 0;
+    in property <int> net-icon-bars: 0;
+    in property <string> net-icon-label: "";
     callback card-toggled(int);
     callback card-range-picked(int);
     callback card-more-toggled;
@@ -3956,6 +3961,25 @@ export component PanelWindow inherits Window {
         clicked => {
             root.card-toggled(5);
         }
+    }
+
+    // How the PC is connected, after the Network tile's title (as `Tile`
+    // draws it: x 23, 19 px tall at y 7, Inter 13 medium).
+    net-k := Text {
+        visible: false;
+        text: "Network";
+        font-family: "Inter";
+        font-size: 13px;
+        font-weight: 500;
+    }
+
+    if !root.compact && root.show-net && root.net-icon != 0: NetIcon {
+        x: root.net-tile-x + 23px + net-k.preferred-width + 5px;
+        y: root.tiles-y + 7px + 2.5px;
+        wifi: root.net-icon == 2;
+        bars: root.net-icon-bars;
+        accessible-role: AccessibleRole.image;
+        accessible-label: root.net-icon-label;
     }
 
     if !root.compact && root.show-bat: Rectangle {
