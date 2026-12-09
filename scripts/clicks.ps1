@@ -4,10 +4,11 @@
 #
 # Each case starts a test copy (its own PULSE_SETTINGS_DIR and
 # PULSE_INSTANCE_NAME, the sample readings, the dark theme) shown with
-# PULSE_SHOW=1, which shows the panel without activating it, as the tray and
-# the shortcut leave it before the first click. The mouse is moved and clicked
-# with SendInput at the tile's place on the screen; the tiles are found by
-# their colored squares, so no coordinate is copied from panel.slint.
+# PULSE_SHOW=1, which shows the panel without activating it: the first click
+# also has to activate the window (the tray and the shortcut show it already
+# active, the easier case). The mouse is moved and clicked with SendInput at
+# the tile's place on the screen; the tiles are found by their colored
+# squares, with offsets from that square taken from panel.slint.
 #
 # After every click a picture of the panel is saved and checked:
 #   - one click on a tile or compact footer figure opens its card (the tile
@@ -16,7 +17,10 @@
 #   - a top card (Processor, Memory) opened, with its More opened and closed
 #     again, or opened while a bottom card was open, starts at its top: the
 #     area under the tiles is not scrolled (the tile's bottom corners are
-#     square only then) and the More row is back where it was.
+#     square only then) and the More row is back where it was;
+#   - the alert line sits on the title row, a click opens its list of
+#     problems, a click elsewhere closes it and a problem's link opens its
+#     card.
 #
 # Writes <Out>\<case>\NN-<step>.png, <Out>\results.json and a summary; with
 # -Strict the exit code is 1 when any check failed.
@@ -177,7 +181,7 @@ function Check($case, $step, $what, $ok, $detail) {
   Write-Output ("  {0} {1}: {2} ({3})" -f ($(if ($ok) { "PASS" } else { "FAIL" })), $step, $what, $detail)
 }
 
-function Start-Panel($case, $view) {
+function Start-Panel($case, $view, $extra = @{}) {
   $dir = Join-Path $out "settings\$case"
   New-Item -ItemType Directory -Force $dir | Out-Null
   $envs = @{
@@ -185,6 +189,7 @@ function Start-Panel($case, $view) {
     PULSE_SETTINGS_DIR = $dir; PULSE_INSTANCE_NAME = "Pulse-clicks-" + [guid]::NewGuid().ToString("N")
     PULSE_AUTOSTART_NAME = "Pulse-clicks-test"
   }
+  foreach ($k in $extra.Keys) { $envs[$k] = $extra[$k] }
   foreach ($k in $envs.Keys) { Set-Item "env:$k" $envs[$k] }
   try { $p = Start-Process $copy -PassThru } finally { foreach ($k in $envs.Keys) { Remove-Item "env:$k" -ErrorAction SilentlyContinue } }
   $h = [IntPtr]::Zero
@@ -343,7 +348,54 @@ function Case-Switch($view, $name, $low, $lowKind) {
   } finally { Stop-Panel $pn }
 }
 
+# The alert line on the title row (several problems: memory, C: errors, D:
+# almost full): a click opens the list of every problem, a click elsewhere
+# only closes it, and a problem's link opens its card.
+function Case-Alerts($view) {
+  $case = "$view-alerts"
+  Write-Output "$case"
+  $pn = Start-Panel $case $view @{ PULSE_DRIVES = "2"; PULSE_WARN = "1" }
+  try {
+    $s = $pn.s
+    $warn = C "ff9b6b"
+    $shot = Shot $pn "shown"
+    # The line's dot: the first warning-colored block on the title row.
+    $dot = [U]::Square($shot, $warn, [int][math]::Max(3, [math]::Floor(4 * $s)), 10, 0)
+    $onRow = ($null -ne $dot) -and ($dot[1] -lt [int](40 * $s))
+    Check $case "shown" "the alert line is on the title row" $onRow ($(if ($dot) { "dot at $($dot[0]),$($dot[1])" } else { "no dot" }))
+    if (-not $onRow) { return }
+    $listY = $(if ($view -eq "compact") { 37 } else { 43 })
+    # The list's dots sit in its first column, 12 to 16 px in from the panel's side.
+    # (The list is 9 px in from both sides in either panel; its rows start
+    # 13 px in, their dots 8 px further.)
+    $dots = { param($sh) [U]::Count($sh, $warn, 10, [int](18 * $s), [int](($listY + 2) * $s), [int](31 * $s), [int](($listY + 160) * $s)) }
+    [void][U]::Click($shot.L + $dot[0] + [int](30 * $s), $shot.T + $dot[1] + [int](3 * $s))
+    Start-Sleep -Milliseconds $WaitMs
+    $shot = Shot $pn "line-clicked"
+    $n = & $dots $shot
+    Check $case "line clicked" "one click opens the list of problems" ($n -ge 60) "$n warning-colored pixels where the rows' dots go"
+    # A click on the panel away from the list (the bottom tiles) only closes it.
+    [void][U]::Click($shot.L + [int](60 * $s), $shot.T + $shot.H - [int](70 * $s))
+    Start-Sleep -Milliseconds $WaitMs
+    $shot = Shot $pn "clicked-away"
+    $n = & $dots $shot
+    Check $case "clicked away" "a click elsewhere closes the list" ($n -lt 10) "$n warning-colored pixels"
+    $mem = Locate $pn $shot "mem" $(if ($view -eq "compact") { "mini" } else { "hero" })
+    # The first row's link, "Open Memory", at the row's right end.
+    [void][U]::Click($shot.L + $dot[0] + [int](30 * $s), $shot.T + $dot[1] + [int](3 * $s))
+    Start-Sleep -Milliseconds $WaitMs
+    $shot = Shot $pn "line-clicked-again"
+    [void][U]::Click($shot.L + [int]((380 - 9 - 1 - 3 - 6 - 20) * $s), $shot.T + [int](($listY + 1 + 3 + 4 + 10) * $s))
+    Start-Sleep -Milliseconds $WaitMs
+    $shot = Shot $pn "link-clicked"
+    $n = & $dots $shot
+    Check $case "link clicked" "the link closes the list" ($n -lt 10) "$n warning-colored pixels"
+    if ($null -ne $mem) { Check $case "link clicked" "the link opens the Memory card" (IsOpen $pn $shot $mem) "Memory tile color" }
+  } finally { Stop-Panel $pn }
+}
+
 foreach ($v in @("expanded", "compact")) {
+  Case-Alerts $v
   $top = $(if ($v -eq "compact") { "mini" } else { "hero" })
   $low = $(if ($v -eq "compact") { "foot" } else { "tile" })
   Case-Toggle $v "cpu" $top

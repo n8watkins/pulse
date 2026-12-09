@@ -56,7 +56,18 @@ Pulse shows a Windows notification when memory in use stays at or above a level 
 It works while the panel is hidden, and clicking the notification opens the panel.
 Settings has one row, "Low memory alert", with a switch and a level of 80, 85, 90 or 95 percent.
 The default is on at 90 percent; a `settings.json` from before the alert loads with that default (the saved fields are `low_mem_alert` and `low_mem_level`).
-The header line ("Memory is nearly full") and the tray icon's warning color turn at the same level, with the same rounding, so they never disagree with the alert; with the alert switched off they turn at 90 percent.
+The alert line on the title row ("Memory nearly full") and the tray icon's warning color turn at the same level, with the same rounding, so they never disagree with the alert; with the alert switched off they turn at 90 percent.
+
+## Alert line
+
+Current problems show on the title row, right of "Pulse", in both panels (preview round 11); the expanded header is one row, and with nothing wrong the title row shows only "Pulse" and its buttons.
+The problems are, in this order: "Memory nearly full", then for each drive "Drive D: almost full" (under 8 percent free) and "Drive D: has errors" (an NVMe drive that reports a health warning, read while the panel is open).
+The line shows one problem in the warning color with its dot; with several it adds "2/3" and takes them in turn, fading to the next every 5 seconds while the panel is shown, Settings and the list are closed and the pointer is not on the line.
+It ends in "..." before it would reach the header buttons.
+A click (or Enter or Space) opens a list under the line: one row per problem with one line of detail and a link to its card ("Open Memory ›", "Open Drives ›"); the row the line shows is marked.
+Clicking the line again, clicking anywhere else (that click does nothing more) or Esc closes the list; a link opens its card and closes the list.
+A busy processor is not an alert (round 11 has none), but it still turns the tray icon to the warning color (`view::warns`).
+The logic is `view::alerts` in `apps/native/src/view.rs`; the line and the list are `AlertLine` and `AlertList` in `apps/native/ui/panel.slint`.
 
 Rules (the logic is `apps/native/src/alert.rs`, tested with an injected clock):
 
@@ -193,11 +204,11 @@ Free space of 1,000 GB or more is in TB with one decimal ("1.1 TB"), on the tile
 The favorite is Automatic by default: the drive Windows runs from (the `SystemDrive` variable, normally C:).
 With more than one drive, Settings has a "Drive" row that steps through Automatic and each drive, and the stars in the Drives card choose too (see "Detail cards").
 The choice is saved by the drive's name (`favorite_drive`, for example `"D:"`); a favorite that is not there (the drive was removed) acts as Automatic and stays saved, so it comes back with the drive.
-The tile always shows the favorite, also when another drive is nearly full: the header line is what reports that, and the tile takes the warning color only when the drive it shows is itself under 8 percent free.
+The tile always shows the favorite, also when another drive is nearly full: the alert line is what reports that, and the tile takes the warning color only when the drive it shows is itself under 8 percent free.
 The tile opens the Drives card on every PC, also with one drive.
-"Drive D: is nearly full" (the header line and the warning color of the tray icon) shows when one drive is under 8 percent free; with several it counts them ("2 drives are nearly full").
-With every drive above the line the header says "Running smoothly" and the compact header says nothing.
-The warning does not depend on the Drive tile: it still shows when that tile is hidden.
+"Drive D: almost full" (the alert line and the warning color of the tray icon) shows for each drive under 8 percent free, one alert per drive (see "Alert line").
+With every drive above the line nothing is said.
+The alert does not depend on the Drive tile: it still shows when that tile is hidden (its list row then has no link, as the Drives card stands on that tile).
 Processor and memory warnings still come first.
 
 ## Graphics
@@ -237,7 +248,7 @@ The Drive tile opens the Drives card, whose lines have a star each: a filled sta
 With more than one drive, Settings chooses too.
 
 A hidden tile's reading is skipped where that is cheap and safe (`pulse_readings::Wanted`): with Graphics hidden the card counters (both PDH queries, which expand over every process) are not read; with Drive hidden the drives' speed counters are closed.
-The drives' free space is always read (the header warns about a nearly full drive whether or not the tile is shown), and the network and battery readings are one cheap call each, kept, so the tray tooltip and the Settings row for a battery stay right.
+The drives' free space is always read (the alert line reports a nearly full drive whether or not the tile is shown), and the network and battery readings are one cheap call each, kept, so the tray tooltip and the Settings row for a battery stay right.
 
 ## Coding-agent sessions in the WSL list
 
@@ -369,17 +380,17 @@ Environment hooks, for tests and screenshots:
 - `PULSE_SELFTEST=1` with `PULSE_REPORT=<path>` opens and closes the panel five times and writes `{"shell":"native","open_ms":[...]}`.
 - `PULSE_NOTRIM=1` turns off the working-set trim on hide.
 - `PULSE_RENDERER=skia` uses the GPU renderer (about 108 MB; the default software renderer is the reason memory stays low).
-- `PULSE_STRESS=1` feeds worst-case tile values and very long names (64 logical processors with a long model name and wide counts for the Processor card, app names, exe lines, Linux program labels with a count, 14 agent sessions (busy and idle, a long folder name, the home folder, none readable, two in one folder), 128 dev servers with 5-digit and several ports, the busy status line, very long network adapter names and models moving 999 MB/s each way), to check that every text ends in an ellipsis or wraps and nothing is cut.
+- `PULSE_STRESS=1` feeds worst-case tile values and very long names (64 logical processors with a long model name and wide counts for the Processor card, app names, exe lines, Linux program labels with a count, 14 agent sessions (busy and idle, a long folder name, the home folder, none readable, two in one folder), 128 dev servers with 5-digit and several ports, very long network adapter names and models moving 999 MB/s each way), to check that every text ends in an ellipsis or wraps and nothing is cut.
   `PULSE_STRESS_LEN=<n>` with it cuts or repeats the first Linux label to n characters, to sweep the lengths around the point where it starts to be cut.
 - `PULSE_SCALE=<factor>` (1.0 to 4.0) forces the display scale: Slint draws at that factor, the window is sized and placed (12 logical px from the work-area corner) at that factor, the app icons are asked for at the scaled pixel size (36 px at 1.5) and the tray icon size follows it.
   It simulates scaling on a 100% monitor for screenshots; it is not a real scaled monitor, and per-monitor DPI changes when dragging between monitors are untested.
-- `PULSE_DRIVES=<count>` adds made-up drives after the real ones (or the sample's C:) until there are that many (taking the free letters from D: to Z:), to see several drives on a PC with one: the first one added, D: "Games", is nearly full, so the header warns "Drive D: is nearly full" while the Drive tile stays on the favorite.
+- `PULSE_DRIVES=<count>` adds made-up drives after the real ones (or the sample's C:) until there are that many (taking the free letters from D: to Z:), to see several drives on a PC with one: the first one added, D: "Games", is nearly full, so the alert line says "Drive D: almost full" while the Drive tile stays on the favorite.
   With `PULSE_STRESS=1` the Drive tile instead gets that many drives with the widest figures ("Drive W: free", "999 GB", "999 MB/s"), and the Drives card long labels and models and every kind of health line (a drive warning about everything, one with "Health not available").
 - `PULSE_GPUS=0|1|2` replaces the graphics readings with that many made-up cards: none (the tile says "Not reported"), one, or two (the second one, with more video memory, is the card shown when nothing is chosen, named in the title).
   It works with `PULSE_SAMPLE=1`, with the real reader, and with `PULSE_STRESS=1`, whose cards carry the widest figures (100% on compute, a very long name, "95.9 of 96 GB"); without it the sample and the stress data have one card.
 - `PULSE_BATTERY=<percent>,<plugged 0|1>` replaces the battery reading (for example `12,0` or `80,1`), to see the Battery tile on a desktop PC.
 - `PULSE_WORK_H=<logical px>` pretends the work area is that tall, to check the panel on a short display.
-- `PULSE_OPEN=settings|settings-end|memory|memory-more|processor|processor-more|graphics|drives|drives-more|network` starts with the Settings screen, Settings scrolled to its end, the Memory, Processor or Drives card open with More closed or open, or the Graphics or Network card open (neither has More).
+- `PULSE_OPEN=settings|settings-end|alerts|memory|memory-more|processor|processor-more|graphics|drives|drives-more|network` starts with the Settings screen, Settings scrolled to its end, the alert list open (when there is a problem), the Memory, Processor or Drives card open with More closed or open, or the Graphics or Network card open (neither has More).
   With `PULSE_STRESS=1` the Graphics card's cards carry the widest rows: 100 °C with a 110 °C hotspot, and a built-in card sharing 15.9 GB.
 - `PULSE_NET=ethernet|wifi-off|wifi-weak|wifi-nosignal|none` reshapes the network adapters a shown panel's reading lists, to picture the Network card's cases on any PC (the sample has Ethernet plus a connected Wi-Fi at -58 dBm): `ethernet` keeps the Ethernet adapters only, `wifi-off` disconnects the Wi-Fi ones, `wifi-weak` and `wifi-nosignal` keep only the Wi-Fi ones, connected and carrying all the traffic, at -88 dBm or with no signal from Windows, and `none` lists no adapter.
   It works with the sample and with the real reader.
@@ -390,7 +401,7 @@ Environment hooks, for tests and screenshots:
   It registers nothing.
   The off state needs no hook: a `settings.json` with `"hotkey": ""` and `"hotkey_last": "Ctrl+Shift+F20"` shows the switch off with the combination dimmed.
   Screenshots of a test copy should use F20 to F24 shortcuts, never the owner's real one.
-- `PULSE_WARN=1` makes the reader report 92% processor and 9 days of uptime, to see the warning colors and "restart?", and makes the first NVMe drive that reports its health report 8 media errors (the Drives card's warning).
+- `PULSE_WARN=1` makes the reader report 92% processor, 93% memory in use and 9 days of uptime, to see the warning colors, "restart?" and the alert line, and makes the first NVMe drive that reports its health report 8 media errors (the Drives card's warning and "Drive C: has errors"); no low memory notice is sent for it.
 - `PULSE_NOAPPS=1` makes the reader report no apps, to see the "Reading apps..." row.
 - `PULSE_MEM_PCT=<0 to 100>` replaces the memory percent the low memory alert sees and shortens its waits (3 s of holding, nothing in the first 4 s, 20 s between notifications), so the alert can be triggered on purpose.
   The alert still has to be on in Settings (it is by default) and the level at or below the forced percent.

@@ -5,7 +5,7 @@ use crate::detail;
 use crate::marks::{self, Mark};
 use crate::sessions::{self, Line};
 use pulse_platform::{GroupsOpen, PanelView, Sort, TilesShown};
-use pulse_readings::{AppRow, Drive, Gpu, GpuEngine, Snapshot, Wsl, WslProc, WslSession, fullest};
+use pulse_readings::{AppRow, Drive, Gpu, GpuEngine, Snapshot, Wsl, WslProc, WslSession};
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
@@ -16,8 +16,6 @@ const GB: f64 = 1_073_741_824.0;
 pub const WINDOW: Duration = Duration::from_secs(180);
 /// Samples kept at most (one every 2 s fills the window).
 pub const HISTORY: usize = 100;
-/// App rows older than this no longer name "the app that uses the most".
-pub const APPS_STALE: Duration = Duration::from_secs(10);
 /// Sparkline box in px, as in the reference (`.fig` inside a 173 px tile).
 const FIG_W: f32 = 149.0;
 const FIG_H: f32 = 34.0;
@@ -33,7 +31,9 @@ const ROW_PITCH: f32 = 53.0;
 /// bottom block to the footer line (8, so the block ends 43 px above the
 /// panel's bottom) and, with no block at all, the gap from the list to the
 /// footer line (6; the footer is 35 px). The same numbers are in `panel.slint`.
-const LIST_Y: f32 = 225.0;
+/// (The header is one row of 48 px with the alert on the title row, the
+/// tiles 118 px under it, "Top apps" 9 px lower and 34 px tall: 209.)
+const LIST_Y: f32 = 209.0;
 const TILES_H: f32 = 83.0;
 const STRIP_H: f32 = 50.0;
 const BLOCK_GAP: f32 = 9.0;
@@ -350,7 +350,7 @@ pub struct AppView {
 /// Everything the panel shows, as plain data.
 #[derive(Clone, Debug, PartialEq)]
 pub struct View {
-    pub status: Status,
+    pub alerts: Vec<Alert>,
     pub cpu_big: String,
     pub cpu_sub: String,
     /// Uptime reached a week: " \u{b7} restart?" follows in the warning color.
@@ -365,11 +365,15 @@ pub struct View {
     pub tiles: Tiles,
 }
 
-/// The line under the title and its dot color.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Status {
-    pub text: String,
-    pub warn: bool,
+/// One current problem (see [`alerts`]): the alert line's words, also its
+/// list row's title; the row's line of detail; its link and the card the
+/// link opens (`detail::Card` as a number).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Alert {
+    pub title: String,
+    pub detail: String,
+    pub link: String,
+    pub card: i32,
 }
 
 /// The bottom row of tiles (and the battery tile when there is a battery).
@@ -486,8 +490,7 @@ impl Extra {
 }
 
 /// Very long names in every place a name can outgrow its space: app names and
-/// exe lines, Linux program labels (with the agent badge and a count), and the
-/// status line (busy, naming the app that uses the most). A development knob
+/// exe lines and Linux program labels (with the agent badge and a count). A development knob
 /// (`PULSE_STRESS=1`), to check that every text ends in an ellipsis or wraps.
 pub fn stress_snapshot(snap: &mut Snapshot) {
     let long = |name: &str, exe: &str, processes: u32, mem_gb: u64, cpu: f32| AppRow {
@@ -692,12 +695,16 @@ const CPU_BUSY: f32 = 85.0;
 static MEM_FULL: std::sync::atomic::AtomicU8 =
     std::sync::atomic::AtomicU8::new(pulse_platform::DEFAULT_LOW_MEM_LEVEL);
 
+/// Whether `MEM_FULL` is the alert's own level ("at your 90% alert level").
+static MEM_ALERT_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
 /// Follows the low memory alert: its level, or the default when it is off.
 pub fn set_mem_full_level(alert_level: Option<u8>) {
     MEM_FULL.store(
         alert_level.unwrap_or(pulse_platform::DEFAULT_LOW_MEM_LEVEL),
         std::sync::atomic::Ordering::Relaxed,
     );
+    MEM_ALERT_ON.store(alert_level.is_some(), std::sync::atomic::Ordering::Relaxed);
 }
 /// A drive under this share free (percent) is "nearly full".
 pub const DISK_LOW: u8 = 8;
@@ -706,48 +713,84 @@ const BATTERY_LOW: u8 = 15;
 /// Uptime from which a restart is suggested.
 const RESTART_AFTER_S: u64 = 7 * 86_400;
 
-/// The header line, first match wins. `apps_fresh`: the app rows are recent
-/// enough to say which app uses the most.
-pub fn status(snap: &Snapshot, sample: bool, apps_fresh: bool) -> Status {
+/// The current problems, for the alert line on the title row and its list
+/// (preview round 11): memory nearly full, then each drive in order, nearly
+/// full and then reporting errors. Empty when all is well: the title row
+/// then shows only "Pulse".
+pub fn alerts(snap: &Snapshot) -> Vec<Alert> {
     let level = MEM_FULL.load(std::sync::atomic::Ordering::Relaxed);
-    status_at(snap, sample, apps_fresh, level)
+    let on = MEM_ALERT_ON.load(std::sync::atomic::Ordering::Relaxed);
+    alerts_at(snap, level, on)
 }
 
-/// [`status`] with the memory level given: memory counts as nearly full at
-/// the same rounded percent the low memory alert uses.
-pub fn status_at(snap: &Snapshot, sample: bool, apps_fresh: bool, mem_full: u8) -> Status {
-    let warn = |text: String| Status { text, warn: true };
-    if snap.cpu_pct >= CPU_BUSY {
-        return warn(match snap.apps_by_cpu.first().filter(|_| apps_fresh) {
-            Some(a) => format!("Processor is busy \u{b7} {} uses the most", a.name),
-            None => "Processor is busy".into(),
+/// [`alerts`] with the memory level given, and whether it is the low memory
+/// alert's own level (on) or the default (the alert switched off). Memory
+/// counts as nearly full at the same rounded percent the alert uses.
+#[allow(clippy::cast_precision_loss)]
+pub fn alerts_at(snap: &Snapshot, mem_full: u8, alert_on: bool) -> Vec<Alert> {
+    let mut out = Vec::new();
+    if snap.mem_total > 0 && crate::alert::percent(snap.mem_used, snap.mem_total) >= mem_full {
+        out.push(Alert {
+            title: "Memory nearly full".into(),
+            detail: format!(
+                "{:.1} of {} GB in use, at {} {mem_full}% {}",
+                snap.mem_used as f64 / GB,
+                round_half_up(snap.mem_total as f64 / GB),
+                if alert_on { "your" } else { "the" },
+                if alert_on { "alert level" } else { "level" },
+            ),
+            link: "Open Memory \u{203a}".into(),
+            card: detail::Card::Memory as i32,
         });
     }
-    if snap.mem_total > 0 && crate::alert::percent(snap.mem_used, snap.mem_total) >= mem_full {
-        return warn("Memory is nearly full".into());
-    }
-    // Any drive, whether or not the Drive tile is shown: one low drive is
-    // named (the fullest, when it is the only one under the line), several
-    // are counted. With every drive above the line nothing is said.
-    let low = snap
-        .drives
-        .iter()
-        .filter(|d| d.free_under(DISK_LOW))
-        .count();
-    match (low, fullest(&snap.drives)) {
-        (0, _) | (_, None) => {}
-        (1, Some(d)) => return warn(format!("Drive {} is nearly full", d.name)),
-        (n, _) => return warn(format!("{n} drives are nearly full")),
-    }
-    Status {
-        text: if sample {
-            "Sample data, not this PC"
-        } else {
-            "Running smoothly"
+    // Every drive, whether or not the Drive tile is shown.
+    for d in &snap.drives {
+        if d.free_under(DISK_LOW) {
+            out.push(Alert {
+                title: format!("Drive {} almost full", d.name),
+                detail: format!(
+                    "{} free of {}, under the {DISK_LOW}% warning level",
+                    drive_size(d.free),
+                    drive_size(d.total)
+                ),
+                link: "Open Drives \u{203a}".into(),
+                card: detail::Card::Drives as i32,
+            });
         }
-        .into(),
-        warn: false,
+        // An NVMe drive that reports a warning (read while the panel is open).
+        if let Some(h) = snap
+            .drive_detail
+            .of(&d.name)
+            .and_then(|i| i.health.as_ref())
+            .filter(|h| !h.warnings().is_empty())
+        {
+            out.push(Alert {
+                title: format!("Drive {} has errors", d.name),
+                detail: format!(
+                    "The drive reports {}; it may be failing",
+                    lower_first(&detail::health_words(h))
+                ),
+                link: "Open Drives \u{203a}".into(),
+                card: detail::Card::Drives as i32,
+            });
+        }
     }
+    out
+}
+
+/// "Spare blocks low" in the middle of a sentence: "spare blocks low".
+fn lower_first(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map_or_else(String::new, |f| {
+        f.to_lowercase().chain(c).collect::<String>()
+    })
+}
+
+/// Whether the tray icon warns: a problem the alert line shows, or the
+/// processor busy (which the tray has always shown and the alert line, as
+/// round 11 has it, does not).
+pub fn warns(snap: &Snapshot) -> bool {
+    snap.cpu_pct >= CPU_BUSY || !alerts(snap).is_empty()
 }
 
 /// The hover text of the tray icon, up to four lines.
@@ -1302,23 +1345,14 @@ pub fn compact_rows(
 }
 
 #[allow(clippy::cast_precision_loss)]
-pub fn build(
-    snap: &Snapshot,
-    extra: &Extra,
-    hist: &History,
-    sample: bool,
-    mode: &Mode,
-    now: Instant,
-    apps_at: Instant,
-) -> View {
+pub fn build(snap: &Snapshot, extra: &Extra, hist: &History, mode: &Mode, now: Instant) -> View {
     let sort = mode.sort;
     let used = snap.mem_used as f64;
     let total = snap.mem_total as f64;
     let (cpu_line, cpu_fill) = sparkline(&hist.cpu, now);
     let (mem_line, mem_fill) = sparkline(&hist.mem, now);
-    let apps_fresh = now.saturating_duration_since(apps_at) <= APPS_STALE;
     View {
-        status: status(snap, sample, apps_fresh),
+        alerts: alerts(snap),
         cpu_big: format!("{}%", round_half_up(f64::from(snap.cpu_pct))),
         // The tile is 149 px wide: with " \u{b7} restart?" after it there is only
         // room for the uptime, so the core count gives way.
@@ -1781,9 +1815,7 @@ mod tests {
             &snap,
             &Extra::from_snapshot(&snap),
             &h,
-            true,
             &Mode::expanded(Sort::Memory),
-            now,
             now,
         );
         // 6 apps, the WSL row (biggest, so first), then its Linux rows.
@@ -2059,37 +2091,84 @@ mod tests {
         );
     }
 
+    fn titles(s: &Snapshot) -> Vec<String> {
+        alerts_at(s, 90, true)
+            .into_iter()
+            .map(|a| a.title)
+            .collect()
+    }
+
     #[test]
-    fn status_first_match_wins() {
+    fn every_problem_is_an_alert_in_the_preview_order_and_all_well_is_none() {
         let mut s = sample();
-        assert_eq!(
-            status(&s, false, true),
-            Status {
-                text: "Running smoothly".into(),
-                warn: false
-            }
-        );
-        assert_eq!(status(&s, true, true).text, "Sample data, not this PC");
+        // All well (and sample data): no alert, the title row shows only
+        // "Pulse"; a busy processor is not an alert (round 11), the tray
+        // still warns for it.
+        assert!(alerts_at(&s, 90, true).is_empty());
+        s.cpu_pct = 95.0;
+        assert!(alerts_at(&s, 90, true).is_empty());
+        assert!(crate::tray::key_for(&s, 96).warn);
+        s.cpu_pct = 10.0;
+        // Memory first, then each drive: nearly full, then its errors.
         s.drives[0].free = s.drives[0].total / 20;
-        assert_eq!(status(&s, false, true).text, "Drive C: is nearly full");
-        assert!(status(&s, false, true).warn);
         s.mem_used = s.mem_total * 91 / 100;
-        assert_eq!(status(&s, false, true).text, "Memory is nearly full");
-        s.cpu_pct = 85.0;
-        let st = status(&s, false, true);
+        s.drive_detail
+            .drives
+            .iter_mut()
+            .find(|d| d.name == "C:")
+            .and_then(|d| d.health.as_mut())
+            .unwrap()
+            .media_errors = 8;
         assert_eq!(
-            st.text,
+            titles(&s),
+            [
+                "Memory nearly full",
+                "Drive C: almost full",
+                "Drive C: has errors"
+            ]
+        );
+        let a = alerts_at(&s, 90, true);
+        assert_eq!(
+            a[0].detail,
             format!(
-                "Processor is busy \u{b7} {} uses the most",
-                s.apps_by_cpu[0].name
+                "{:.1} of 32 GB in use, at your 90% alert level",
+                s.mem_used as f64 / GB
             )
         );
-        assert!(st.warn);
-        s.cpu_pct = 84.9;
-        assert_eq!(status(&s, false, true).text, "Memory is nearly full");
+        assert_eq!(
+            (a[0].link.as_str(), a[0].card),
+            ("Open Memory \u{203a}", detail::Card::Memory as i32)
+        );
+        assert_eq!(
+            a[1].detail,
+            format!(
+                "{} free of 953 GB, under the 8% warning level",
+                drive_size(s.drives[0].free)
+            )
+        );
+        assert_eq!(
+            a[2].detail,
+            "The drive reports 8 media errors; it may be failing"
+        );
+        assert_eq!(
+            (a[2].link.as_str(), a[2].card),
+            ("Open Drives \u{203a}", detail::Card::Drives as i32)
+        );
+        // With the low memory alert switched off, the level is not "yours".
+        assert!(
+            alerts_at(&s, 90, false)[0]
+                .detail
+                .ends_with("at the 90% level")
+        );
+        // Back under every line: nothing.
         s.mem_used = s.mem_total * 89 / 100;
         s.drives[0].free = s.drives[0].total * 8 / 100 + 1;
-        assert_eq!(status(&s, false, true).text, "Running smoothly");
+        for d in &mut s.drive_detail.drives {
+            if let Some(h) = d.health.as_mut() {
+                h.media_errors = 0;
+            }
+        }
+        assert!(alerts_at(&s, 90, true).is_empty());
     }
 
     fn drive(name: &str, free_gb: u64, total_gb: u64, bps: u64) -> Drive {
@@ -2104,7 +2183,7 @@ mod tests {
     }
 
     #[test]
-    fn any_low_drive_warns_and_the_fullest_is_named() {
+    fn each_low_drive_is_its_own_alert_in_drive_order() {
         let mut s = sample();
         // C: is fine; D: is not.
         s.drives = vec![
@@ -2112,77 +2191,58 @@ mod tests {
             drive("D:", 70, 1000, 0),
             drive("E:", 400, 500, 0),
         ];
-        assert_eq!(status(&s, false, true).text, "Drive D: is nearly full");
-        assert!(status(&s, false, true).warn);
+        assert_eq!(titles(&s), ["Drive D: almost full"]);
         assert!(crate::tray::key_for(&s, 96).warn, "the tray warns too");
-        // Several low: they are counted, not named.
+        // Several low: one alert each, in the drives' order.
         s.drives[2].free = 10 << 30;
-        assert_eq!(status(&s, false, true).text, "2 drives are nearly full");
         s.drives.push(drive("F:", 10, 1000, 0));
-        assert_eq!(status(&s, false, true).text, "3 drives are nearly full");
-        // The old single-drive fields no longer decide it.
-        s.drives.truncate(3);
-        s.disk_free = 0;
-        s.drives = vec![drive("C:", 300, 1000, 0)];
-        assert_eq!(status(&s, false, true).text, "Running smoothly");
-        // No drives read: no drive warning.
-        s.drives.clear();
-        assert_eq!(status(&s, false, true).text, "Running smoothly");
-        // Memory still comes before a drive, and the processor before both.
-        s.drives = vec![drive("D:", 1, 1000, 0)];
-        s.mem_used = s.mem_total * 91 / 100;
-        assert_eq!(status(&s, false, true).text, "Memory is nearly full");
-        s.cpu_pct = 90.0;
-        assert!(
-            status(&s, false, true)
-                .text
-                .starts_with("Processor is busy")
-        );
-    }
-
-    #[test]
-    fn every_drive_above_the_line_says_nothing_in_the_header_or_the_compact_header() {
-        // Running smoothly in the expanded view; the compact view shows the
-        // header line only as a warning, so nothing is shown there.
-        let mut s = sample();
-        s.drives = vec![
-            drive("C:", 300, 1000, 0),
-            drive("D:", 100, 1000, 0),
-            drive("E:", 81, 1000, 0),
-        ];
-        let st = status(&s, false, true);
         assert_eq!(
-            st,
-            Status {
-                text: "Running smoothly".into(),
-                warn: false
-            }
+            titles(&s),
+            [
+                "Drive D: almost full",
+                "Drive E: almost full",
+                "Drive F: almost full"
+            ]
         );
         // Exactly 8 percent free is not under the line.
-        s.drives[2].free = 80 << 30;
-        assert!(!status(&s, false, true).warn);
-        // Only one low drive: named. Two: counted.
-        s.drives[2].free = 79 << 30;
-        assert_eq!(status(&s, false, true).text, "Drive E: is nearly full");
-        s.drives[1].free = 50 << 30;
-        assert_eq!(status(&s, false, true).text, "2 drives are nearly full");
-        assert!(status(&s, false, true).warn);
+        s.drives = vec![drive("E:", 80, 1000, 0)];
+        assert!(titles(&s).is_empty());
+        s.drives[0].free = 79 << 30;
+        assert_eq!(titles(&s), ["Drive E: almost full"]);
+        // The old single-drive fields no longer decide it; no drives read,
+        // no drive alert.
+        s.disk_free = 0;
+        s.drives.clear();
+        assert!(titles(&s).is_empty());
+        // Memory comes before a drive.
+        s.drives = vec![drive("D:", 1, 1000, 0)];
+        s.mem_used = s.mem_total * 91 / 100;
+        assert_eq!(titles(&s), ["Memory nearly full", "Drive D: almost full"]);
     }
 
     #[test]
-    fn a_hidden_drive_tile_does_not_silence_the_nearly_full_warning() {
-        // The warning is built from the snapshot, not from the tile.
+    fn a_hidden_drive_tile_does_not_silence_the_nearly_full_alert() {
+        // The alert is built from the snapshot, not from the tile.
         let mut s = sample();
         s.drives = vec![drive("C:", 300, 1000, 0), drive("D:", 20, 1000, 0)];
         let extra = Extra::from_snapshot(&s);
         let mut mode = Mode::expanded(Sort::Memory);
         mode.shown.drive = false;
-        let now = Instant::now();
-        let v = build(&s, &extra, &History::default(), false, &mode, now, now);
-        assert_eq!(v.status.text, "Drive D: is nearly full");
-        assert!(v.status.warn);
+        let v = build(&s, &extra, &History::default(), &mode, Instant::now());
+        let t: Vec<_> = v.alerts.iter().map(|a| a.title.as_str()).collect();
+        assert_eq!(t, ["Drive D: almost full"]);
         // And the tray icon warns too.
         assert!(crate::tray::key_for(&s, 96).warn);
+    }
+
+    #[test]
+    fn a_drive_health_warning_in_words_mid_sentence() {
+        assert_eq!(
+            lower_first("Spare blocks low, 8 media errors"),
+            "spare blocks low, 8 media errors"
+        );
+        assert_eq!(lower_first("8 media errors"), "8 media errors");
+        assert_eq!(lower_first(""), "");
     }
 
     #[test]
@@ -2344,18 +2404,20 @@ mod tests {
         for level in pulse_platform::LOW_MEM_LEVELS {
             let at = |pct: u64, s: &mut Snapshot| {
                 s.mem_used = s.mem_total * pct / 100;
-                status_at(s, false, true, level)
+                alerts_at(s, level, true)
             };
-            let under = at(u64::from(level) - 2, &mut s);
-            assert_eq!(under.text, "Running smoothly", "{level}");
-            assert!(!under.warn);
+            assert!(at(u64::from(level) - 2, &mut s).is_empty(), "{level}");
             let over = at(u64::from(level), &mut s);
-            assert_eq!(over.text, "Memory is nearly full", "{level}");
-            assert!(over.warn);
+            assert_eq!(over[0].title, "Memory nearly full", "{level}");
+            assert!(
+                over[0]
+                    .detail
+                    .ends_with(&format!("at your {level}% alert level"))
+            );
         }
         // The same rounding as the alert: 89.6 percent counts as 90.
         s.mem_used = s.mem_total * 896 / 1000;
-        assert!(status_at(&s, false, true, 90).warn);
+        assert_eq!(alerts_at(&s, 90, true).len(), 1);
         assert_eq!(crate::alert::percent(s.mem_used, s.mem_total), 90);
     }
 
@@ -2368,10 +2430,8 @@ mod tests {
                 &snap,
                 &Extra::default(),
                 &History::default(),
-                false,
                 &Mode::expanded(Sort::Memory),
                 Instant::now(),
-                Instant::now()
             )
             .cpu_restart
         );
@@ -2380,9 +2440,7 @@ mod tests {
             &snap,
             &Extra::default(),
             &History::default(),
-            false,
             &Mode::expanded(Sort::Memory),
-            Instant::now(),
             Instant::now(),
         );
         assert!(v.cpu_restart);
@@ -2439,24 +2497,26 @@ mod tests {
     #[test]
     fn a_tall_work_area_shows_everything() {
         let l = fit(1000.0, Bottom::all(false));
-        assert_eq!((l.rows, l.shrink, l.height()), (4, 0.0, 620.0));
-        assert_eq!(fit(620.0, Bottom::all(false)).rows, 4);
-        assert_eq!(fit(1000.0, Bottom::all(true)).rows, 3);
+        assert_eq!((l.rows, l.shrink, l.height()), (5, 0.0, 620.0));
+        assert_eq!(fit(620.0, Bottom::all(false)).rows, 5);
+        assert_eq!(fit(1000.0, Bottom::all(true)).rows, 4);
         assert_eq!(fit(620.0, Bottom::all(true)).height(), 620.0);
     }
 
     #[test]
     fn a_short_work_area_gives_up_rows_and_keeps_the_footer() {
         // Short of 620, the panel ends with the last whole row that fits:
-        // four rows are 572 px, each row less frees 53 px.
+        // five rows are 609 px, each row less frees 53 px.
         let l = fit(619.0, Bottom::all(false));
-        assert_eq!((l.rows, l.height()), (4, 572.0));
-        let l = fit(560.0, Bottom::all(false));
-        assert_eq!((l.rows, l.height()), (3, 519.0));
+        assert_eq!((l.rows, l.height()), (5, 609.0));
+        let l = fit(600.0, Bottom::all(false));
+        assert_eq!((l.rows, l.height()), (4, 556.0));
+        let l = fit(550.0, Bottom::all(false));
+        assert_eq!((l.rows, l.height()), (3, 503.0));
         let l = fit(500.0, Bottom::all(false));
-        assert_eq!((l.rows, l.height()), (2, 466.0));
+        assert_eq!((l.rows, l.height()), (2, 450.0));
         let l = fit(400.0, Bottom::all(false));
-        assert_eq!((l.rows, l.height()), (2, 466.0), "two rows always stay");
+        assert_eq!((l.rows, l.height()), (2, 450.0), "two rows always stay");
         for h in (300..900).map(|h| h as f32) {
             let bottom = Bottom::all(h as i32 % 2 == 0);
             let l = fit(h, bottom);
@@ -2468,10 +2528,10 @@ mod tests {
 
     #[test]
     fn the_battery_strip_costs_a_row() {
-        assert_eq!(fit(1000.0, Bottom::all(true)).rows, 3);
-        assert_eq!(fit(620.0, Bottom::all(true)).rows, 3);
-        assert_eq!(fit(578.0, Bottom::all(true)).rows, 3);
-        assert_eq!(fit(577.0, Bottom::all(true)).rows, 2);
+        assert_eq!(fit(1000.0, Bottom::all(true)).rows, 4);
+        assert_eq!(fit(620.0, Bottom::all(true)).rows, 4);
+        assert_eq!(fit(615.0, Bottom::all(true)).rows, 4);
+        assert_eq!(fit(614.0, Bottom::all(true)).rows, 3);
         let l = fit(300.0, Bottom::all(true));
         assert_eq!(l.rows, MIN_ROWS);
     }
@@ -2489,9 +2549,9 @@ mod tests {
     fn hidden_tiles_give_their_room_to_the_list() {
         // The block under the list, and how many 53 px rows fit above it.
         let cases = [
-            (only(true, true, true, false), 83.0, 4),
-            (only(true, true, true, true), 142.0, 3),
-            (only(true, false, false, false), 83.0, 4),
+            (only(true, true, true, false), 83.0, 5),
+            (only(true, true, true, true), 142.0, 4),
+            (only(true, false, false, false), 83.0, 5),
             (only(false, false, false, true), 50.0, 5),
             (only(false, false, false, false), 0.0, 6),
         ];
@@ -2837,7 +2897,7 @@ mod tests {
         // The Settings sheet has a compact form for the compact panel, so there is
         // no separate height for it: the panel keeps the height of its view.
         // A short screen limits both.
-        assert_eq!(view_height(PanelView::Expanded, &[], nb, 540.0), 519.0);
+        assert_eq!(view_height(PanelView::Expanded, &[], nb, 540.0), 503.0);
         assert_eq!(view_height(PanelView::Compact, &rows, nb, 250.0), 250.0);
     }
 
@@ -2906,7 +2966,7 @@ mod tests {
             };
             let (hist, extra) = (History::default(), Extra::default());
             let now = Instant::now();
-            build(&snap, &extra, &hist, true, &mode, now, now)
+            build(&snap, &extra, &hist, &mode, now)
                 .apps
                 .iter()
                 .filter(|r| r.kind == RowKind::Sub)
@@ -3387,33 +3447,6 @@ mod tests {
             assert_eq!(rows[0].kind, RowKind::Reading);
             assert_eq!(rows[0].name, "Reading apps\u{2026}");
         }
-    }
-
-    #[test]
-    fn old_app_rows_do_not_name_an_app_in_the_status() {
-        let mut s = sample();
-        s.cpu_pct = 90.0;
-        let name = s.apps_by_cpu[0].name.clone();
-        assert!(status(&s, false, true).text.contains(&name));
-        assert_eq!(status(&s, false, false).text, "Processor is busy");
-        assert!(status(&s, false, false).warn);
-        let now = Instant::now();
-        let v = |age: u64| {
-            let sort = Sort::Memory;
-            build(
-                &s,
-                &Extra::default(),
-                &History::default(),
-                false,
-                &Mode::expanded(sort),
-                at(now, age),
-                now,
-            )
-            .status
-            .text
-        };
-        assert!(v(10).contains(&name));
-        assert_eq!(v(11), "Processor is busy");
     }
 
     #[test]
