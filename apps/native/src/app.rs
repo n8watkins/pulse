@@ -264,7 +264,6 @@ struct Panel {
     last_blur_hide: Cell<Option<Instant>>,
     /// Hide when the panel loses focus (off for PULSE_SHOW and PULSE_SELFTEST).
     base_blur: bool,
-    sample: bool,
     latest: Arc<Mutex<Option<Latest>>>,
     shown: Arc<AtomicBool>,
     reader: Sender<ReaderCmd>,
@@ -1997,7 +1996,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         visible: Cell::new(false),
         last_blur_hide: Cell::new(None),
         base_blur: !cfg.show && cfg.selftest_report.is_none(),
-        sample: cfg.sample,
         latest,
         shown,
         reader: tx.clone(),
