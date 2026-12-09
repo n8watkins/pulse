@@ -183,22 +183,27 @@ pub enum OpenHook {
     Drives,
     /// The list of graphics cards over the tiles.
     Cards,
-    /// The Memory card, More closed or (`memory-more`) open.
-    Memory {
+    /// A detail card, More closed or (`memory-more`, `processor-more`) open.
+    Card {
+        card: crate::detail::Card,
         more: bool,
     },
 }
 
-/// `PULSE_OPEN=settings|settings-end|drives|cards|memory|memory-more` (any
-/// case); anything else opens nothing.
+/// `PULSE_OPEN=settings|settings-end|drives|cards|memory|memory-more|processor|processor-more`
+/// (any case); anything else opens nothing.
 pub fn parse_open(v: &str) -> Option<OpenHook> {
+    use crate::detail::Card;
+    let card = |card, more| Some(OpenHook::Card { card, more });
     match v.trim().to_ascii_lowercase().as_str() {
         "settings" => Some(OpenHook::Settings),
         "settings-end" => Some(OpenHook::SettingsEnd),
         "drives" => Some(OpenHook::Drives),
         "cards" => Some(OpenHook::Cards),
-        "memory" => Some(OpenHook::Memory { more: false }),
-        "memory-more" => Some(OpenHook::Memory { more: true }),
+        "memory" => card(Card::Memory, false),
+        "memory-more" => card(Card::Memory, true),
+        "processor" => card(Card::Processor, false),
+        "processor-more" => card(Card::Processor, true),
         _ => None,
     }
 }
@@ -264,17 +269,18 @@ mod tests {
         assert_eq!(parse_open("Settings-End"), Some(OpenHook::SettingsEnd));
         assert_eq!(parse_open(" Drives "), Some(OpenHook::Drives));
         assert_eq!(parse_open("CARDS"), Some(OpenHook::Cards));
-        assert_eq!(parse_open("memory"), Some(OpenHook::Memory { more: false }));
-        assert_eq!(
-            parse_open("Memory-More"),
-            Some(OpenHook::Memory { more: true })
-        );
+        use crate::detail::Card;
+        let card = |card, more| Some(OpenHook::Card { card, more });
+        assert_eq!(parse_open("memory"), card(Card::Memory, false));
+        assert_eq!(parse_open("Memory-More"), card(Card::Memory, true));
+        assert_eq!(parse_open("processor"), card(Card::Processor, false));
+        assert_eq!(parse_open(" PROCESSOR-more"), card(Card::Processor, true));
         use crate::history::Range;
         assert_eq!(parse_range("24h"), Some(Range::Hour24));
         assert_eq!(parse_range(" 3M "), Some(Range::Min3));
         assert_eq!(parse_range("1h"), Some(Range::Hour1));
         assert_eq!(parse_range("day"), None);
-        for bad in ["", "1", "list", "drive"] {
+        for bad in ["", "1", "list", "drive", "cpu", "processor-less"] {
             assert_eq!(parse_open(bad), None, "{bad:?}");
         }
     }

@@ -351,9 +351,12 @@ component Scroll inherits Rectangle {
     public function to-top() {
         fl.content-y = 0px;
     }
-    // Scrolls so that `bottom` (content px) is in view, but never past `top`.
-    public function reveal(top: length, bottom: length) {
-        fl.content-y = -max(0px, min(top, bottom - root.height));
+    // Scrolls so that `bottom` (content px) is in view, stopping only at a
+    // clean place: not at all, at `prev` (the top of the row above, with its
+    // gap) or at `top` (never past it), so no row is left half cut at the
+    // top edge.
+    public function reveal(prev: length, top: length, bottom: length) {
+        fl.content-y = -max(0px, min(bottom - root.height <= 0px ? 0px : (bottom - root.height <= prev ? prev : top), root.content-h - root.height));
     }
     // A short fade over each edge that has more content beyond it, so text
     // cut by an edge reads as "more this way", never as a half-cut line.
@@ -2005,6 +2008,24 @@ export struct MemCardData {
     counts: string,
 }
 
+// The Processor card's figures, from `detail::ProcessorCard` in src/detail.rs
+// (the bars and the programs are models of their own).
+export struct CpuCardData {
+    line: string,
+    fill: string,
+    empty: float,
+    started: string,
+    started2: string,
+    scale: string,
+    ago: string,
+    cores-label: string,
+    counts: string,
+    more-label: string,
+    model: string,
+    layout: string,
+    speed: string,
+}
+
 // The time range: 3 min, 1 hour, 24 hours (0 to 2).
 component RangeSeg inherits Rectangle {
     in property <int> current;
@@ -2582,6 +2603,12 @@ component MemoryCard inherits Rectangle {
     out property <length> full-h: frame.height;
     // Where the More row starts, from the card's top (the joiner included).
     out property <length> more-top: 8px + more-row.y;
+    // Where the row above More starts (the growth line, with its heading
+    // when it has one), from the card's top: a clean place for More's
+    // reveal to stop.
+    out property <length> prev-top: 8px + grow.y - (!root.dense && root.d.grew-note == "" ? 18px : 0px);
+    // The body's top padding: the gap left over More when it is revealed.
+    out property <length> pad: root.dense ? 8px : 10px;
     property <color> cache-c: Theme.c-mem.mix(Theme.bg, 0.35);
     height: frame.height;
     frame := CardFrame {
@@ -2697,7 +2724,7 @@ component MemoryCard inherits Rectangle {
                 text: root.d.grew-head;
             }
 
-            GrowLine {
+            grow := GrowLine {
                 name: root.d.grew-name;
                 val: root.d.grew-val;
                 when: root.d.grew-when;
@@ -2748,6 +2775,188 @@ component MemoryCard inherits Rectangle {
     }
 }
 
+// One bar per logical processor, filled from the bottom by its use (0 to 1),
+// sharing the width evenly.
+component CoreBars inherits Rectangle {
+    in property <[float]> cores;
+    in property <string> label;
+    property <length> gap: root.cores.length > 32 ? 1px : 3px;
+    property <length> bar-w: root.cores.length == 0 ? 0px : (root.width - (root.cores.length - 1) * root.gap) / root.cores.length;
+    accessible-role: AccessibleRole.image;
+    accessible-label: root.label;
+    for c[i] in root.cores: Rectangle {
+        x: i * (root.bar-w + root.gap);
+        width: root.bar-w;
+        height: root.height;
+        border-radius: 2px;
+        background: Theme.line;
+        clip: true;
+        Rectangle {
+            y: parent.height * (1 - c);
+            height: parent.height * c;
+            background: Theme.c-cpu;
+        }
+    }
+}
+
+// The Processor card.
+component ProcessorCard inherits Rectangle {
+    in property <CpuCardData> d;
+    in property <[float]> cores;
+    in property <[AppItem]> apps;
+    in property <bool> dense;
+    in property <int> range;
+    in property <bool> more-open;
+    in property <length> join-x;
+    in property <length> join-w;
+    callback range-picked(int);
+    callback link-clicked;
+    callback more-toggled;
+    // As in `MemoryCard`; the row above More is the counts row.
+    out property <length> full-h: frame.height;
+    out property <length> more-top: 8px + more-row.y;
+    out property <length> prev-top: root.d.counts != "" ? 8px + counts-row.y : root.more-top;
+    out property <length> pad: root.dense ? 8px : 10px;
+    height: frame.height;
+    frame := CardFrame {
+        join-x: root.join-x;
+        join-w: root.join-w;
+        dense: root.dense;
+        body-h: body.preferred-height;
+        body := VerticalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            padding-top: root.dense ? 8px : 10px;
+            padding-bottom: root.dense ? 8px : 10px;
+            alignment: start;
+            CardHead {
+                dense: root.dense;
+                range: root.range;
+                link: "Open Task Manager";
+                link-hint: "Windows' own shortcut is Ctrl+Shift+Esc";
+                range-picked(i) => {
+                    root.range-picked(i);
+                }
+                link-clicked => {
+                    root.link-clicked();
+                }
+            }
+
+            Rectangle {
+                height: 6px;
+            }
+
+            HistoryChart {
+                strip: root.dense;
+                plot-w: root.dense ? 342px : 300px;
+                plot-h: root.dense ? 34px : 62px;
+                line: root.d.line;
+                fill: root.d.fill;
+                empty: root.d.empty;
+                started: root.d.started;
+                started2: root.d.started2;
+                scale: root.d.scale;
+                ago: root.d.ago;
+                accent: Theme.c-cpu;
+            }
+
+            if root.cores.length > 0: Rectangle {
+                height: 8px;
+            }
+
+            if !root.dense && root.cores.length > 0: CardCaption {
+                text: "Each core";
+            }
+
+            if root.cores.length > 0: CoreBars {
+                height: root.dense ? 18px : 28px;
+                cores: root.cores;
+                label: root.d.cores-label;
+            }
+
+            if root.d.counts != "": Rectangle {
+                height: 8px;
+            }
+
+            // Always there (0 px tall without counts) so `prev-top` can find it.
+            counts-row := Rectangle {
+                height: root.d.counts != "" ? 20px : 0px;
+                visible: root.d.counts != "";
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.dense ? root.d.counts : "Processes and threads";
+                        font-family: "Inter";
+                        font-size: 12.5px;
+                        color: Theme.ink;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    if !root.dense: Text {
+                        horizontal-stretch: 0;
+                        text: root.d.counts;
+                        font-family: "Inter";
+                        font-size: 12.5px;
+                        font-weight: 600;
+                        color: Theme.ink;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 6px;
+            }
+
+            more-row := MoreRow {
+                open: root.more-open;
+                label: root.d.more-label;
+                toggled => {
+                    root.more-toggled();
+                }
+            }
+
+            if root.more-open: VerticalLayout {
+                alignment: start;
+                Rectangle {
+                    height: 8px;
+                }
+
+                if root.apps.length > 0: CardTable {
+                    first: "Apps";
+                    head: "Processor";
+                    items: root.apps;
+                }
+
+                if root.apps.length > 0 && (root.d.model != "" || root.d.layout != "" || root.d.speed != ""): Rectangle {
+                    height: 8px;
+                }
+
+                if root.d.model != "": Text {
+                    height: 20px;
+                    text: root.d.model;
+                    font-family: "Inter";
+                    font-size: 12.5px;
+                    font-weight: 600;
+                    color: Theme.ink;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                if root.d.layout != "": CardCaption {
+                    text: root.d.layout;
+                }
+
+                if root.d.speed != "": CardCaption {
+                    text: root.d.speed;
+                }
+            }
+        }
+    }
+}
+
 export component PanelWindow inherits Window {
     in property <string> status: "";
     in property <bool> status-warn: false;
@@ -2761,7 +2970,8 @@ export component PanelWindow inherits Window {
     in property <string> mem-line: "";
     in property <string> mem-fill: "";
     in property <[AppItem]> apps;
-    // The open detail card: 0 none, 1 Memory (`detail::Card` in src/detail.rs).
+    // The open detail card: 0 none, 1 Memory, 2 Processor (`detail::Card` in
+    // src/detail.rs).
     // The app sets it when a tile asks (`card-toggled`) and closes it with Esc.
     in property <int> card: 0;
     // The open card's time range (0 3 min, 1 hour, 2 24 hours) and its More.
@@ -2769,6 +2979,9 @@ export component PanelWindow inherits Window {
     in property <bool> card-more: false;
     in property <MemCardData> mem-card;
     in property <[AppItem]> mem-apps;
+    in property <CpuCardData> cpu-card;
+    in property <[float]> cpu-cores;
+    in property <[AppItem]> cpu-apps;
     callback card-toggled(int);
     callback card-range-picked(int);
     callback card-more-toggled;
@@ -2930,11 +3143,12 @@ export component PanelWindow inherits Window {
         }
     }
     // More opened: bring what it adds into view, never scrolling the More
-    // row itself out at the top.
+    // row itself out at the top, and stopping only where no row is cut:
+    // with the row above More whole, or with More at the top (see `reveal`).
     // It scrolls once the card has grown: the area cannot scroll past
     // content that is not there yet.
     changed card-more => {
-        if (root.card-more && root.card == 1) {
+        if (root.card-more && root.card != 0) {
             reveal-timer.running = true;
         }
     }
@@ -2943,12 +3157,15 @@ export component PanelWindow inherits Window {
         running: false;
         triggered => {
             self.running = false;
-            if (root.card-more && root.card == 1) {
-                main.reveal(mem.more-top - 4px, root.card-target + 6px);
+            if (root.card-more && root.card != 0) {
+                main.reveal(root.card-prev-top - 8px, root.card-more-top - root.card-pad, root.card-target + 6px);
             }
         }
     }
-    property <length> card-target: root.card == 1 ? mem.full-h : 0px;
+    property <length> card-target: root.card == 1 ? mem.full-h : (root.card == 2 ? cpu.full-h : 0px);
+    property <length> card-more-top: root.card == 1 ? mem.more-top : cpu.more-top;
+    property <length> card-prev-top: root.card == 1 ? mem.prev-top : cpu.prev-top;
+    property <length> card-pad: root.card == 1 ? mem.pad : cpu.pad;
     // The card's height as drawn: it grows from its tile and the list below
     // moves with it (and with its More).
     property <length> card-h: root.card-target;
@@ -3097,6 +3314,12 @@ export component PanelWindow inherits Window {
         tile-bg: Theme.soft;
         spark: Theme.c-cpu;
         outlined: true;
+        tappable: !root.settings-open;
+        open: root.card == 2;
+        joined: main.offset < 0.5px;
+        clicked => {
+            root.card-toggled(2);
+        }
     }
 
     if !root.compact: Hero {
@@ -3130,6 +3353,12 @@ export component PanelWindow inherits Window {
         tile-bg: Theme.soft;
         spark: Theme.c-cpu;
         outlined: true;
+        tappable: !root.settings-open;
+        open: root.card == 2;
+        joined: main.offset < 0.5px;
+        clicked => {
+            root.card-toggled(2);
+        }
     }
 
     if root.compact: MiniTile {
@@ -3188,6 +3417,30 @@ export component PanelWindow inherits Window {
                 }
                 link-clicked => {
                     root.card-link(1);
+                }
+                more-toggled => {
+                    root.card-more-toggled();
+                }
+            }
+
+            cpu := ProcessorCard {
+                y: 0;
+                width: parent.width;
+                visible: root.shown-card == 2;
+                dense: root.compact;
+                d: root.cpu-card;
+                cores: root.cpu-cores;
+                apps: root.cpu-apps;
+                range: root.card-range;
+                more-open: root.card-more;
+                // Under the Processor tile (at the panel's margin, 175 or 177 wide).
+                join-x: 0px;
+                join-w: root.compact ? 177px : 175px;
+                range-picked(i) => {
+                    root.card-range-picked(i);
+                }
+                link-clicked => {
+                    root.card-link(2);
                 }
                 more-toggled => {
                     root.card-more-toggled();
