@@ -5,7 +5,10 @@ name: Pictures and memory
 # a GitHub-hosted Windows runner (never on a person's PC): test copies with
 # their own settings folder and instance name, shown without activation.
 # The results are an artifact of the run; nothing here fails a pull request
-# for a picture, only for a script that cannot run.
+# for a picture, only for a script that cannot run, and for the click checks:
+# scripts/clicks.ps1 clicks the tiles of a test copy with real mouse input and
+# fails the job when a click does not do what a user expects. It runs on the
+# base branch too (never failing there), to show what this branch changes.
 
 on:
   pull_request:
@@ -15,6 +18,7 @@ on:
       - "scripts/shots.ps1"
       - "scripts/measure.ps1"
       - "scripts/shots-cards.json"
+      - "scripts/clicks.ps1"
       - ".github/workflows/pictures.yml"
 
 permissions:
@@ -85,12 +89,21 @@ jobs:
           }
           $rows | Format-Table -AutoSize | Out-String -Width 200 | Write-Output
           $rows | ConvertTo-Json | Set-Content out\memory.json
+      # Last, as they move the mouse and take the foreground.
+      - name: Clicks on the base branch (reported, never failing)
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\clicks.ps1 -Exe out\exe\base.exe -Out out\clicks-base
+      - name: Clicks on this branch
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\clicks.ps1 -Exe out\exe\head.exe -Out out\clicks-head -Strict
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: pulse-pictures-and-memory
           path: |
             out/shots
+            out/clicks-base
+            out/clicks-head
             out/measure-base
             out/measure-head
             out/memory.json

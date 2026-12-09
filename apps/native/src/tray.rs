@@ -67,7 +67,7 @@ pub fn key_for(snap: &Snapshot, dpi: u32) -> Key {
         size_for_dpi(dpi),
         snap.cpu_pct / 100.0,
         mem,
-        crate::view::status(snap, false, true).warn,
+        crate::view::warns(snap),
     )
 }
 

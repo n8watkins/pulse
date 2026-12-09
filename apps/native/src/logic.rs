@@ -196,9 +196,11 @@ pub enum OpenHook {
         card: crate::detail::Card,
         more: bool,
     },
+    /// The alert list under the alert line (when there is a problem).
+    Alerts,
 }
 
-/// `PULSE_OPEN=settings|settings-end|memory|memory-more|processor|processor-more|graphics|drives|network`
+/// `PULSE_OPEN=settings|settings-end|alerts|memory|memory-more|processor|processor-more|graphics|drives|network`
 /// (any case); anything else opens nothing. The Graphics, Drives and Network
 /// cards have no More.
 pub fn parse_open(v: &str) -> Option<OpenHook> {
@@ -207,6 +209,7 @@ pub fn parse_open(v: &str) -> Option<OpenHook> {
     match v.trim().to_ascii_lowercase().as_str() {
         "settings" => Some(OpenHook::Settings),
         "settings-end" => Some(OpenHook::SettingsEnd),
+        "alerts" => Some(OpenHook::Alerts),
         "memory" => card(Card::Memory, false),
         "memory-more" => card(Card::Memory, true),
         "processor" => card(Card::Processor, false),

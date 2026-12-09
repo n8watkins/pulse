@@ -1,0 +1,480 @@
+# Clicks Pulse's tiles with real mouse input and checks what each click did.
+# For GitHub-hosted Windows runners only: it moves the mouse, clicks and takes
+# the foreground, so it refuses to run anywhere else (GITHUB_ACTIONS unset).
+#
+# Each case starts a test copy (its own PULSE_SETTINGS_DIR and
+# PULSE_INSTANCE_NAME, the sample readings, the dark theme) shown with
+# PULSE_SHOW=1, which shows the panel without activating it: the first click
+# also has to activate the window (the tray and the shortcut show it already
+# active, the easier case). The mouse is moved and clicked with SendInput at
+# the tile's place on the screen; the tiles are found by their colored
+# squares, with offsets from that square taken from panel.slint.
+#
+# After every click a picture of the panel is saved and checked:
+#   - one click on a tile or compact footer figure opens its card (the tile
+#     takes the open color) and one more closes it, from the very first click;
+#   - no focus ring (Theme.focus) is left on anything that was clicked;
+#   - a top card (Processor, Memory) opened, with its More opened and closed
+#     again, or opened while a bottom card was open, starts at its top: the
+#     area under the tiles is not scrolled (the tile's bottom corners are
+#     square only then) and the More row is back where it was;
+#   - the alert line sits on the title row, a click opens its list of
+#     problems, a click elsewhere closes it and a problem's link opens its
+#     card;
+#   - a tip never swallows or delays a click: with the Network tile's icon
+#     tip on show one click opens the card, and a click on the footer's keys
+#     takes their tip away, leaving no focus ring.
+#
+# Writes <Out>\<case>\NN-<step>.png, <Out>\results.json and a summary; with
+# -Strict the exit code is 1 when any check failed.
+#
+#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\clicks.ps1 `
+#     -Exe <pulse-native.exe> -Out <folder> [-Strict]
+param(
+  [Parameter(Mandatory)] [string]$Exe,
+  [Parameter(Mandatory)] [string]$Out,
+  [switch]$Strict,
+  [int]$WaitMs = 900
+)
+$ErrorActionPreference = "Stop"
+if ($env:GITHUB_ACTIONS -ne "true") {
+  Write-Output "clicks.ps1 moves the mouse and clicks: it runs on GitHub-hosted runners only."
+  exit 2
+}
+New-Item -ItemType Directory -Force $Out | Out-Null
+$out = (Resolve-Path $Out).Path
+$copy = Join-Path $out "pulse-click-copy.exe"
+Copy-Item (Resolve-Path $Exe).Path $copy -Force
+
+Add-Type -AssemblyName System.Drawing
+Add-Type -ReferencedAssemblies System.Drawing @"
+using System; using System.Drawing; using System.Drawing.Imaging;
+using System.Runtime.InteropServices; using System.Text; using System.Collections.Generic;
+public static class U {
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+  [StructLayout(LayoutKind.Sequential)] struct MOUSEINPUT { public int dx, dy; public uint data, flags, time; public IntPtr extra; }
+  [StructLayout(LayoutKind.Sequential)] struct INPUT { public uint type; public MOUSEINPUT mi; }
+  public delegate bool EnumProc(IntPtr h, IntPtr p);
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] static extern uint SendInput(uint n, INPUT[] i, int size);
+  [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc f, IntPtr p);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+
+  public static IntPtr Find(uint pid) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows((h, p) => {
+      uint q; GetWindowThreadProcessId(h, out q);
+      if (q == pid && IsWindowVisible(h)) {
+        var s = new StringBuilder(256); GetWindowText(h, s, 256);
+        if (s.ToString() == "Pulse") { found = h; return false; }
+      }
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
+
+  // Real mouse input: an absolute move over the whole virtual screen, a pause
+  // (the hover the user's pointer makes), then a press and a release.
+  static uint Send(int x, int y, uint flags) {
+    int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77), vw = GetSystemMetrics(78), vh = GetSystemMetrics(79);
+    var i = new INPUT[1];
+    i[0].type = 0;
+    i[0].mi.dx = (int)Math.Round((x - vx) * 65535.0 / Math.Max(1, vw - 1));
+    i[0].mi.dy = (int)Math.Round((y - vy) * 65535.0 / Math.Max(1, vh - 1));
+    i[0].mi.flags = flags | 0x8000 | 0x4000; // ABSOLUTE | VIRTUALDESK
+    return SendInput(1, i, Marshal.SizeOf(typeof(INPUT)));
+  }
+  public static uint Click(int x, int y) {
+    uint n = Send(x, y, 0x0001); // MOVE
+    System.Threading.Thread.Sleep(150);
+    n += Send(x, y, 0x0002); // LEFTDOWN
+    System.Threading.Thread.Sleep(60);
+    n += Send(x, y, 0x0004); // LEFTUP
+    return n;
+  }
+  public static uint Move(int x, int y) { return Send(x, y, 0x0001); }
+
+  // A picture of what is on the screen in the window's rectangle.
+  public class Shot {
+    public int W, H, L, T; public int[] Px;
+    public int At(int x, int y) { if (x < 0 || y < 0 || x >= W || y >= H) return 0; return Px[y * W + x]; }
+  }
+  public static Shot Grab(IntPtr h, string png) {
+    RECT r; GetWindowRect(h, out r);
+    int w = r.R - r.L, hh = r.B - r.T;
+    using (var bmp = new Bitmap(w, hh, PixelFormat.Format32bppArgb)) {
+      using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(r.L, r.T, 0, 0, new Size(w, hh));
+      if (png != null) bmp.Save(png, ImageFormat.Png);
+      var d = bmp.LockBits(new Rectangle(0, 0, w, hh), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+      var s = new Shot { W = w, H = hh, L = r.L, T = r.T, Px = new int[w * hh] };
+      for (int y = 0; y < hh; y++) Marshal.Copy(d.Scan0 + y * d.Stride, s.Px, y * w, w);
+      bmp.UnlockBits(d);
+      return s;
+    }
+  }
+  public static int Diff(int a, int b) {
+    int dr = Math.Abs(((a >> 16) & 255) - ((b >> 16) & 255));
+    int dg = Math.Abs(((a >> 8) & 255) - ((b >> 8) & 255));
+    int db = Math.Abs((a & 255) - (b & 255));
+    return Math.Max(dr, Math.Max(dg, db));
+  }
+  // The top-left of the first n x n block of one color, reading from the top.
+  public static int[] Square(Shot s, int color, int n, int tol, int y0) {
+    for (int y = Math.Max(0, y0); y + n <= s.H; y++)
+      for (int x = 0; x + n <= s.W; x++) {
+        bool ok = true;
+        for (int j = 0; j < n && ok; j++) for (int i = 0; i < n && ok; i++) if (Diff(s.At(x + i, y + j), color) > tol) ok = false;
+        if (ok) return new int[] { x, y };
+      }
+    return null;
+  }
+  public static int Count(Shot s, int color, int tol, int x0, int y0, int x1, int y1) {
+    int n = 0;
+    for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) if (Diff(s.At(x, y), color) <= tol) n++;
+    return n;
+  }
+  // The last row, going down from y0 at column x, that is still `color`.
+  public static int RunDown(Shot s, int x, int y0, int color, int tol) {
+    int y = y0;
+    while (y + 1 < s.H && Diff(s.At(x, y + 1), color) <= tol) y++;
+    return y;
+  }
+  // Where the band [x0, x1] x [ty, ty + th) of `a` is found again in `b`,
+  // searching rows y0..y1: the top row and the mean difference there.
+  public static double[] Match(Shot a, Shot b, int x0, int x1, int ty, int th, int y0, int y1) {
+    double best = double.MaxValue; int at = -1;
+    for (int y = Math.Max(0, y0); y <= y1 && y + th <= b.H; y++) {
+      long sum = 0;
+      for (int j = 0; j < th; j++) for (int x = x0; x <= x1; x++) sum += Diff(a.At(x, ty + j), b.At(x, y + j));
+      double m = (double)sum / (th * (x1 - x0 + 1));
+      if (m < best) { best = m; at = y; }
+    }
+    return new double[] { at, best };
+  }
+}
+"@
+[void][U]::SetProcessDPIAware()
+
+# Theme colors (dark), from `Theme` in apps/native/ui/panel.slint.
+function C($hex) { return [int]("0x" + $hex) }
+$col = @{
+  cpu = C "60a5fa"; mem = C "a78bfa"; gpu = C "fbbf24"; drive = C "2dd4bf"; net = C "f472b6"
+  sel = C "262d2a"; focus = C "7dd3fc"; bg = C "0d0f0e"
+}
+# Per kind of tile, in logical px from its colored square: where the tile
+# starts, its size, where its background is sampled and where it is clicked.
+$kinds = @{
+  hero = @{ ox = 10; oy = 13; w = 175; h = 118; sx = 4; sy = 50; cx = 88; cy = 45; r = 14 }
+  mini = @{ ox = 9; oy = 9; w = 177; h = 49; sx = 4; sy = 30; cx = 60; cy = 25; r = 10 }
+  tile = @{ ox = 9; oy = 12; w = 100; h = 83; sx = 4; sy = 40; cx = 40; cy = 40; r = 12 }
+  foot = @{ ox = 4; oy = 7; w = 30; h = 21; sx = 2; sy = 10; cx = 14; cy = 10; r = 6 }
+}
+$results = New-Object System.Collections.ArrayList
+$script:fails = 0
+
+function Check($case, $step, $what, $ok, $detail) {
+  [void]$results.Add([ordered]@{ case = $case; step = $step; check = $what; pass = [bool]$ok; detail = $detail })
+  if (-not $ok) { $script:fails++ }
+  Write-Output ("  {0} {1}: {2} ({3})" -f ($(if ($ok) { "PASS" } else { "FAIL" })), $step, $what, $detail)
+}
+
+function Start-Panel($case, $view, $extra = @{}) {
+  $dir = Join-Path $out "settings\$case"
+  New-Item -ItemType Directory -Force $dir | Out-Null
+  $envs = @{
+    PULSE_SAMPLE = "1"; PULSE_SHOW = "1"; PULSE_THEME = "dark"; PULSE_VIEW = $view; PULSE_GPUS = "1"
+    PULSE_SETTINGS_DIR = $dir; PULSE_INSTANCE_NAME = "Pulse-clicks-" + [guid]::NewGuid().ToString("N")
+    PULSE_AUTOSTART_NAME = "Pulse-clicks-test"
+  }
+  foreach ($k in $extra.Keys) { $envs[$k] = $extra[$k] }
+  foreach ($k in $envs.Keys) { Set-Item "env:$k" $envs[$k] }
+  try { $p = Start-Process $copy -PassThru } finally { foreach ($k in $envs.Keys) { Remove-Item "env:$k" -ErrorAction SilentlyContinue } }
+  $h = [IntPtr]::Zero
+  $end = (Get-Date).AddSeconds(45)
+  while ((Get-Date) -lt $end -and $h -eq [IntPtr]::Zero) { Start-Sleep -Milliseconds 200; $h = [U]::Find([uint32]$p.Id) }
+  if ($h -eq [IntPtr]::Zero) { throw "no Pulse window for $case" }
+  # Settle: the first readings, fonts and the sample history drawn.
+  Start-Sleep -Seconds 5
+  # The pointer away from the panel, as when the tray or the shortcut opened it.
+  [void][U]::Move(5, 5)
+  Start-Sleep -Milliseconds 300
+  $s = [double][U]::GetDpiForWindow($h) / 96.0
+  return @{ proc = $p; h = $h; s = $s; case = $case; n = 0; dir = (New-Item -ItemType Directory -Force (Join-Path $out $case)).FullName }
+}
+
+function Stop-Panel($pn) {
+  if ($pn.proc -and -not $pn.proc.HasExited) { Stop-Process -Id $pn.proc.Id -Force -ErrorAction SilentlyContinue }
+  try { Wait-Process -Id $pn.proc.Id -Timeout 10 -ErrorAction SilentlyContinue } catch {}
+}
+
+function Shot($pn, $step) {
+  $pn.n = $pn.n + 1
+  $png = Join-Path $pn.dir ("{0:d2}-{1}.png" -f $pn.n, $step)
+  return [U]::Grab($pn.h, $png)
+}
+
+# Finds a tile by its colored square: the top tiles below the header, the
+# bottom ones in the panel's last 180 px (below the list, whose app icons are
+# colored squares too).
+function Locate($pn, $shot, $name, $kind) {
+  $k = $kinds[$kind]; $s = $pn.s
+  $y0 = $(if ($kind -eq "hero" -or $kind -eq "mini") { [int](36 * $s) } else { $shot.H - [int](180 * $s) })
+  $sq = [U]::Square($shot, $col[$name], [int][math]::Max(3, [math]::Floor(4 * $s)), 6, $y0)
+  if ($null -eq $sq) { return $null }
+  return @{
+    kind = $kind; name = $name
+    x = $sq[0] - [int]($k.ox * $s); y = $sq[1] - [int]($k.oy * $s)
+    w = [int]($k.w * $s); h = [int]($k.h * $s)
+  }
+}
+function P($pn, $t, $lx, $ly) { return @([int]($t.x + $lx * $pn.s), [int]($t.y + $ly * $pn.s)) }
+
+function ClickTile($pn, $shot, $t) {
+  $k = $kinds[$t.kind]; $p = P $pn $t $k.cx $k.cy
+  $n = [U]::Click($shot.L + $p[0], $shot.T + $p[1])
+  Start-Sleep -Milliseconds $WaitMs
+  return $n
+}
+
+function IsOpen($pn, $shot, $t) {
+  $k = $kinds[$t.kind]; $p = P $pn $t $k.sx $k.sy
+  return ([U]::Diff($shot.At($p[0], $p[1]), $col.sel) -le 3)
+}
+function RingPixels($pn, $shot, $t) {
+  return [U]::Count($shot, $col.focus, 24, $t.x - 2, $t.y - 2, $t.x + $t.w + 1, $t.y + $t.h + 1)
+}
+# A top tile's bottom corners are square only while its card is joined to it:
+# open, with the area under the tiles not scrolled (`joined` in panel.slint).
+function Joined($pn, $shot, $t) {
+  $p = P $pn $t 1 ($kinds[$t.kind].h - 1)
+  return ([U]::Diff($shot.At($p[0], $p[1]), $col.sel) -le 3)
+}
+
+# One tile: the first click after the panel opens opens its card, the next
+# one closes it, and no ring is left either time.
+function Case-Toggle($view, $name, $kind) {
+  $case = "$view-$name-toggle"
+  Write-Output "$case"
+  $pn = Start-Panel $case $view
+  try {
+    $shot = Shot $pn "shown"
+    $t = Locate $pn $shot $name $kind
+    if ($null -eq $t) { Check $case "shown" "the $name tile is on the panel" $false "no square of its color"; return }
+    $sent = ClickTile $pn $shot $t
+    $shot = Shot $pn "click-1"
+    Check $case "click 1" "SendInput took the clicks" ($sent -eq 3) "$sent of 3 events"
+    Check $case "click 1" "one click opens the $name card" (IsOpen $pn $shot $t) "tile color at its sample point"
+    $ring = RingPixels $pn $shot $t
+    Check $case "click 1" "no focus ring after a mouse click" ($ring -lt 8) "$ring focus-colored pixels"
+    [void](ClickTile $pn $shot $t)
+    $shot = Shot $pn "click-2"
+    Check $case "click 2" "one more click closes it" (-not (IsOpen $pn $shot $t)) "tile color at its sample point"
+    $ring = RingPixels $pn $shot $t
+    Check $case "click 2" "no focus ring after a mouse click" ($ring -lt 8) "$ring focus-colored pixels"
+  } finally { Stop-Panel $pn }
+}
+
+# Clicks a tile until its card is open (at most twice), for the cases below
+# that are about what happens next; says how many clicks it took.
+function OpenWith($pn, $shot, $t, $tag) {
+  for ($i = 1; $i -le 2; $i++) {
+    [void](ClickTile $pn $shot $t)
+    $shot = Shot $pn "$tag-click-$i"
+    if (IsOpen $pn $shot $t) { return @{ shot = $shot; clicks = $i } }
+  }
+  return @{ shot = $shot; clicks = 0 }
+}
+
+# A top card's More opened and closed again: the card starts at its top.
+function Case-More($view, $name) {
+  $kind = $(if ($view -eq "compact") { "mini" } else { "hero" })
+  $pad = $(if ($view -eq "compact") { 8 } else { 10 })
+  $case = "$view-$name-more"
+  Write-Output "$case"
+  $pn = Start-Panel $case $view
+  try {
+    $shot = Shot $pn "shown"
+    $t = Locate $pn $shot $name $kind
+    if ($null -eq $t) { Check $case "shown" "the $name tile is on the panel" $false "no square"; return }
+    $o = OpenWith $pn $shot $t "open"
+    Check $case "open" "the $name card opens" ($o.clicks -gt 0) "$($o.clicks) click(s)"
+    if ($o.clicks -eq 0) { return }
+    $shot = $o.shot
+    # The card's bottom: down its left padding (the card color), 4 px in from
+    # the panel's side margin, from 8 px into its body (under the joiner).
+    # The rounded corner ends that column a few px above the real bottom.
+    $margin = $(if ($view -eq "compact") { 9 } else { 11 })
+    $bottom = [U]::RunDown($shot, [int](($margin + 4) * $pn.s), [int]($t.y + $t.h + 16 * $pn.s), $col.sel, 3)
+    $rowC = [int]($bottom - ($pad + 10) * $pn.s)
+    # The row's band from its bold "More" (past the chevron, which turns when
+    # More opens) through its label: a band without "More" can match any
+    # mostly empty band of the card.
+    $x0 = [int](($margin + 29) * $pn.s); $x1 = [int](($margin + 230) * $pn.s)
+    $th = [int](18 * $pn.s); $ty = $rowC - [int]($th / 2)
+    $before = $shot
+    [void][U]::Click($shot.L + [int](($margin + 45) * $pn.s), $shot.T + $rowC)
+    Start-Sleep -Milliseconds ($WaitMs + 400)
+    $shot = Shot $pn "more-open"
+    $top = [int]($t.y + $t.h)
+    $m = [U]::Match($before, $shot, $x0, $x1, $ty, $th, $top, $shot.H - $th)
+    Check $case "More opened" "the More row is found again" ($m[1] -lt 30) ("at y {0}, mean difference {1:n1}" -f $m[0], $m[1])
+    $rowC2 = [int]($m[0] + $th / 2)
+    [void][U]::Click($shot.L + [int](($margin + 45) * $pn.s), $shot.T + $rowC2)
+    Start-Sleep -Milliseconds ($WaitMs + 400)
+    $shot = Shot $pn "more-closed"
+    $m2 = [U]::Match($before, $shot, $x0, $x1, $ty, $th, $top, $shot.H - $th)
+    Check $case "More closed" "the card starts at its top (the area under the tiles is not scrolled)" (Joined $pn $shot $t) "tile corner"
+    Check $case "More closed" "the More row is back where it was" ([math]::Abs($m2[0] - $ty) -le 2) ("at y {0}, was {1}" -f $m2[0], $ty)
+  } finally { Stop-Panel $pn }
+}
+
+# A top card opened while a bottom card is open starts at its top.
+function Case-Switch($view, $name, $low, $lowKind) {
+  $kind = $(if ($view -eq "compact") { "mini" } else { "hero" })
+  $case = "$view-$low-then-$name"
+  Write-Output "$case"
+  $pn = Start-Panel $case $view
+  try {
+    $shot = Shot $pn "shown"
+    $lt = Locate $pn $shot $low $lowKind
+    $t = Locate $pn $shot $name $kind
+    if ($null -eq $lt -or $null -eq $t) { Check $case "shown" "both tiles are on the panel" $false "no square"; return }
+    $o = OpenWith $pn $shot $lt "low"
+    Check $case "open $low" "the $low card opens" ($o.clicks -gt 0) "$($o.clicks) click(s)"
+    $o = OpenWith $pn $o.shot $t "top"
+    Check $case "open $name" "the $name card opens" ($o.clicks -gt 0) "$($o.clicks) click(s)"
+    if ($o.clicks -eq 0) { return }
+    Check $case "open $name" "the card starts at its top" (Joined $pn $o.shot $t) "tile corner"
+  } finally { Stop-Panel $pn }
+}
+
+# The alert line on the title row (several problems: memory, C: errors, D:
+# almost full): a click opens the list of every problem, a click elsewhere
+# only closes it, and a problem's link opens its card.
+function Case-Alerts($view) {
+  $case = "$view-alerts"
+  Write-Output "$case"
+  $pn = Start-Panel $case $view @{ PULSE_DRIVES = "2"; PULSE_WARN = "1" }
+  try {
+    $s = $pn.s
+    $warn = C "ff9b6b"
+    $shot = Shot $pn "shown"
+    # The line's dot: the first warning-colored block on the title row.
+    $dot = [U]::Square($shot, $warn, [int][math]::Max(3, [math]::Floor(4 * $s)), 10, 0)
+    $onRow = ($null -ne $dot) -and ($dot[1] -lt [int](40 * $s))
+    Check $case "shown" "the alert line is on the title row" $onRow ($(if ($dot) { "dot at $($dot[0]),$($dot[1])" } else { "no dot" }))
+    if (-not $onRow) { return }
+    $listY = $(if ($view -eq "compact") { 37 } else { 43 })
+    # The list's dots sit in its first column, 12 to 16 px in from the panel's side.
+    # (The list is 9 px in from both sides in either panel; its rows start
+    # 13 px in, their dots 8 px further.)
+    $dots = { param($sh) [U]::Count($sh, $warn, 10, [int](18 * $s), [int](($listY + 2) * $s), [int](31 * $s), [int](($listY + 160) * $s)) }
+    [void][U]::Click($shot.L + $dot[0] + [int](30 * $s), $shot.T + $dot[1] + [int](3 * $s))
+    Start-Sleep -Milliseconds $WaitMs
+    $shot = Shot $pn "line-clicked"
+    $n = & $dots $shot
+    Check $case "line clicked" "one click opens the list of problems" ($n -ge 60) "$n warning-colored pixels where the rows' dots go"
+    # A click on the panel away from the list (the bottom tiles) only closes it.
+    [void][U]::Click($shot.L + [int](60 * $s), $shot.T + $shot.H - [int](70 * $s))
+    Start-Sleep -Milliseconds $WaitMs
+    $shot = Shot $pn "clicked-away"
+    $n = & $dots $shot
+    Check $case "clicked away" "a click elsewhere closes the list" ($n -lt 10) "$n warning-colored pixels"
+    $mem = Locate $pn $shot "mem" $(if ($view -eq "compact") { "mini" } else { "hero" })
+    # The first row's link, "Open Memory", at the row's right end.
+    [void][U]::Click($shot.L + $dot[0] + [int](30 * $s), $shot.T + $dot[1] + [int](3 * $s))
+    Start-Sleep -Milliseconds $WaitMs
+    $shot = Shot $pn "line-clicked-again"
+    [void][U]::Click($shot.L + [int]((380 - 9 - 1 - 3 - 6 - 20) * $s), $shot.T + [int](($listY + 1 + 3 + 4 + 10) * $s))
+    Start-Sleep -Milliseconds $WaitMs
+    $shot = Shot $pn "link-clicked"
+    $n = & $dots $shot
+    Check $case "link clicked" "the link closes the list" ($n -lt 10) "$n warning-colored pixels"
+    if ($null -ne $mem) { Check $case "link clicked" "the link opens the Memory card" (IsOpen $pn $shot $mem) "Memory tile color" }
+  } finally { Stop-Panel $pn }
+}
+
+# Tips never swallow or delay a click: the pointer rests on the Network
+# tile's icon until its tip shows (a light label over the tile in the dark
+# theme), then one click there opens the Network card and takes the tip away.
+# Then the same on the footer's shortcut keys, which open nothing: the click
+# only takes the tip away and leaves no focus ring.
+function TipPixels($shot, $x0, $y0, $x1, $y1) {
+  return [U]::Count($shot, (C "f1f4f2"), 2, [math]::Max(0, $x0), [math]::Max(0, $y0), [math]::Min($shot.W - 1, $x1), [math]::Min($shot.H - 1, $y1))
+}
+function Case-TipClick {
+  $case = "expanded-tips-click"
+  Write-Output "$case"
+  $pn = Start-Panel $case "expanded"
+  try {
+    $s = $pn.s
+    $shot = Shot $pn "shown"
+    $t = Locate $pn $shot "net" "tile"
+    if ($null -eq $t) { Check $case "shown" "the net tile is on the panel" $false "no square of its color"; return }
+    # The icon after "Network" (x 23 + the title + 5, y 9.5, 14 px).
+    $p = P $pn $t 90 16
+    $band = @($t.x, ($t.y - [int](40 * $s)), ($t.x + $t.w), ($t.y + [int](4 * $s)))
+    $before = TipPixels $shot $band[0] $band[1] $band[2] $band[3]
+    [void][U]::Move($shot.L + $p[0], $shot.T + $p[1])
+    Start-Sleep -Milliseconds 900
+    $shot = Shot $pn "icon-pointed"
+    $on = TipPixels $shot $band[0] $band[1] $band[2] $band[3]
+    Check $case "icon pointed" "the icon's tip shows after a short wait" (($on - $before) -ge [int](600 * $s * $s)) "$before light pixels before, $on after"
+    [void][U]::Click($shot.L + $p[0], $shot.T + $p[1])
+    Start-Sleep -Milliseconds $WaitMs
+    $shot = Shot $pn "icon-clicked"
+    Check $case "icon clicked" "one click on the icon opens the Network card" (IsOpen $pn $shot $t) "tile color at its sample point"
+    # The card now stands over the band: count only where the tip was, over
+    # the tile's own top rows, which the card does not cover.
+    $off = TipPixels $shot $band[0] ($t.y - [int](2 * $s)) $band[2] ($t.y + [int](4 * $s))
+    Check $case "icon clicked" "the click takes the tip away" ($off -lt [int](40 * $s * $s)) "$off light pixels where the tip was"
+    $ring = RingPixels $pn $shot $t
+    Check $case "icon clicked" "no focus ring after a mouse click" ($ring -lt 8) "$ring focus-colored pixels"
+    # The footer's keys: 11 px in, the caps centered 18 px under the footer line.
+    $kx = [int](40 * $s); $ky = $shot.H - [int](17 * $s)
+    $kband = @(0, ($shot.H - [int](90 * $s)), [int](320 * $s), ($shot.H - [int](36 * $s)))
+    $base = TipPixels $shot $kband[0] $kband[1] $kband[2] $kband[3]
+    [void][U]::Move($shot.L + $kx, $shot.T + $ky)
+    Start-Sleep -Milliseconds 900
+    $shot = Shot $pn "keys-pointed"
+    $on = TipPixels $shot $kband[0] $kband[1] $kband[2] $kband[3]
+    Check $case "keys pointed" "the shortcut's tip shows" (($on - $base) -ge [int](1500 * $s * $s)) "$base light pixels before, $on after"
+    [void][U]::Click($shot.L + $kx, $shot.T + $ky)
+    Start-Sleep -Milliseconds $WaitMs
+    $shot = Shot $pn "keys-clicked"
+    $off = TipPixels $shot $kband[0] $kband[1] $kband[2] $kband[3]
+    Check $case "keys clicked" "a click takes the tip away" (($off - $base) -lt [int](300 * $s * $s)) "$base light pixels before the tip, $off after the click"
+    $ring = [U]::Count($shot, $col.focus, 24, 0, $shot.H - [int](36 * $s), $shot.W - 1, $shot.H - 1)
+    Check $case "keys clicked" "no focus ring after a mouse click" ($ring -lt 8) "$ring focus-colored pixels"
+  } finally { Stop-Panel $pn }
+}
+
+Case-TipClick
+foreach ($v in @("expanded", "compact")) {
+  Case-Alerts $v
+  $top = $(if ($v -eq "compact") { "mini" } else { "hero" })
+  $low = $(if ($v -eq "compact") { "foot" } else { "tile" })
+  Case-Toggle $v "cpu" $top
+  Case-Toggle $v "mem" $top
+  Case-Toggle $v "gpu" $low
+  Case-Toggle $v "drive" $low
+  Case-Toggle $v "net" $low
+  Case-More $v "cpu"
+  Case-More $v "mem"
+  Case-Switch $v "cpu" "gpu" $low
+  Case-Switch $v "mem" "net" $low
+}
+
+$results | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $out "results.json")
+Remove-Item $copy -ErrorAction SilentlyContinue
+Remove-Item (Join-Path $out "settings") -Recurse -ErrorAction SilentlyContinue
+$total = $results.Count
+Write-Output ""
+Write-Output "$($total - $script:fails) of $total checks passed"
+if ($Strict -and $script:fails -gt 0) { exit 1 }

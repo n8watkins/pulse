@@ -112,5 +112,19 @@
   { "name": "battery-memory-expanded-light", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "light", "PULSE_VIEW": "expanded", "PULSE_BATTERY": "64,0,185", "PULSE_OPEN": "memory" } },
   { "name": "battery-memory-expanded-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "expanded", "PULSE_BATTERY": "64,0,185", "PULSE_OPEN": "memory" } },
   { "name": "battery-network-expanded-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "expanded", "PULSE_BATTERY": "80,1", "PULSE_OPEN": "network" } },
-  { "name": "battery-processor-expanded-light", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "light", "PULSE_VIEW": "expanded", "PULSE_BATTERY": "12,0", "PULSE_OPEN": "processor" } }
+  { "name": "battery-processor-expanded-light", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "light", "PULSE_VIEW": "expanded", "PULSE_BATTERY": "12,0", "PULSE_OPEN": "processor" } },
+  { "name": "alert-none-expanded-light", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "light", "PULSE_VIEW": "expanded" } },
+  { "name": "alert-none-compact-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "compact" } },
+  { "name": "alert-one-expanded-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_DRIVES": "2", "PULSE_THEME": "dark", "PULSE_VIEW": "expanded" } },
+  { "name": "alert-one-compact-light", "env": { "PULSE_SAMPLE": "1", "PULSE_DRIVES": "2", "PULSE_THEME": "light", "PULSE_VIEW": "compact" } },
+  { "name": "alert-one-list-expanded-light", "env": { "PULSE_SAMPLE": "1", "PULSE_DRIVES": "2", "PULSE_THEME": "light", "PULSE_VIEW": "expanded", "PULSE_OPEN": "alerts" } },
+  { "name": "alert-one-list-compact-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_DRIVES": "2", "PULSE_THEME": "dark", "PULSE_VIEW": "compact", "PULSE_OPEN": "alerts" } },
+  { "name": "alert-several-expanded-light", "env": { "PULSE_SAMPLE": "1", "PULSE_DRIVES": "2", "PULSE_WARN": "1", "PULSE_THEME": "light", "PULSE_VIEW": "expanded" } },
+  { "name": "alert-several-compact-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_DRIVES": "2", "PULSE_WARN": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "compact" } },
+  { "name": "alert-several-list-expanded-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_DRIVES": "2", "PULSE_WARN": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "expanded", "PULSE_OPEN": "alerts" } },
+  { "name": "alert-several-list-compact-light", "env": { "PULSE_SAMPLE": "1", "PULSE_DRIVES": "2", "PULSE_WARN": "1", "PULSE_THEME": "light", "PULSE_VIEW": "compact", "PULSE_OPEN": "alerts" } },
+  { "name": "alert-several-cards-off-list-expanded-light", "settings": { "detail_cards": false }, "env": { "PULSE_SAMPLE": "1", "PULSE_DRIVES": "2", "PULSE_WARN": "1", "PULSE_THEME": "light", "PULSE_VIEW": "expanded", "PULSE_OPEN": "alerts" } },
+  { "name": "alert-several-stress-list-compact-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_STRESS": "1", "PULSE_DRIVES": "7", "PULSE_WARN": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "compact", "PULSE_OPEN": "alerts" } },
+  { "name": "alert-real-expanded-dark", "env": { "PULSE_THEME": "dark", "PULSE_VIEW": "expanded" } },
+  { "name": "alert-real-compact-light", "env": { "PULSE_THEME": "light", "PULSE_VIEW": "compact" } }
 ]
