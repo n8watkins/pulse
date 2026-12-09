@@ -5,7 +5,7 @@
 //! The sizes here are the ones in `ui/panel.slint` (`Card` and the card
 //! components): change them together.
 
-use crate::history::{self, Point, Range, Series, Store};
+use crate::history::{self, Grower, Point, Range, Series, Store};
 use crate::view::{self, AppView};
 use pulse_platform::Sort;
 use pulse_readings::Snapshot;
@@ -298,6 +298,11 @@ pub struct MemoryCard {
     pub grew_val: String,
     pub grew_when: String,
     pub grew_note: String,
+    /// Under More: the program that grew the second most, as the growth line
+    /// (all empty when only one, or none, passed the growth floor).
+    pub grew2_name: String,
+    pub grew2_val: String,
+    pub grew2_when: String,
     /// The More row's muted words.
     pub more_label: String,
     /// Under More: the top programs by memory, and the counts.
@@ -372,20 +377,28 @@ pub fn memory(snap: &Snapshot, store: &Store, now: Instant, ask: MemoryAsk) -> M
         "Grew most, last hour"
     }
     .to_owned();
-    let (grew_name, grew_val, grew_when, grew_note) = match store.apps.grew_most() {
+    // The name the open panel already shows for that program, the climb and
+    // when it began.
+    let line = |g: Grower| {
+        let name = snap
+            .apps
+            .iter()
+            .find(|a| a.exe.eq_ignore_ascii_case(&g.exe))
+            .map_or(g.name, |a| a.name.clone());
+        (
+            name,
+            format!("+{}", view::format_bytes(g.bytes)),
+            within(g.secs),
+        )
+    };
+    let mut growers = store.apps.growers(2).into_iter();
+    let first = growers.next();
+    // The runner-up, under More, only when it also passed the floor.
+    let (grew2_name, grew2_val, grew2_when) = growers.next().map(line).unwrap_or_default();
+    let (grew_name, grew_val, grew_when, grew_note) = match first {
         Some(g) => {
-            // The name the open panel already shows for that program.
-            let name = snap
-                .apps
-                .iter()
-                .find(|a| a.exe.eq_ignore_ascii_case(&g.exe))
-                .map_or(g.name, |a| a.name.clone());
-            (
-                name,
-                format!("+{}", view::format_bytes(g.bytes)),
-                within(g.secs),
-                String::new(),
-            )
+            let (name, val, when) = line(g);
+            (name, val, when, String::new())
         }
         None if covered < 120.0 => (
             String::new(),
@@ -440,6 +453,9 @@ pub fn memory(snap: &Snapshot, store: &Store, now: Instant, ask: MemoryAsk) -> M
         grew_val,
         grew_when,
         grew_note,
+        grew2_name,
+        grew2_val,
+        grew2_when,
         more_label: if ask.dense {
             "apps in RAM".to_owned()
         } else {
@@ -1631,6 +1647,37 @@ mod tests {
         small.apps.push(0.0, &total(1000));
         small.apps.push(60.0, &total(1150));
         assert_eq!(memory(&s2, &small, start, ASK).grew_val, "+150 MB");
+        // One grower: no runner-up line.
+        assert_eq!((c.grew2_name.as_str(), c.grew2_val.as_str()), ("", ""));
+        // A second program past the floor is the runner-up, under More.
+        let two = |a: u64, b: u64| {
+            vec![
+                AppTotal {
+                    exe: "chrome.exe".into(),
+                    name: "chrome".into(),
+                    mem_bytes: a << 20,
+                },
+                AppTotal {
+                    exe: "code.exe".into(),
+                    name: "Visual Studio Code".into(),
+                    mem_bytes: b << 20,
+                },
+            ]
+        };
+        let mut both = Store::new(start);
+        both.apps.push(0.0, &two(1000, 800));
+        both.apps.push(600.0, &two(2000, 1200));
+        let c = memory(&s2, &both, start, ASK);
+        assert_eq!(c.grew_name, "Google Chrome");
+        assert_eq!(
+            (
+                c.grew2_name.as_str(),
+                c.grew2_val.as_str(),
+                c.grew2_when.as_str()
+            ),
+            ("Visual Studio Code", "+400 MB", "in 10 min")
+        );
+        let c = memory(&s2, &small, start, ASK);
         assert_eq!(c.apps.len(), 1);
         assert_eq!(c.apps[0].value, "3.0 GB");
     }

@@ -847,6 +847,9 @@ impl Panel {
             grew_val: m.grew_val.into(),
             grew_when: m.grew_when.into(),
             grew_note: m.grew_note.into(),
+            grew2_name: m.grew2_name.into(),
+            grew2_val: m.grew2_val.into(),
+            grew2_when: m.grew2_when.into(),
             more_label: m.more_label.into(),
             counts: m.counts.into(),
         };

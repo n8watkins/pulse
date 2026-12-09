@@ -142,7 +142,7 @@ Where the figures come from, all without administrator rights:
 The Network tile (expanded) shows the same icon after its title for the connection in use: the connected adapter moving the most, Ethernet on a tie (`NetDetail::in_use`); with nothing connected it shows none.
 The icons are drawn for Pulse in `NetIcon` in `ui/panel.slint`; they are not taken from any icon set.
 
-The Memory card shows memory in use over the range (scaled to the RAM, with the low memory alert's level as a dashed line when the alert is on), a bar of in use, cache and free with their figures, the commit charge against its limit and what the compression store holds, the program whose memory grew the most in the last hour, and under More the top apps by memory and the process and thread counts.
+The Memory card shows memory in use over the range (scaled to the RAM, with the low memory alert's level as a dashed line when the alert is on), a bar of in use, cache and free with their figures, the commit charge against its limit and what the compression store holds, the program whose memory grew the most in the last hour, and under More the one that grew the second most (only when it also grew at least 100 MB), the top apps by memory and the process and thread counts.
 Its link, "Open Task Manager", starts Task Manager through the shell (Windows cannot open it on a chosen page; its own shortcut is Ctrl+Shift+Esc).
 Every figure is one Windows gives without administrator rights:
 

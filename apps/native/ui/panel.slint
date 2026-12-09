@@ -1836,6 +1836,9 @@ export struct MemCardData {
     grew-val: string,
     grew-when: string,
     grew-note: string,
+    grew2-name: string,
+    grew2-val: string,
+    grew2-when: string,
     more-label: string,
     counts: string,
 }
@@ -2783,6 +2786,18 @@ component MemoryCard inherits Rectangle {
                 }
 
                 if root.dense && root.d.note != "": Rectangle {
+                    height: 6px;
+                }
+
+                // The program that grew the second most, when it also
+                // passed the growth floor.
+                if root.d.grew2-name != "": GrowLine {
+                    name: root.d.grew2-name;
+                    val: root.d.grew2-val;
+                    when: root.d.grew2-when;
+                }
+
+                if root.d.grew2-name != "": Rectangle {
                     height: 6px;
                 }
 
