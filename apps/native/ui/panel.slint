@@ -86,6 +86,220 @@ component Ring inherits Rectangle {
     border-radius: root.radius;
 }
 
+// Tips: the small label that names an icon or shows a cut name in full. There
+// is one tip at a time, drawn by `TipLayer` over the whole panel (a tip is
+// never a window of its own), from what the `Tip` that shows it puts here.
+export global Tips {
+    // What the tip says, and the place (window px) of what it names.
+    in-out property <string> text;
+    in-out property <length> ax;
+    in-out property <length> ay;
+    in-out property <length> aw;
+    in-out property <length> ah;
+    in-out property <bool> shown: false;
+    // Counts the tips shown, so a `Tip` can tell whether the tip on show is
+    // still its own.
+    in-out property <int> serial: 0;
+    // The `PULSE_TIP` test hook: the key of the one tip to show at once,
+    // without a pointer (see "Build and measure" in the README).
+    in property <string> force: "";
+    // A click anywhere, a scroll, Esc and hiding the panel take the tip away.
+    public function hide() {
+        root.shown = false;
+    }
+}
+
+// Shows a tip for what it covers (give it the place and size of the element
+// it names; by default its parent's): after a short wait while `hover`, at
+// once on keyboard `focus` (or at once on hover for a cut name, `at-once`).
+// It takes no clicks and no focus: the element's own `TouchArea` and
+// `FocusScope` give it `hover`, `focused` and `pressed`. A press hides the
+// tip until the pointer has left. An empty `text` shows nothing. The element
+// sets its `accessible-description` to the same text.
+component Tip inherits Rectangle {
+    in property <string> text;
+    // The name the `PULSE_TIP` test hook knows it by.
+    in property <string> key;
+    in property <bool> hover;
+    in property <bool> focused;
+    in property <bool> pressed;
+    in property <bool> at-once: false;
+    property <int> mine: -1;
+    property <bool> is-shown: Tips.shown && Tips.serial == root.mine;
+    // After a press: quiet until the pointer leaves.
+    property <bool> calm: false;
+    property <bool> forced: Tips.force != "" && Tips.force == root.key && root.text != "";
+    property <length> px: self.absolute-position.x;
+    property <length> py: self.absolute-position.y;
+    function open() {
+        Tips.serial += 1;
+        root.mine = Tips.serial;
+        Tips.text = root.text;
+        Tips.ax = root.px;
+        Tips.ay = root.py;
+        Tips.aw = root.width;
+        Tips.ah = root.height;
+        Tips.shown = true;
+    }
+    function close() {
+        if (root.is-shown) {
+            Tips.shown = false;
+        }
+    }
+    init => {
+        if (root.forced) {
+            root.open();
+        }
+    }
+    changed forced => {
+        if (root.forced) {
+            root.open();
+        }
+    }
+    changed hover => {
+        if (!root.hover) {
+            root.calm = false;
+            if (!root.focused) {
+                root.close();
+            }
+        } else if (root.at-once && !root.calm && root.text != "") {
+            root.open();
+        }
+    }
+    changed focused => {
+        if (root.focused && root.text != "") {
+            root.open();
+        } else if (!root.focused) {
+            root.close();
+        }
+    }
+    changed pressed => {
+        if (root.pressed) {
+            root.calm = true;
+            root.close();
+        }
+    }
+    changed text => {
+        if (root.is-shown) {
+            if (root.text == "") {
+                root.close();
+            } else {
+                Tips.text = root.text;
+            }
+        }
+    }
+    // What it names moved (a card opening under it): the tip goes along.
+    changed px => {
+        if (root.is-shown) {
+            Tips.ax = root.px;
+        }
+    }
+    changed py => {
+        if (root.is-shown) {
+            Tips.ay = root.py;
+        }
+    }
+    Timer {
+        interval: 400ms;
+        running: root.hover && !root.at-once && !root.calm && !root.is-shown && root.text != "";
+        triggered => {
+            root.open();
+        }
+    }
+}
+
+// A one-line text that ends in an ellipsis when it does not fit, and then
+// shows the whole of it in a tip (at once, as round 11's cut names do). It
+// finds the pointer itself, unless the element it sits in already has the
+// pointer (`use-host`, with `host-hover` for this text's own place).
+component TipText inherits Rectangle {
+    in property <string> text;
+    in property <string> key;
+    in property <length> font-size: 12.5px;
+    in property <int> font-weight: 400;
+    in property <color> ink: Theme.ink;
+    in property <TextHorizontalAlignment> horizontal-alignment: left;
+    in property <bool> use-host: false;
+    in property <bool> host-hover: false;
+    in property <bool> host-pressed: false;
+    out property <bool> cut: t.preferred-width > root.width + 0.5px;
+    out property <length> text-width: t.preferred-width;
+    preferred-width: t.preferred-width;
+    preferred-height: t.preferred-height;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+    accessible-description: root.cut ? root.text : "";
+    t := Text {
+        width: root.width;
+        height: root.height;
+        text: root.text;
+        font-family: "Inter";
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        color: root.ink;
+        horizontal-alignment: root.horizontal-alignment;
+        vertical-alignment: center;
+        overflow: elide;
+        accessible-role: AccessibleRole.none;
+    }
+
+    own := TouchArea {
+        enabled: !root.use-host && root.cut;
+    }
+
+    Tip {
+        key: root.key;
+        text: root.cut ? root.text : "";
+        at-once: true;
+        hover: root.use-host ? root.host-hover : own.has-hover;
+        pressed: root.use-host ? root.host-pressed : own.pressed;
+    }
+}
+
+// The one tip on show, drawn over everything in the panel: centered over what
+// it names, 6 px above it (under it when there is no room above), and never
+// closer than 8 px to the panel's edges. At most 300 px wide; a longer text
+// wraps. Dark on a light panel and light on a dark one, as round 11.
+component TipLayer inherits Rectangle {
+    property <length> max-text: min(300px, root.width - 16px) - 18px;
+    property <length> tw: min(measure.preferred-width, root.max-text);
+    measure := Text {
+        visible: false;
+        text: Tips.text;
+        font-family: "Inter";
+        font-size: 12.5px;
+        font-weight: 500;
+    }
+
+    if Tips.shown && Tips.text != "": Rectangle {
+        property <length> w: root.tw + 18px;
+        property <length> h: max(17px, label.preferred-height) + 12px;
+        x: max(8px, min(Tips.ax + Tips.aw / 2 - self.w / 2, root.width - self.w - 8px));
+        y: Tips.ay - self.h - 6px < 8px ? min(Tips.ay + Tips.ah + 6px, root.height - self.h - 8px) : Tips.ay - self.h - 6px;
+        width: self.w;
+        height: self.h;
+        border-radius: 8px;
+        background: Theme.dark ? #f1f4f2 : #0d0f0e;
+        drop-shadow-offset-y: 4px;
+        drop-shadow-blur: 16px;
+        drop-shadow-color: #0000004d;
+        accessible-role: AccessibleRole.none;
+        label := Text {
+            x: 9px;
+            y: 6px;
+            width: root.tw;
+            height: parent.height - 12px;
+            text: Tips.text;
+            wrap: word-wrap;
+            font-family: "Inter";
+            font-size: 12.5px;
+            font-weight: 500;
+            color: Theme.dark ? #080a09 : #eef1ef;
+            vertical-alignment: center;
+        }
+    }
+}
+
 // Sizes that both views share with src/view.rs (`row_height` and the compact
 // and expanded heights). Kinds: 0 app, 1 group head, 2 sub item, 3 reading.
 global Metrics {
@@ -105,8 +319,11 @@ component IconBtn inherits Rectangle {
     // Drawn pressed in: the gear while Settings is open.
     in property <bool> active: false;
     in property <length> size: 34px;
-    // The accessible name (there is no tooltip).
+    // The accessible name, and the tip that names the button (also its
+    // accessible description); `tip-key` names the tip for `PULSE_TIP`.
     in property <string> label;
+    in property <string> tip;
+    in property <string> tip-key;
     callback clicked;
     width: root.size;
     height: root.size;
@@ -114,6 +331,7 @@ component IconBtn inherits Rectangle {
     background: (ta.has-hover || root.active) && root.on ? Theme.soft : transparent;
     accessible-role: button;
     accessible-label: root.label;
+    accessible-description: root.tip;
     accessible-action-default => {
         root.clicked();
     }
@@ -144,6 +362,14 @@ component IconBtn inherits Rectangle {
 
     Ring {
         active: fs.has-focus;
+    }
+
+    Tip {
+        key: root.tip-key;
+        text: root.on ? root.tip : "";
+        hover: ta.has-hover;
+        focused: fs.has-focus;
+        pressed: ta.pressed;
     }
 }
 
@@ -361,6 +587,10 @@ component Scroll inherits Rectangle {
     in property <bool> show-thumb: true;
     // How far the content is scrolled down (0 at the top).
     out property <length> offset: -fl.content-y;
+    // A tip stays with what it names: scrolling takes it away.
+    changed offset => {
+        Tips.hide();
+    }
     // An area made with `stick-end` already set (the Settings sheet, made
     // when it opens) has no change to react to: start at the end.
     init => {
@@ -741,6 +971,93 @@ component MiniTile inherits Rectangle {
     }
 }
 
+// How a network adapter connects, drawn for Pulse (not taken from any icon
+// set): Ethernet is a small monitor with a plug; Wi-Fi is a fan whose lit
+// arcs (`bars`, 0 to 3) show the signal, the others faint. The strokes are
+// the 24 px drawing's 1.9 and 2.1 at the icon's size; the Path is widened by
+// its stroke so the drawing keeps its size (Slint fits it inside the stroke).
+component NetIcon inherits Rectangle {
+    in property <bool> wifi;
+    in property <int> bars;
+    in property <color> ink: Theme.mute;
+    in property <length> size: 14px;
+    property <length> sw: root.size * (root.wifi ? 2.1 : 1.9) / 24;
+    property <color> dim: root.ink.with-alpha(0.42);
+    width: root.size;
+    height: root.size;
+    accessible-role: AccessibleRole.none;
+    if !root.wifi: Path {
+        x: -root.sw / 2;
+        y: -root.sw / 2;
+        width: root.size + root.sw;
+        height: root.size + root.sw;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M4 3.5 H15 A1.5 1.5 0 0 1 16.5 5 V12.5 A1.5 1.5 0 0 1 15 14 H4 A1.5 1.5 0 0 1 2.5 12.5 V5 A1.5 1.5 0 0 1 4 3.5 Z M6.5 19 H12.5 M9.5 14 V19 M16.5 13.5 H20.5 A1 1 0 0 1 21.5 14.5 V17.5 A1 1 0 0 1 20.5 18.5 H16.5 A1 1 0 0 1 15.5 17.5 V14.5 A1 1 0 0 1 16.5 13.5 Z M17.5 18.5 V21 M19.5 18.5 V21 M18.5 13.5 V11.5";
+        stroke: root.ink;
+        stroke-width: root.sw;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+    if root.wifi: Path {
+        x: -root.sw / 2;
+        y: -root.sw / 2;
+        width: root.size + root.sw;
+        height: root.size + root.sw;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M10.6 19 A1.4 1.4 0 1 0 13.4 19 A1.4 1.4 0 1 0 10.6 19 Z";
+        fill: root.bars > 0 ? root.ink : root.dim;
+    }
+    for r[i] in [4.5, 9, 13.5]: Path {
+        visible: root.wifi;
+        x: -root.sw / 2;
+        y: -root.sw / 2;
+        width: root.size + root.sw;
+        height: root.size + root.sw;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M" + (12 - r * 0.707) + " " + (19 - r * 0.707) + " A" + r + " " + r + " 0 0 1 " + (12 + r * 0.707) + " " + (19 - r * 0.707);
+        stroke: root.bars > i ? root.ink : root.dim;
+        stroke-width: root.sw;
+        stroke-line-cap: round;
+    }
+}
+
+// One key of the shortcut in the footer, as round 11's `kbd`: a soft cap with
+// a 1 px edge, 2 px at the bottom.
+component KeyCap inherits Rectangle {
+    in property <string> text;
+    width: max(20px, t.preferred-width + 12px);
+    height: 20px;
+    y: 3.5px;
+    border-radius: 5px;
+    background: Theme.track-off;
+    Rectangle {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 3px;
+        border-radius: 4px;
+        background: Theme.soft;
+        t := Text {
+            text: root.text;
+            font-family: "Inter";
+            font-size: 11.5px;
+            font-weight: 600;
+            color: Theme.ink;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}
+
 // Expanded view: the bottom tiles (Graphics, Drive, Network), 114 x 83 when
 // three share the row (wider when fewer do).
 component Tile inherits Rectangle {
@@ -762,6 +1079,13 @@ component Tile inherits Rectangle {
     in property <bool> open: false;
     // The button's accessible name.
     in property <string> label;
+    // An icon after the title (the Network tile's: how the PC is connected,
+    // 0 none, 1 Ethernet, 2 Wi-Fi with `icon-bars` lit), which names itself
+    // in a tip (`icon-label`, "Wi-Fi, strong signal").
+    in property <int> icon: 0;
+    in property <int> icon-bars: 0;
+    in property <string> icon-label;
+    in property <string> icon-key;
     callback clicked;
     property <bool> button: root.tappable;
     height: 83px;
@@ -811,10 +1135,10 @@ component Tile inherits Rectangle {
         background: root.accent;
     }
 
-    Text {
+    kt := Text {
         x: 23px;
         y: 7px;
-        width: parent.width - 18px - (14px);
+        width: parent.width - 18px - (14px) - (root.icon != 0 ? 19px : 0px);
         height: 19px;
         text: root.k;
         font-family: "Inter";
@@ -823,6 +1147,27 @@ component Tile inherits Rectangle {
         color: Theme.mute;
         vertical-alignment: center;
         overflow: elide;
+    }
+
+    if root.icon != 0: ic := NetIcon {
+        x: kt.x + min(kt.preferred-width, kt.width) + 5px;
+        y: kt.y + 2.5px;
+        wifi: root.icon == 2;
+        bars: root.icon-bars;
+        accessible-role: AccessibleRole.image;
+        accessible-label: root.icon-label;
+        accessible-description: root.icon-label;
+        // A tile that is no button finds the pointer here itself.
+        own := TouchArea {
+            enabled: !root.button;
+        }
+
+        Tip {
+            key: root.icon-key;
+            text: root.icon-label;
+            hover: root.button ? (ta.has-hover && ta.mouse-x >= parent.x - 2px && ta.mouse-x <= parent.x + parent.width + 2px && ta.mouse-y >= parent.y - 2px && ta.mouse-y <= parent.y + parent.height + 2px) : own.has-hover;
+            pressed: root.button ? ta.pressed : own.pressed;
+        }
     }
 
     big := Text {
@@ -1083,6 +1428,11 @@ component AppRow inherits Rectangle {
     // A group head with sub items: chevron, summary when closed, the toggle.
     property <bool> foldable: root.item.kind == 1 && root.item.fold != 0;
     property <bool> is-open: root.item.fold == 2;
+    // The row's button has the pointer over a part of it (row px): a cut
+    // name on a row that opens shows its tip from the row's own pointer.
+    pure function over(x: length, y: length, w: length, h: length) -> bool {
+        return ta.has-hover && ta.mouse-x >= x && ta.mouse-x < x + w && ta.mouse-y >= y && ta.mouse-y < y + h;
+    }
     height: Metrics.row-h(root.item.kind, root.compact);
 
     // Before the first scan of the apps has finished.
@@ -1118,20 +1468,20 @@ component AppRow inherits Rectangle {
             img: 22px;
         }
 
-        nm := Text {
+        nm := TipText {
             x: 36px;
             y: 5px;
             width: root.foldable
-                ? min(self.preferred-width, root.width - 36px - 2px - val.preferred-width - 10px - 28px)
+                ? min(self.text-width, root.width - 36px - 2px - val.preferred-width - 10px - 28px)
                 : root.width - 36px - 2px - val.preferred-width - 10px;
             height: 20px;
             text: root.item.name;
-            font-family: "Inter";
+            key: "name-" + root.item.name;
             font-size: 13.5px;
             font-weight: 500;
-            color: Theme.ink;
-            vertical-alignment: center;
-            overflow: elide;
+            use-host: root.foldable;
+            host-hover: root.over(self.x, self.y, self.width, self.height);
+            host-pressed: ta.pressed;
         }
 
         if root.foldable: FoldChevron {
@@ -1206,18 +1556,15 @@ component AppRow inherits Rectangle {
             img: 18px;
         }
 
-        Text {
+        TipText {
             x: 30px;
             y: 5px;
             width: root.width - 2px - 54px - 8px - 56px - 8px - 30px;
             height: 19px;
             text: root.item.name;
-            font-family: "Inter";
+            key: "name-" + root.item.name;
             font-size: 13px;
             font-weight: 500;
-            color: Theme.ink;
-            vertical-alignment: center;
-            overflow: elide;
         }
 
         Rectangle {
@@ -1394,13 +1741,10 @@ component AppRow inherits Rectangle {
                         : (Theme.dark ? #5d6662 : #9aa39f);
                 }
             }
-            Text {
+            TipText {
                 text: root.item.name;
-                font-family: "Inter";
+                key: "name-" + root.item.name;
                 font-size: 12.5px;
-                color: Theme.ink;
-                vertical-alignment: center;
-                overflow: elide;
                 min-width: 0px;
             }
             if root.item.age != "": Rectangle {
@@ -1913,7 +2257,6 @@ export struct DrivesCardData {
     speed-note: string,
     count: string,
     stars: bool,
-    more-label: string,
 }
 
 // One drive of the Drives card (`detail::DriveRow`). `health`: 0 no line
@@ -1931,11 +2274,11 @@ export struct DriveItem {
     life: string,
     temp: string,
     status: string,
-    detail: string,
-    size: string,
     said: string,
-    // Where the line starts in the list, px from its top.
-    top: float,
+    // The tips of the line (what the drive is, its size, speeds and health)
+    // and of its health line (what the drive reports); empty for none.
+    tip: string,
+    health-tip: string,
 }
 
 // The Network card's figures, from `detail::NetworkCard` in src/detail.rs
@@ -1962,6 +2305,9 @@ export struct NetAdapterItem {
     down: string,
     up: string,
     label: string,
+    // "Wi-Fi: Intel Wi-Fi 6E AX211 · strong signal", the line's tip in the
+    // full card; empty without a model.
+    tip: string,
 }
 
 // The time range: 3 min, 1 hour, 24 hours (0 to 2).
@@ -2084,12 +2430,12 @@ component CardLink inherits Rectangle {
 }
 
 // A link into Windows as an icon (a card with two links shows them so); it
-// names itself in a tip (`CardTip`) while pointed at or focused (`active`).
+// names itself in a tip while pointed at or focused.
 component CardIconLink inherits Rectangle {
     in property <image> icon;
     in property <string> label;
     in property <string> hint;
-    out property <bool> active: ta.has-hover || fs.has-focus;
+    in property <string> tip-key;
     callback clicked;
     width: 28px;
     height: 24px;
@@ -2130,30 +2476,19 @@ component CardIconLink inherits Rectangle {
         active: fs.has-focus;
         radius: 6px;
     }
-}
 
-// The name of the icon link pointed at, in a small dark label under it.
-component CardTip inherits Rectangle {
-    in property <string> text;
-    width: t.preferred-width + 14px;
-    height: 22px;
-    border-radius: 5px;
-    background: Theme.ink;
-    visible: root.text != "";
-    t := Text {
-        x: 7px;
-        text: root.text;
-        font-family: "Inter";
-        font-size: 12px;
-        font-weight: 500;
-        color: Theme.bg;
-        vertical-alignment: center;
+    Tip {
+        key: root.tip-key;
+        text: root.label;
+        hover: ta.has-hover;
+        focused: fs.has-focus;
+        pressed: ta.pressed;
     }
 }
 
 // The first row of every card: the time range at the left, the link at the
-// right; or two links as icons (`icon1`, `icon2` named `name1`, `name2`),
-// whose name is `tip` while one is pointed at.
+// right; or two links as icons (`icon1`, `icon2` named `name1`, `name2` in
+// their tips, which `key1` and `key2` name for `PULSE_TIP`).
 component CardHead inherits Rectangle {
     in property <int> range;
     in property <bool> dense;
@@ -2164,7 +2499,8 @@ component CardHead inherits Rectangle {
     in property <string> name1;
     in property <string> name2;
     in property <string> hint2;
-    out property <string> tip: root.name1 != "" && i1.active ? root.name1 : (root.name2 != "" && i2.active ? root.name2 : "");
+    in property <string> key1;
+    in property <string> key2;
     callback range-picked(int);
     callback link-clicked;
     callback link2-clicked;
@@ -2175,6 +2511,7 @@ component CardHead inherits Rectangle {
         visible: root.name1 != "";
         icon: root.icon1;
         label: root.name1;
+        tip-key: root.key1;
         clicked => {
             root.link-clicked();
         }
@@ -2187,6 +2524,7 @@ component CardHead inherits Rectangle {
         icon: root.icon2;
         label: root.name2;
         hint: root.hint2;
+        tip-key: root.key2;
         clicked => {
             root.link2-clicked();
         }
@@ -2572,16 +2910,13 @@ component CardTable inherits VerticalLayout {
             item: item;
         }
 
-        Text {
+        TipText {
             x: 26px;
             width: parent.width - 26px - 66px;
             height: parent.height;
             text: item.name;
-            font-family: "Inter";
+            key: "name-" + item.name;
             font-size: 12.5px;
-            color: Theme.ink;
-            vertical-alignment: center;
-            overflow: elide;
         }
 
         Text {
@@ -3061,6 +3396,8 @@ component GraphicsCard inherits Rectangle {
                 icon2: @image-url("task-manager.svg");
                 name2: "Open Task Manager";
                 hint2: "Windows' own shortcut is Ctrl+Shift+Esc";
+                key1: "graphics-settings";
+                key2: "graphics-task-manager";
                 range-picked(i) => {
                     root.range-picked(i);
                 }
@@ -3173,14 +3510,12 @@ component GraphicsCard inherits Rectangle {
                 for r in root.rows: HorizontalLayout {
                     height: 24px;
                     spacing: 6px;
-                    Text {
+                    TipText {
                         horizontal-stretch: 1;
+                        min-width: 0px;
                         text: r.name;
-                        font-family: "Inter";
+                        key: "name-" + r.name;
                         font-size: 12.5px;
-                        color: Theme.ink;
-                        vertical-alignment: center;
-                        overflow: elide;
                     }
 
                     Text {
@@ -3343,12 +3678,6 @@ component GraphicsCard inherits Rectangle {
                 }
             }
         }
-
-        CardTip {
-            x: frame.width - 6px - self.width;
-            y: body.padding-top + head.height + 2px;
-            text: head.tip;
-        }
     }
 }
 
@@ -3364,10 +3693,13 @@ component DriveStar inherits Rectangle {
     background: ta.has-hover ? Theme.bg.with-alpha(0.5) : transparent;
     accessible-role: AccessibleRole.button;
     accessible-label: root.on ? root.name + " is on the Drive tile. Back to Automatic" : "Show " + root.name + " on the Drive tile";
+    accessible-description: root.tip;
     accessible-checked: root.on;
     accessible-action-default => {
         root.clicked();
     }
+    // Round 11's words for a star.
+    property <string> tip: root.on ? "Shown on the tile. Click to stop" : "Show on the tile";
     Image {
         width: 14px;
         height: 14px;
@@ -3395,74 +3727,50 @@ component DriveStar inherits Rectangle {
         active: fs.has-focus;
         radius: 5px;
     }
+
+    Tip {
+        key: "star-" + root.name;
+        text: root.tip;
+        hover: ta.has-hover;
+        focused: fs.has-focus;
+        pressed: ta.pressed;
+    }
 }
 
 // The Drives card: read and write speed of one drive over the range, then
 // one line per drive (letter, label, a used bar and free space) with a health
 // line under each NVMe drive; past five lines the list scrolls inside the
 // card. A drive's line is a button that charts it; its star, a separate
-// button beside it, puts it on the Drive tile.
+// button beside it, puts it on the Drive tile. Pointing at a line shows the
+// drive's kind, model, size, speeds and health in a tip, and pointing at a
+// health line what the drive reports (round 11: no More row).
 component DrivesCard inherits Rectangle {
     in property <DrivesCardData> d;
     in property <[DriveItem]> drives;
     in property <bool> dense;
     in property <int> range;
-    in property <bool> more-open;
     // The list's most height before it scrolls: its first five lines.
     in property <length> list-max;
     callback range-picked(int);
     // 0 This PC, 1 Disks and volumes.
     callback link-clicked(int);
-    callback more-toggled;
     // A drive's line (charts it) or its star (puts it on the tile).
     callback drive-picked(int);
     callback star-clicked(int);
     // As in `MemoryCard`, from the card's own top: a card from the bottom
-    // row has no joiner of its own (the panel draws it under the card). The
-    // row above More is the last line of the list.
+    // row has no joiner of its own (the panel draws it under the card).
     // Room the panel gives beyond the card's own height (`low-extra`): the
     // chart grows into all of it (a capped chart left a blank band under the
     // last row when the card takes the whole room).
     in property <length> extra-h: 0px;
-    // The card's own height, without `extra-h`.
+    // The card's own height, without `extra-h`. No More row: `more-top` and
+    // `prev-top` are that height, so More's reveal is never asked of it.
     out property <length> full-h: body.preferred-height;
-    out property <length> more-top: more-row.y;
-    out property <length> prev-top: list.y + max(0px, list.height - root.last-h);
+    out property <length> more-top: root.full-h;
+    out property <length> prev-top: root.full-h;
     out property <length> pad: root.dense ? 8px : 10px;
     property <length> row-h: 25px;
     property <length> health-h: 16px;
-    property <length> last-h: root.drives.length == 0 ? 0px : (root.drives[root.drives.length - 1].health != 0 ? root.row-h + root.health-h : root.row-h);
-    // The top of the last whole row at or before `limit` (px from the card's
-    // own top), where More's reveal stops (`row-stop` in `PanelWindow`).
-    // Rows: each line under More, the More row, the list's first five lines
-    // (the rest scroll inside the list), the list's heading; else the top.
-    public pure function row-stop(limit: length) -> length {
-        if (root.more-open && root.drives.length > 0 && limit >= more-row.y + more-row.height + 6px) {
-            return more-row.y + more-row.height + 6px + min(floor((limit - more-row.y - more-row.height - 6px) / 22px), root.drives.length - 1) * 22px;
-        }
-        if (limit >= more-row.y) {
-            return more-row.y;
-        }
-        if (root.drives.length > 4 && root.drives[4].top * 1px < list.height && limit >= list.y + root.drives[4].top * 1px) {
-            return list.y + root.drives[4].top * 1px;
-        }
-        if (root.drives.length > 3 && root.drives[3].top * 1px < list.height && limit >= list.y + root.drives[3].top * 1px) {
-            return list.y + root.drives[3].top * 1px;
-        }
-        if (root.drives.length > 2 && root.drives[2].top * 1px < list.height && limit >= list.y + root.drives[2].top * 1px) {
-            return list.y + root.drives[2].top * 1px;
-        }
-        if (root.drives.length > 1 && limit >= list.y + root.drives[1].top * 1px) {
-            return list.y + root.drives[1].top * 1px;
-        }
-        if (limit >= list.y) {
-            return list.y;
-        }
-        if (limit >= list.y - 20px) {
-            return list.y - 20px;
-        }
-        return 0px;
-    }
     // The columns: star, letter, label, used bar, free (no star with one drive).
     property <length> id-x: root.d.stars ? 25px : 0px;
     property <length> name-x: root.id-x + 25px;
@@ -3496,6 +3804,8 @@ component DrivesCard inherits Rectangle {
                 icon2: @image-url("hard-drive.svg");
                 name2: "Disks & volumes";
                 hint2: "The Disks & volumes page of Settings";
+                key1: "this-pc";
+                key2: "disks";
                 range-picked(i) => {
                     root.range-picked(i);
                 }
@@ -3813,7 +4123,7 @@ component DrivesCard inherits Rectangle {
                             accessible-role: AccessibleRole.button;
                             accessible-label: drive.said;
                             accessible-checked: drive.charted;
-                            accessible-description: drive.charted ? "In the chart" : "Show in the chart";
+                            accessible-description: drive.tip;
                             accessible-action-default => {
                                 root.drive-picked(i);
                             }
@@ -3831,15 +4141,51 @@ component DrivesCard inherits Rectangle {
                                 active: pick-fs.has-focus;
                                 radius: 6px;
                             }
+
+                            // Tabbed to: the line's tip.
+                            Tip {
+                                x: 0;
+                                y: 0;
+                                height: root.row-h;
+                                text: drive.tip;
+                                focused: pick-fs.has-focus;
+                            }
                         }
 
+                        // With one drive the line is no button, but it still
+                        // finds the pointer for its tips.
                         pick-ta := TouchArea {
                             x: root.id-x - 3px;
                             width: parent.row-w - self.x;
-                            enabled: root.d.stars;
                             clicked => {
-                                root.drive-picked(i);
+                                if (root.d.stars) {
+                                    root.drive-picked(i);
+                                }
                             }
+                        }
+
+                        // Pointing at the line: what the drive is; at its
+                        // health line: what the drive reports.
+                        Tip {
+                            x: pick-ta.x;
+                            y: 0;
+                            width: pick-ta.width;
+                            height: root.row-h;
+                            key: "drive-" + drive.name;
+                            text: drive.tip;
+                            hover: pick-ta.has-hover && pick-ta.mouse-y < root.row-h - 3px;
+                            pressed: pick-ta.pressed;
+                        }
+
+                        Tip {
+                            x: root.name-x;
+                            y: root.row-h - 3px;
+                            width: parent.row-w - self.x - 4px;
+                            height: root.health-h;
+                            key: "health-" + drive.name;
+                            text: drive.health-tip;
+                            hover: pick-ta.has-hover && pick-ta.mouse-y >= root.row-h - 3px;
+                            pressed: pick-ta.pressed;
                         }
 
                         if root.d.stars: DriveStar {
@@ -3856,150 +4202,31 @@ component DrivesCard inherits Rectangle {
                         if !root.d.stars: Rectangle {
                             accessible-role: AccessibleRole.text;
                             accessible-label: drive.said;
+                            accessible-description: drive.tip;
                         }
                     }
                 }
             }
-
-            Rectangle {
-                height: 6px;
-            }
-
-            more-row := MoreRow {
-                open: root.more-open;
-                label: root.d.more-label;
-                toggled => {
-                    root.more-toggled();
-                }
-            }
-
-            // Under More: what each drive is, and its size.
-            if root.more-open: VerticalLayout {
-                alignment: start;
-                vertical-stretch: 0;
-                Rectangle {
-                    height: 6px;
-                }
-
-                for drive in root.drives: Rectangle {
-                    height: 22px;
-                    Text {
-                        x: 0;
-                        width: 25px;
-                        height: parent.height;
-                        text: drive.name;
-                        font-family: "Inter";
-                        font-size: 12.5px;
-                        font-weight: 600;
-                        color: Theme.ink;
-                        vertical-alignment: center;
-                    }
-
-                    Text {
-                        x: 25px;
-                        width: max(0px, parent.width - self.x - size-t.width - 8px);
-                        height: parent.height;
-                        text: drive.detail;
-                        font-family: "Inter";
-                        font-size: 12.5px;
-                        color: Theme.ink;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-
-                    size-t := Text {
-                        x: parent.width - self.width;
-                        width: self.preferred-width;
-                        height: parent.height;
-                        text: drive.size;
-                        font-family: "Inter";
-                        font-size: 12.5px;
-                        color: Theme.mute;
-                        vertical-alignment: center;
-                    }
-                }
-            }
-        }
-
-        CardTip {
-            x: frame.width - 6px - self.width;
-            y: body.padding-top + head.height + 2px;
-            text: head.tip;
         }
     }
 }
 
-// How a network adapter connects, drawn for Pulse (not taken from any icon
-// set): Ethernet is a small monitor with a plug; Wi-Fi is a fan whose lit
-// arcs (`bars`, 0 to 3) show the signal, the others faint. The strokes are
-// the 24 px drawing's 1.9 and 2.1 at the icon's size; the Path is widened by
-// its stroke so the drawing keeps its size (Slint fits it inside the stroke).
-component NetIcon inherits Rectangle {
-    in property <bool> wifi;
-    in property <int> bars;
-    in property <color> ink: Theme.mute;
-    in property <length> size: 14px;
-    property <length> sw: root.size * (root.wifi ? 2.1 : 1.9) / 24;
-    property <color> dim: root.ink.with-alpha(0.42);
-    width: root.size;
-    height: root.size;
-    accessible-role: AccessibleRole.none;
-    if !root.wifi: Path {
-        x: -root.sw / 2;
-        y: -root.sw / 2;
-        width: root.size + root.sw;
-        height: root.size + root.sw;
-        viewbox-x: 0;
-        viewbox-y: 0;
-        viewbox-width: 24;
-        viewbox-height: 24;
-        commands: "M4 3.5 H15 A1.5 1.5 0 0 1 16.5 5 V12.5 A1.5 1.5 0 0 1 15 14 H4 A1.5 1.5 0 0 1 2.5 12.5 V5 A1.5 1.5 0 0 1 4 3.5 Z M6.5 19 H12.5 M9.5 14 V19 M16.5 13.5 H20.5 A1 1 0 0 1 21.5 14.5 V17.5 A1 1 0 0 1 20.5 18.5 H16.5 A1 1 0 0 1 15.5 17.5 V14.5 A1 1 0 0 1 16.5 13.5 Z M17.5 18.5 V21 M19.5 18.5 V21 M18.5 13.5 V11.5";
-        stroke: root.ink;
-        stroke-width: root.sw;
-        stroke-line-cap: round;
-        stroke-line-join: round;
-    }
-    if root.wifi: Path {
-        x: -root.sw / 2;
-        y: -root.sw / 2;
-        width: root.size + root.sw;
-        height: root.size + root.sw;
-        viewbox-x: 0;
-        viewbox-y: 0;
-        viewbox-width: 24;
-        viewbox-height: 24;
-        commands: "M10.6 19 A1.4 1.4 0 1 0 13.4 19 A1.4 1.4 0 1 0 10.6 19 Z";
-        fill: root.bars > 0 ? root.ink : root.dim;
-    }
-    for r[i] in [4.5, 9, 13.5]: Path {
-        visible: root.wifi;
-        x: -root.sw / 2;
-        y: -root.sw / 2;
-        width: root.size + root.sw;
-        height: root.size + root.sw;
-        viewbox-x: 0;
-        viewbox-y: 0;
-        viewbox-width: 24;
-        viewbox-height: 24;
-        commands: "M" + (12 - r * 0.707) + " " + (19 - r * 0.707) + " A" + r + " " + r + " 0 0 1 " + (12 + r * 0.707) + " " + (19 - r * 0.707);
-        stroke: root.bars > i ? root.ink : root.dim;
-        stroke-width: root.sw;
-        stroke-line-cap: round;
-    }
-}
-
-// One adapter in the Network card: its icon, its name and at the right what
-// it moves now, or "Not connected"; in the full card a second, muted line
-// under the name says the signal (Wi-Fi) and the model, like a drive's
-// health line in the Drives card.
+// One adapter in the Network card, on one line (round 11): its icon, its name,
+// then in the full card its model (and the Wi-Fi signal, or "not connected")
+// cut with an ellipsis, and at the right what it moves now. Pointing at the
+// name shows the whole of it in a tip.
 component AdapterLine inherits Rectangle {
     in property <NetAdapterItem> item;
     in property <bool> show-model;
+    in property <string> tip-key;
     property <length> line-h: 19px;
-    property <bool> two: root.show-model && root.item.model != "";
-    height: root.two ? root.line-h + 16px : root.line-h;
+    property <bool> with-model: root.show-model && root.item.model != "";
+    property <bool> cut: name-t.preferred-width > name-t.width + 0.5px || (root.with-model && model-t.preferred-width > model-t.width + 0.5px);
+    property <string> tip: root.show-model && root.item.tip != "" ? root.item.tip : (root.cut ? root.item.name : "");
+    height: root.line-h;
     accessible-role: AccessibleRole.text;
     accessible-label: root.item.label;
+    accessible-description: root.tip;
     NetIcon {
         x: 0;
         y: (root.line-h - self.height) / 2;
@@ -4008,21 +4235,23 @@ component AdapterLine inherits Rectangle {
         ink: root.item.connected || root.item.wifi ? Theme.mute : Theme.mute.with-alpha(0.42);
     }
 
-    // The right part: "↓ 1.6 MB/s ↑ 190 KB/s" or "Not connected".
+    // The right part: "↓ 1.6 MB/s ↑ 190 KB/s" (zero for an adapter that is
+    // not connected, as round 11).
     speeds := HorizontalLayout {
         x: root.width - self.width;
         y: 0;
         width: self.preferred-width;
         height: root.line-h;
         spacing: 3px;
-        if root.item.connected: Text {
+        Text {
             text: "\u{2193}";
             font-family: "Inter";
             font-size: 12.5px;
             color: Theme.mute;
             vertical-alignment: center;
         }
-        if root.item.connected: Text {
+
+        Text {
             text: root.item.down;
             font-family: "Inter";
             font-size: 12.5px;
@@ -4030,17 +4259,20 @@ component AdapterLine inherits Rectangle {
             color: Theme.ink;
             vertical-alignment: center;
         }
-        if root.item.connected: Rectangle {
+
+        Rectangle {
             width: 3px;
         }
-        if root.item.connected: Text {
+
+        Text {
             text: "\u{2191}";
             font-family: "Inter";
             font-size: 12.5px;
             color: Theme.mute;
             vertical-alignment: center;
         }
-        if root.item.connected: Text {
+
+        Text {
             text: root.item.up;
             font-family: "Inter";
             font-size: 12.5px;
@@ -4048,15 +4280,9 @@ component AdapterLine inherits Rectangle {
             color: Theme.ink;
             vertical-alignment: center;
         }
-        if !root.item.connected: Text {
-            text: "Not connected";
-            font-family: "Inter";
-            font-size: 12.5px;
-            color: Theme.mute;
-            vertical-alignment: center;
-        }
     }
 
+    // The name keeps its width; the model after it is what gets cut.
     property <length> avail: max(0px, speeds.x - 8px - name-t.x);
     name-t := Text {
         x: 20px;
@@ -4066,23 +4292,38 @@ component AdapterLine inherits Rectangle {
         text: root.item.name;
         font-family: "Inter";
         font-size: 12.5px;
-        color: Theme.ink;
+        color: Theme.mute;
         vertical-alignment: center;
         overflow: elide;
     }
 
-    // The signal words (Wi-Fi with a signal) and the model, under the name.
-    if root.two: Text {
-        x: name-t.x;
-        y: root.line-h - 1px;
-        width: root.width - self.x;
-        height: 16px;
+    model-t := Text {
+        x: name-t.x + name-t.width + 8px;
+        y: 0;
+        width: max(0px, speeds.x - 8px - self.x);
+        height: root.line-h;
+        visible: root.with-model && self.width > 0px;
         text: root.item.model;
         font-family: "Inter";
         font-size: 12px;
         color: Theme.mute;
         vertical-alignment: center;
         overflow: elide;
+    }
+
+    ta := TouchArea {
+        x: 0;
+        width: max(0px, speeds.x - 8px);
+        enabled: root.tip != "";
+    }
+
+    Tip {
+        x: 0;
+        width: ta.width;
+        key: root.tip-key;
+        text: root.tip;
+        hover: ta.has-hover;
+        pressed: ta.pressed;
     }
 }
 
@@ -4212,10 +4453,11 @@ component NetworkCard inherits Rectangle {
             }
 
             for a[i] in root.adapters: VerticalLayout {
-                padding-top: i == 0 ? 0px : (root.dense ? 6px : 8px);
+                padding-top: i == 0 ? 0px : 6px;
                 AdapterLine {
                     item: a;
                     show-model: !root.dense;
+                    tip-key: "adapter-" + a.name;
                 }
             }
 
@@ -4325,11 +4567,14 @@ export component PanelWindow inherits Window {
     in property <string> bat-sub: "";
     in property <float> bat-frac;
     in property <bool> bat-low: false;
-    // Footer: the shortcut's key cap (empty when off), the words after it, and the age.
-    in property <string> cap: "";
+    // Footer: the shortcut's keys as caps (none when it is off), the words
+    // after them, the tip that names the shortcut ("Press Alt, Shift and P
+    // together, ...") and the whole of it in words for assistive technology;
+    // and the age of the reading.
+    in property <[string]> keys;
     in property <string> foot: "";
-    // Used instead of `foot` when a long key cap leaves it no room.
-    in property <string> foot-short: "";
+    in property <string> keys-tip: "";
+    in property <string> keys-said: "";
     in property <string> ago: "";
     // The compact view: half-width tiles, one-line rows, one footer row of figures.
     in property <bool> compact: false;
@@ -4505,7 +4750,7 @@ export component PanelWindow inherits Window {
     property <length> drive-low-full: root.card == 4 ? drv.full-h : 0px;
     property <length> drive-low-more-top: root.card == 4 ? drv.more-top : 0px;
     property <length> drive-low-prev-top: root.card == 4 ? drv.prev-top : 0px;
-    property <length> drive-low-row-stop: root.card == 4 ? drv.row-stop(root.low-need) : -1px;
+    property <length> drive-low-row-stop: -1px;
 
     // Network (5), as Graphics.
     property <length> net-low-full: root.card == 5 ? net.full-h : 0px;
@@ -4566,7 +4811,7 @@ export component PanelWindow inherits Window {
     // the battery strip sits under it. Sizes as in `Bottom` in src/view.rs.
     property <int> tile-n: (root.show-gpu ? 1 : 0) + (root.show-drive ? 1 : 0) + (root.show-net ? 1 : 0);
     property <length> tile-w: root.tile-n == 0 ? 0px : (358px - (root.tile-n - 1) * 8px) / root.tile-n;
-    property <length> block-h: (root.tile-n > 0 ? 83px : 0px) + (root.show-bat ? 50px : 0px) + (root.tile-n > 0 && root.show-bat ? 9px : 0px);
+    property <length> block-h: (root.tile-n > 0 ? 83px : 0px) + (root.show-bat ? 32px : 0px) + (root.tile-n > 0 && root.show-bat ? 9px : 0px);
     // Lines in the compact footer: the figures, then the battery; 0 is no row.
     property <int> foot-lines: (root.tile-n > 0 ? 1 : 0) + (root.show-bat ? 1 : 0);
     property <length> foot-y: root.compact ? root.height - (root.foot-lines == 0 ? 1px : (root.foot-lines == 1 ? 33px : 52px)) : root.height - 35px;
@@ -4610,6 +4855,8 @@ export component PanelWindow inherits Window {
         size: root.ib;
         source: root.compact ? @image-url("view-expanded.svg") : @image-url("view-compact.svg");
         label: root.compact ? "Switch to the expanded view" : "Switch to the compact view";
+        tip: root.compact ? "Expanded view" : "Compact view";
+        tip-key: "view";
         on: !root.settings-open;
         clicked => {
             root.view-toggled();
@@ -4622,6 +4869,8 @@ export component PanelWindow inherits Window {
         size: root.ib;
         source: @image-url("settings.svg");
         label: root.update-state == 1 ? "Settings, an update is available" : "Settings";
+        tip: "Settings";
+        tip-key: "settings";
         on: !root.settings-open;
         clicked => {
             root.settings-shown();
@@ -4644,6 +4893,8 @@ export component PanelWindow inherits Window {
         size: root.ib;
         source: @image-url("close.svg");
         label: "Hide the panel";
+        tip: "Hide Pulse";
+        tip-key: "hide";
         on: !root.settings-open;
         clicked => {
             root.close-clicked();
@@ -4934,40 +5185,28 @@ export component PanelWindow inherits Window {
         tappable: root.cards-tappable;
         open: root.card == 5;
         label: "Network details";
+        // How the PC is connected, after the title.
+        icon: root.net-icon;
+        icon-bars: root.net-icon-bars;
+        icon-label: root.net-icon-label;
+        icon-key: "net-icon";
         clicked => {
             root.card-toggled(5);
         }
     }
 
-    // How the PC is connected, after the Network tile's title (as `Tile`
-    // draws it: x 23, 19 px tall at y 7, Inter 13 medium).
-    net-k := Text {
-        visible: false;
-        text: "Network";
-        font-family: "Inter";
-        font-size: 13px;
-        font-weight: 500;
-    }
-
-    if !root.compact && root.show-net && root.net-icon != 0: NetIcon {
-        x: root.net-tile-x + 23px + net-k.preferred-width + 5px;
-        y: root.tiles-y + 7px + 2.5px;
-        wifi: root.net-icon == 2;
-        bars: root.net-icon-bars;
-        accessible-role: AccessibleRole.image;
-        accessible-label: root.net-icon-label;
-    }
-
+    // The battery strip: one line, 32 px (round 11), so a card still opens
+    // whole with a battery shown.
     if !root.compact && root.show-bat: Rectangle {
         x: 11px;
-        y: root.height - 93px;
+        y: root.height - 43px - 32px;
         width: 358px;
-        height: 50px;
+        height: 32px;
         border-radius: 12px;
         background: Theme.soft;
         Text {
             x: 9px;
-            y: 6px;
+            y: 6.5px;
             height: 19px;
             text: "Battery";
             font-family: "Inter";
@@ -4978,8 +5217,8 @@ export component PanelWindow inherits Window {
         }
 
         Text {
-            x: 9px;
-            y: 25px;
+            x: 62px;
+            y: 6.5px;
             height: 19px;
             text: root.bat-big;
             font-family: "Space Grotesk";
@@ -4990,8 +5229,8 @@ export component PanelWindow inherits Window {
         }
 
         Text {
-            x: 72px;
-            y: 25px;
+            x: 104px;
+            y: 6.5px;
             width: 140px;
             height: 19px;
             text: root.bat-sub;
@@ -5003,9 +5242,9 @@ export component PanelWindow inherits Window {
         }
 
         Rectangle {
-            x: parent.width - 9px - 110px;
-            y: 22.5px;
-            width: 110px;
+            x: parent.width - 9px - 90px;
+            y: 13.5px;
+            width: 90px;
             height: 5px;
             border-radius: 3px;
             background: Theme.line;
@@ -5173,7 +5412,6 @@ export component PanelWindow inherits Window {
                 drives: root.drives-rows;
                 list-max: root.drives-list-max;
                 range: root.card-range;
-                more-open: root.card-more;
                 range-picked(i) => {
                     root.card-range-picked(i);
                 }
@@ -5183,9 +5421,6 @@ export component PanelWindow inherits Window {
                     } else {
                         root.card-link-alt(4);
                     }
-                }
-                more-toggled => {
-                    root.card-more-toggled();
                 }
                 drive-picked(i) => {
                     root.drive-charted(i);
@@ -5224,70 +5459,79 @@ export component PanelWindow inherits Window {
         warn: root.bat-low;
     }
 
-    // footer, expanded: the shortcut and the age of the reading
-    if !root.compact && root.cap != "": Rectangle {
-        x: 15px;
-        y: root.foot-y + 8px;
-        width: cap-measure.preferred-width + 12px;
-        height: 18px;
-        background: Theme.soft;
-        border-radius: 5px;
-        border-width: 1px;
-        border-color: Theme.line;
-        Text {
-            y: 1px;
-            height: 15px;
-            text: root.cap;
-            font-family: "Inter";
-            font-size: 12.5px;
-            font-weight: 600;
-            color: Theme.ink;
-            horizontal-alignment: center;
-            vertical-alignment: center;
+    // footer, expanded: the shortcut as key caps ("Alt", "Shift", "P") and
+    // the words after them, which name the shortcut in a tip; at the right
+    // the age of the reading. With no shortcut, only the words.
+    if !root.compact: Rectangle {
+        x: 11px;
+        y: root.foot-y + 4.5px;
+        width: min(keys-row.preferred-width + 8px, ago-t.x - 10px - self.x);
+        height: 27px;
+        border-radius: 7px;
+        background: root.keys.length > 0 && (keys-ta.has-hover || keys-fs.has-focus) ? Theme.soft : transparent;
+        accessible-role: AccessibleRole.text;
+        accessible-label: root.keys-said;
+        accessible-description: root.keys-tip;
+        keys-row := HorizontalLayout {
+            x: 4px;
+            width: parent.width - 8px;
+            height: parent.height;
+            spacing: 6px;
+            if root.keys.length > 0: HorizontalLayout {
+                horizontal-stretch: 0;
+                spacing: 3px;
+                alignment: start;
+                for key in root.keys: KeyCap {
+                    text: key;
+                }
+            }
+            Text {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                text: root.foot;
+                font-family: "Inter";
+                font-size: 13px;
+                color: Theme.mute;
+                vertical-alignment: center;
+                overflow: elide;
+                accessible-role: AccessibleRole.none;
+            }
+        }
+
+        keys-fs := FocusScope {
+            enabled: root.keys.length > 0;
+        }
+
+        keys-ta := TouchArea {
+            enabled: root.keys.length > 0;
+        }
+
+        Ring {
+            active: keys-fs.has-focus;
+            radius: 7px;
+        }
+
+        Tip {
+            key: "footer-keys";
+            text: root.keys.length > 0 ? root.keys-tip : "";
+            hover: keys-ta.has-hover;
+            focused: keys-fs.has-focus;
+            pressed: keys-ta.pressed;
         }
     }
 
-    if !root.compact: Text {
-        x: root.cap != "" ? 15px + cap-measure.preferred-width + 12px + 4px : 15px;
-        y: root.foot-y + 7px;
-        width: 262px - self.x;
+    ago-t := Text {
+        x: root.width - 15px - self.width;
+        y: root.foot-y + 8.5px;
+        width: self.preferred-width;
         height: 19px;
-        text: (root.cap != "" && foot-measure.preferred-width > self.width) ? root.foot-short : root.foot;
-        font-family: "Inter";
-        font-size: 13px;
-        color: Theme.mute;
-        vertical-alignment: center;
-        overflow: elide;
-    }
-
-    if !root.compact: Text {
-        x: 255px;
-        y: root.foot-y + 7px;
-        width: 110px;
-        height: 19px;
+        visible: !root.compact;
         text: root.ago;
         font-family: "Inter";
         font-size: 13px;
         color: Theme.mute;
         horizontal-alignment: right;
         vertical-alignment: center;
-    }
-
-    // Width of the full sentence, to see whether it fits next to the key cap.
-    foot-measure := Text {
-        visible: false;
-        text: root.foot;
-        font-family: "Inter";
-        font-size: 13px;
-    }
-
-    // Width of the key cap's text, for placing the words after it.
-    cap-measure := Text {
-        visible: false;
-        text: root.cap;
-        font-family: "Inter";
-        font-size: 12.5px;
-        font-weight: 600;
     }
 
     // The Settings screen, a layer over the whole panel.
@@ -6368,5 +6612,13 @@ export component PanelWindow inherits Window {
                 transform-origin: { x: 0px, y: 0px };
             }
         }
+    }
+
+    // The one tip on show, over everything else.
+    TipLayer {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
     }
 }

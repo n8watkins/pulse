@@ -42,6 +42,9 @@ const TICK: Duration = Duration::from_secs(2);
 const REOPEN_GUARD: Duration = Duration::from_millis(300);
 /// The tooltip is refreshed when the pointer is over the tray icon, at most this often.
 const TIP_EVERY: Duration = Duration::from_secs(1);
+/// `PULSE_TIP` shows its tip this long after the start: past a card's
+/// opening (200 ms) and the first readings.
+const TIP_HOOK_AFTER: Duration = Duration::from_millis(1500);
 /// The choices of "Refresh while hidden", in seconds.
 const REFRESH_CHOICES: [u8; 3] = [2, 5, 10];
 
@@ -66,6 +69,9 @@ struct Config {
     /// PULSE_DEMO_SHORTCUT=recording|keys|taken|failed|invalid: show that state of the
     /// shortcut field without any key press (for screenshots).
     demo_shortcut: Option<String>,
+    /// PULSE_TIP=<key>: show that tip without a pointer, once the panel has
+    /// settled (for screenshots; the keys are listed in the README).
+    tip: Option<String>,
     /// PULSE_MEM_PCT=0..100: the memory percent the low memory alert sees, in
     /// place of the real one, and shorter waits (for trying the alert).
     mem_pct: Option<u8>,
@@ -105,6 +111,10 @@ impl Config {
             },
             demo_shortcut: std::env::var("PULSE_DEMO_SHORTCUT")
                 .ok()
+                .filter(|v| !v.is_empty()),
+            tip: std::env::var("PULSE_TIP")
+                .ok()
+                .map(|v| v.trim().to_owned())
                 .filter(|v| !v.is_empty()),
             mem_pct: std::env::var("PULSE_MEM_PCT")
                 .ok()
@@ -500,6 +510,7 @@ impl Panel {
                         down: a.down.into(),
                         up: a.up.into(),
                         label: a.label.into(),
+                        tip: a.tip.into(),
                     }),
                 );
             }
@@ -684,7 +695,6 @@ impl Panel {
             speed_note: c.speed_note.into(),
             count: c.count.into(),
             stars: c.stars,
-            more_label: c.more_label.into(),
         };
         let rows = c
             .rows
@@ -707,10 +717,9 @@ impl Panel {
                 life: r.life.into(),
                 temp: r.temp.into(),
                 status: r.status.into(),
-                detail: r.detail.into(),
-                size: r.size.into(),
                 said: r.said.into(),
-                top: r.top,
+                tip: view::glue_units(&r.tip).into(),
+                health_tip: view::glue_units(&r.health_tip).into(),
             })
             .collect();
         CardView::Drives(data, rows, c.list_max)
@@ -1160,10 +1169,12 @@ impl Panel {
         // The header line and the tray icon warn at the alert's level.
         view::set_mem_full_level(s.low_mem_alert.then_some(s.low_mem_level));
         let shown = if self.hotkey_ok.get() { &s.hotkey } else { "" };
-        let (cap, foot) = view::footer_hint(shown);
-        ui.set_cap(cap.into());
-        ui.set_foot(foot.into());
-        ui.set_foot_short(view::FOOT_SHORT.into());
+        let foot = view::footer(shown);
+        let keys: Vec<SharedString> = foot.keys.iter().map(SharedString::from).collect();
+        ui.set_keys(ModelRc::new(VecModel::from(keys)));
+        ui.set_foot(foot.words.into());
+        ui.set_keys_tip(foot.tip.into());
+        ui.set_keys_said(foot.said.into());
         if let Some(t) = self.tray.borrow().as_ref() {
             t.keep.set_checked(s.keep_open);
         }
@@ -1458,7 +1469,11 @@ impl Panel {
             return true;
         }
         if ev.logical_key == Key::Named(NamedKey::Escape) {
-            if self.ui.get_settings_open() {
+            let tips = self.ui.global::<Tips>();
+            if tips.get_shown() {
+                // A tip first, as round 11.
+                tips.invoke_hide();
+            } else if self.ui.get_settings_open() {
                 self.close_settings();
             } else if self.card.get().is_some() {
                 // Then an open card.
@@ -1549,6 +1564,7 @@ impl Panel {
         self.visible.set(false);
         self.shown.store(false, Ordering::Relaxed);
         self.ago.stop();
+        self.ui.global::<Tips>().invoke_hide();
         self.close_settings();
         // The panel opens again as it was before any card.
         self.close_card();
@@ -2235,6 +2251,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let start_shown = cfg.show;
     let open_hook = cfg.open;
     let demo_shortcut = cfg.demo_shortcut.clone();
+    let tip_hook = cfg.tip.clone();
     let selftest = cfg.selftest_report.clone();
     let selftest_tx = tx;
     timer.start(
@@ -2302,6 +2319,16 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         with_panel(|p| p.hide(false));
                         EventResult::PreventDefault
                     }
+                    // A click or a turn of the wheel anywhere takes a tip
+                    // away (before Slint sees it, so the click still works).
+                    WindowEvent::MouseInput {
+                        state: ElementState::Pressed,
+                        ..
+                    }
+                    | WindowEvent::MouseWheel { .. } => {
+                        with_panel(|p| p.ui.global::<Tips>().invoke_hide());
+                        EventResult::Propagate
+                    }
                     _ => EventResult::Propagate,
                 });
                 if start_shown {
@@ -2331,6 +2358,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                     None => {}
+                }
+                if let Some(key) = tip_hook.clone() {
+                    // Once a card has opened and the first reading is in.
+                    slint::Timer::single_shot(TIP_HOOK_AFTER, move || {
+                        with_panel(|p| p.ui.global::<Tips>().set_force(key.as_str().into()));
+                    });
                 }
                 if let Some(report) = selftest.clone() {
                     spawn_selftest(report, selftest_tx.clone());

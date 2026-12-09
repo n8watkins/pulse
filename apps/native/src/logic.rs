@@ -179,17 +179,16 @@ pub enum OpenHook {
     Settings,
     /// Settings, scrolled to its end.
     SettingsEnd,
-    /// A detail card, More closed or (`memory-more`, `processor-more`,
-    /// `drives-more`) open.
+    /// A detail card, More closed or (`memory-more`, `processor-more`) open.
     Card {
         card: crate::detail::Card,
         more: bool,
     },
 }
 
-/// `PULSE_OPEN=settings|settings-end|memory|memory-more|processor|processor-more|graphics|drives|drives-more|network`
-/// (any case); anything else opens nothing. The Graphics and Network cards
-/// have no More.
+/// `PULSE_OPEN=settings|settings-end|memory|memory-more|processor|processor-more|graphics|drives|network`
+/// (any case); anything else opens nothing. The Graphics, Drives and Network
+/// cards have no More.
 pub fn parse_open(v: &str) -> Option<OpenHook> {
     use crate::detail::Card;
     let card = |card, more| Some(OpenHook::Card { card, more });
@@ -200,10 +199,9 @@ pub fn parse_open(v: &str) -> Option<OpenHook> {
         "memory-more" => card(Card::Memory, true),
         "processor" => card(Card::Processor, false),
         "processor-more" => card(Card::Processor, true),
+        // The Graphics, Drives and Network cards have no More.
         "drives" => card(Card::Drives, false),
-        "drives-more" => card(Card::Drives, true),
         "graphics" => card(Card::Graphics, false),
-        // The Network card has no More.
         "network" => card(Card::Network, false),
         _ => None,
     }
@@ -328,7 +326,7 @@ mod tests {
         use crate::detail::Card;
         let card = |card, more| Some(OpenHook::Card { card, more });
         assert_eq!(parse_open(" Drives "), card(Card::Drives, false));
-        assert_eq!(parse_open("drives-MORE"), card(Card::Drives, true));
+        assert_eq!(parse_open("drives-MORE"), None);
         assert_eq!(parse_open("memory"), card(Card::Memory, false));
         assert_eq!(parse_open("Memory-More"), card(Card::Memory, true));
         assert_eq!(parse_open("processor"), card(Card::Processor, false));

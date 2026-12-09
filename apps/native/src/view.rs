@@ -28,14 +28,15 @@ const FIG_H: f32 = 34.0;
 /// The sizes here and in `ui/panel.slint` (`Metrics`) are the same numbers.
 pub const EXPANDED_H: f32 = 620.0;
 const ROW_PITCH: f32 = 53.0;
-/// The expanded list's top edge, the tiles row (83), the battery strip (50),
+/// The expanded list's top edge, the tiles row (83), the battery strip (one
+/// line, 32, as round 11),
 /// the gap between the list, the tiles and the strip (9), the gap under the
 /// bottom block to the footer line (8, so the block ends 43 px above the
 /// panel's bottom) and, with no block at all, the gap from the list to the
 /// footer line (6; the footer is 35 px). The same numbers are in `panel.slint`.
 const LIST_Y: f32 = 225.0;
 const TILES_H: f32 = 83.0;
-const STRIP_H: f32 = 50.0;
+const STRIP_H: f32 = 32.0;
 const BLOCK_GAP: f32 = 9.0;
 const BLOCK_BOTTOM: f32 = 43.0;
 const FOOT_H: f32 = 35.0;
@@ -781,23 +782,75 @@ pub fn tooltip(snap: &Snapshot) -> String {
     lines.join("\n")
 }
 
-/// Footer, left side: the key cap text (empty when the shortcut is off) and
-/// the sentence after it.
-pub fn footer_hint(hotkey: &str) -> (String, &'static str) {
-    if hotkey.is_empty() {
-        (String::new(), "Click the tray icon to open Pulse")
-    } else {
-        (hotkey.to_owned(), FOOT_LONG)
+/// Footer, left side (round 11): the shortcut's keys, one cap each, the
+/// words after them, the tip that names the shortcut, and all of it in words
+/// for assistive technology. With the shortcut off: no keys, no tip.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Footer {
+    pub keys: Vec<String>,
+    pub words: &'static str,
+    pub tip: String,
+    pub said: String,
+}
+
+pub fn footer(hotkey: &str) -> Footer {
+    let keys = shortcut_keys(hotkey);
+    if keys.is_empty() {
+        let words = "Click the tray icon to open Pulse";
+        return Footer {
+            keys,
+            words,
+            tip: String::new(),
+            said: words.to_owned(),
+        };
+    }
+    let named = keys_in_words(&keys);
+    Footer {
+        tip: format!("Press {named} together, from anywhere in Windows"),
+        said: format!("{named}: open or close Pulse"),
+        words: "open or close Pulse",
+        keys,
     }
 }
 
-pub const FOOT_LONG: &str = "opens and closes Pulse";
-/// Used instead when a long key cap leaves no room for [`FOOT_LONG`].
-pub const FOOT_SHORT: &str = "toggles Pulse";
+/// "Alt+Shift+P" as its keys: "Alt", "Shift", "P". The modifiers come first
+/// and end in "+"; whatever follows is the key, even a "+" of its own.
+pub fn shortcut_keys(hotkey: &str) -> Vec<String> {
+    let mut rest = hotkey.trim();
+    let mut keys = Vec::new();
+    while let Some(m) = ["Ctrl+", "Alt+", "Shift+"]
+        .into_iter()
+        .find(|m| rest.len() > m.len() && rest.starts_with(m))
+    {
+        keys.push(m.trim_end_matches('+').to_owned());
+        rest = &rest[m.len()..];
+    }
+    if !rest.is_empty() {
+        keys.push(rest.to_owned());
+    }
+    keys
+}
+
+/// "Alt, Shift and P": round 11's words for the keys in a tip.
+fn keys_in_words(keys: &[String]) -> String {
+    match keys {
+        [] => String::new(),
+        [one] => one.clone(),
+        [head @ .., last] => format!("{} and {last}", head.join(", ")),
+    }
+}
 
 /// Footer, right side.
 pub fn updated_ago(secs: u64) -> String {
     format!("Updated {secs}s ago")
+}
+
+/// A tip's text as it wraps: a unit stays with its figure ("38 °C") and a
+/// speed in one piece ("MB/s"), where the line breaker would otherwise cut
+/// after the slash or before the degree sign.
+pub fn glue_units(text: &str) -> String {
+    text.replace(" \u{b0}C", "\u{a0}\u{b0}C")
+        .replace("/s", "/\u{2060}s")
 }
 
 /// Share of the machine the processor bar is scaled against at least.
@@ -2425,12 +2478,38 @@ mod tests {
     #[test]
     fn footer_texts() {
         assert_eq!(
-            footer_hint("Alt+Shift+P"),
-            ("Alt+Shift+P".to_owned(), "opens and closes Pulse")
+            footer("Alt+Shift+P"),
+            Footer {
+                keys: vec!["Alt".into(), "Shift".into(), "P".into()],
+                words: "open or close Pulse",
+                tip: "Press Alt, Shift and P together, from anywhere in Windows".into(),
+                said: "Alt, Shift and P: open or close Pulse".into(),
+            }
         );
         assert_eq!(
-            footer_hint(""),
-            (String::new(), "Click the tray icon to open Pulse")
+            footer(""),
+            Footer {
+                keys: Vec::new(),
+                words: "Click the tray icon to open Pulse",
+                tip: String::new(),
+                said: "Click the tray icon to open Pulse".into(),
+            }
+        );
+        assert_eq!(
+            footer("Ctrl+F12").tip,
+            "Press Ctrl and F12 together, from anywhere in Windows"
+        );
+        assert_eq!(
+            shortcut_keys("Ctrl+Alt+Shift+F20"),
+            ["Ctrl", "Alt", "Shift", "F20"]
+        );
+        // A key that is itself "+" stays a key; a lone key is one cap.
+        assert_eq!(shortcut_keys("Ctrl++"), ["Ctrl", "+"]);
+        assert_eq!(shortcut_keys("F9"), ["F9"]);
+        assert_eq!(shortcut_keys("  "), Vec::<String>::new());
+        assert_eq!(
+            glue_units("Read 3.0 MB/s, 38 \u{b0}C."),
+            "Read 3.0 MB/\u{2060}s, 38\u{a0}\u{b0}C."
         );
         assert_eq!(updated_ago(0), "Updated 0s ago");
         assert_eq!(updated_ago(7), "Updated 7s ago");
@@ -2441,7 +2520,7 @@ mod tests {
         let l = fit(1000.0, Bottom::all(false));
         assert_eq!((l.rows, l.shrink, l.height()), (4, 0.0, 620.0));
         assert_eq!(fit(620.0, Bottom::all(false)).rows, 4);
-        assert_eq!(fit(1000.0, Bottom::all(true)).rows, 3);
+        assert_eq!(fit(1000.0, Bottom::all(true)).rows, 4);
         assert_eq!(fit(620.0, Bottom::all(true)).height(), 620.0);
     }
 
@@ -2467,11 +2546,12 @@ mod tests {
     }
 
     #[test]
-    fn the_battery_strip_costs_a_row() {
-        assert_eq!(fit(1000.0, Bottom::all(true)).rows, 3);
-        assert_eq!(fit(620.0, Bottom::all(true)).rows, 3);
-        assert_eq!(fit(578.0, Bottom::all(true)).rows, 3);
-        assert_eq!(fit(577.0, Bottom::all(true)).rows, 2);
+    fn the_one_line_battery_strip_keeps_every_row_at_full_height() {
+        // Round 11's strip is 32 px: with its gap it costs 41 px, not a row.
+        assert_eq!(fit(1000.0, Bottom::all(true)).rows, 4);
+        assert_eq!(fit(620.0, Bottom::all(true)).rows, 4);
+        assert_eq!(fit(613.0, Bottom::all(true)).rows, 4);
+        assert_eq!(fit(612.0, Bottom::all(true)).rows, 3);
         let l = fit(300.0, Bottom::all(true));
         assert_eq!(l.rows, MIN_ROWS);
     }
@@ -2490,9 +2570,9 @@ mod tests {
         // The block under the list, and how many 53 px rows fit above it.
         let cases = [
             (only(true, true, true, false), 83.0, 4),
-            (only(true, true, true, true), 142.0, 3),
+            (only(true, true, true, true), 124.0, 4),
             (only(true, false, false, false), 83.0, 4),
-            (only(false, false, false, true), 50.0, 5),
+            (only(false, false, false, true), 32.0, 5),
             (only(false, false, false, false), 0.0, 6),
         ];
         for (b, block, rows) in cases {
@@ -3433,12 +3513,6 @@ mod tests {
         assert_eq!(format_bytes_at(mb(999.7), 10.0), "1.0 GB");
         assert_eq!(format_bytes(100 * (1 << 30) - 1), "100 GB");
         assert_eq!(format_bytes(2100 * (1 << 20)), "2.1 GB");
-    }
-
-    #[test]
-    fn the_footer_has_a_short_fallback_sentence() {
-        assert_eq!(FOOT_SHORT, "toggles Pulse");
-        assert!(FOOT_SHORT.len() < FOOT_LONG.len());
     }
 
     fn session(
