@@ -23,7 +23,9 @@
 #     card;
 #   - a tip never swallows or delays a click: with the Network tile's icon
 #     tip on show one click opens the card, and a click on the footer's keys
-#     takes their tip away, leaving no focus ring.
+#     takes their tip away, leaving no focus ring;
+#   - a star in the Drives or Graphics card toggles on one click and leaves
+#     the card open, with no focus ring; the last filled star stays filled.
 #
 # Writes <Out>\<case>\NN-<step>.png, <Out>\results.json and a summary; with
 # -Strict the exit code is 1 when any check failed.
@@ -173,7 +175,9 @@ $kinds = @{
   hero = @{ ox = 10; oy = 13; w = 175; h = 118; sx = 4; sy = 50; cx = 88; cy = 45; r = 14 }
   mini = @{ ox = 9; oy = 9; w = 177; h = 49; sx = 4; sy = 30; cx = 60; cy = 25; r = 10 }
   tile = @{ ox = 9; oy = 12; w = 100; h = 83; sx = 4; sy = 40; cx = 40; cy = 40; r = 12 }
-  foot = @{ ox = 4; oy = 7; w = 30; h = 21; sx = 2; sy = 10; cx = 14; cy = 10; r = 6 }
+  # The compact panel's small tiles (round 11): the square 6, 8 in a 40 px
+  # tile; the background sampled in its padding, under the square.
+  cell = @{ ox = 6; oy = 8; w = 116; h = 40; sx = 3; sy = 33; cx = 40; cy = 28; r = 8 }
 }
 $results = New-Object System.Collections.ArrayList
 $script:fails = 0
@@ -220,11 +224,12 @@ function Shot($pn, $step) {
 }
 
 # Finds a tile by its colored square: the top tiles below the header, the
-# bottom ones in the panel's last 180 px (below the list, whose app icons are
-# colored squares too).
+# expanded bottom ones in the panel's last 180 px and the compact small
+# tiles in its last 60 (below the list, whose app icons are colored squares
+# too).
 function Locate($pn, $shot, $name, $kind) {
   $k = $kinds[$kind]; $s = $pn.s
-  $y0 = $(if ($kind -eq "hero" -or $kind -eq "mini") { [int](36 * $s) } else { $shot.H - [int](180 * $s) })
+  $y0 = $(if ($kind -eq "hero" -or $kind -eq "mini") { [int](36 * $s) } elseif ($kind -eq "cell") { $shot.H - [int](60 * $s) } else { $shot.H - [int](180 * $s) })
   $sq = [U]::Square($shot, $col[$name], [int][math]::Max(3, [math]::Floor(4 * $s)), 6, $y0)
   if ($null -eq $sq) { return $null }
   return @{
@@ -455,11 +460,80 @@ function Case-TipClick {
   } finally { Stop-Panel $pn }
 }
 
+# The stars of a bottom card (Drives with two drives, Graphics with two
+# cards): a click on an empty star fills it and the card stays open, a click
+# on a filled one of two empties it, and the last filled star stays filled.
+# Their places come from the card's layout in panel.slint, from the card's
+# bottom (the joiner, the bottom padding, then the rows from the last up):
+# Drives lists C: (NVMe, with its health line, 41 px) then D: (SATA, 25);
+# Graphics two rows of 50 px 8 apart (compact: 24 px each).
+function StarPixels($pn, $shot, $color, $p) {
+  $r = [int](6 * $pn.s)
+  return [U]::Count($shot, $color, 24, $p[0] - $r, $p[1] - $r, $p[0] + $r, $p[1] + $r)
+}
+function Case-Star($view, $name) {
+  $case = "$view-$name-stars"
+  Write-Output "$case"
+  $kind = $(if ($view -eq "compact") { "cell" } else { "tile" })
+  $extra = $(if ($name -eq "drive") { @{ PULSE_DRIVES = "2" } } else { @{ PULSE_GPUS = "2" } })
+  $pn = Start-Panel $case $view $extra
+  try {
+    $s = $pn.s
+    $shot = Shot $pn "shown"
+    $t = Locate $pn $shot $name $kind
+    if ($null -eq $t) { Check $case "shown" "the $name tile is on the panel" $false "no square of its color"; return }
+    $o = OpenWith $pn $shot $t "open"
+    Check $case "open" "the $name card opens on one click" ($o.clicks -eq 1) "$($o.clicks) click(s)"
+    if ($o.clicks -eq 0) { return }
+    $shot = $o.shot
+    $c = $(if ($view -eq "compact") { 9 + 10 + 10 } else { 11 + 10 + 10 })
+    $join = $(if ($view -eq "compact") { 6 + 8 } else { 8 + 10 })
+    # Star centers from the tile's top (window px): the second row, then the first.
+    $rows = $(if ($name -eq "drive") { @((25 - 12.5), (25 + 41 - 12.5)) } elseif ($view -eq "compact") { @((24 - 12), (48 - 12)) } else { @((50 - 9), (108 - 9)) })
+    $top = $t.y
+    $second = @([int]($c * $s), [int]($top - ($join + $rows[0]) * $s))
+    $first = @([int]($c * $s), [int]($top - ($join + $rows[1]) * $s))
+    $color = $col[$name]
+    # Where a ring around either star would be drawn.
+    $ringBox = @(([int](($c - 14) * $s)), ($first[1] - [int](14 * $s)), ([int](($c + 14) * $s)), ($second[1] + [int](14 * $s)))
+    # Drives: C: is the default (first row); Graphics: the card with more
+    # video memory, the second row.
+    $on = $(if ($name -eq "drive") { $first } else { $second })
+    $off = $(if ($name -eq "drive") { $second } else { $first })
+    $a = StarPixels $pn $shot $color $on; $b = StarPixels $pn $shot $color $off
+    Check $case "open" "the default's star is filled, the other's empty" (($a -ge 20) -and ($b -lt 8)) "$a and $b star-colored pixels"
+    [void][U]::Click($shot.L + $off[0], $shot.T + $off[1])
+    Start-Sleep -Milliseconds $WaitMs
+    $shot = Shot $pn "star-added"
+    $b = StarPixels $pn $shot $color $off; $a = StarPixels $pn $shot $color $on
+    Check $case "star added" "one click fills the empty star and keeps the other" (($b -ge 20) -and ($a -ge 20)) "$b and $a star-colored pixels"
+    Check $case "star added" "the card stays open" (IsOpen $pn $shot $t) "tile color at its sample point"
+    $ring = [U]::Count($shot, $col.focus, 24, $ringBox[0], $ringBox[1], $ringBox[2], $ringBox[3])
+    Check $case "star added" "no focus ring after a mouse click" ($ring -lt 8) "$ring focus-colored pixels"
+    [void][U]::Click($shot.L + $on[0], $shot.T + $on[1])
+    Start-Sleep -Milliseconds $WaitMs
+    $shot = Shot $pn "star-removed"
+    $a = StarPixels $pn $shot $color $on; $b = StarPixels $pn $shot $color $off
+    Check $case "star removed" "one click empties a filled star of two" (($a -lt 8) -and ($b -ge 20)) "$a and $b star-colored pixels"
+    Check $case "star removed" "the card stays open" (IsOpen $pn $shot $t) "tile color at its sample point"
+    [void][U]::Click($shot.L + $off[0], $shot.T + $off[1])
+    Start-Sleep -Milliseconds $WaitMs
+    $shot = Shot $pn "last-star"
+    $b = StarPixels $pn $shot $color $off
+    Check $case "last star" "the last filled star stays filled" ($b -ge 20) "$b star-colored pixels"
+    Check $case "last star" "the card stays open" (IsOpen $pn $shot $t) "tile color at its sample point"
+    $ring = [U]::Count($shot, $col.focus, 24, $ringBox[0], $ringBox[1], $ringBox[2], $ringBox[3])
+    Check $case "last star" "no focus ring after a mouse click" ($ring -lt 8) "$ring focus-colored pixels"
+  } finally { Stop-Panel $pn }
+}
+
 Case-TipClick
 foreach ($v in @("expanded", "compact")) {
+  Case-Star $v "drive"
+  Case-Star $v "gpu"
   Case-Alerts $v
   $top = $(if ($v -eq "compact") { "mini" } else { "hero" })
-  $low = $(if ($v -eq "compact") { "foot" } else { "tile" })
+  $low = $(if ($v -eq "compact") { "cell" } else { "tile" })
   Case-Toggle $v "cpu" $top
   Case-Toggle $v "mem" $top
   Case-Toggle $v "gpu" $low

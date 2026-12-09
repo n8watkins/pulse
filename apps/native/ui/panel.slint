@@ -53,6 +53,29 @@ export struct AlertItem {
     card: int,
 }
 
+// One graphics card as the Graphics tile shows it (`view::GpuTurn`): the tile
+// takes turns between the starred cards. `temp` is small after the percent
+// ("54 °C", "N/A").
+export struct GpuTurn {
+    head: string,
+    big: string,
+    temp: string,
+    sub: string,
+    missing: bool,
+    frac: float,
+}
+
+// One drive as the Drives tile shows it (`view::DriveTurn`): "C:", the
+// expanded tile's title ("Drive C: free"), free space and what it moves.
+export struct DriveTurn {
+    name: string,
+    head: string,
+    big: string,
+    sub: string,
+    missing: bool,
+    frac: float,
+}
+
 export struct AppItem {
     // 0 app, 1 head of a group (WSL), 2 sub item of a group (Linux program),
     // 3 "Reading apps..." placeholder.
@@ -1378,9 +1401,18 @@ component Tile inherits Rectangle {
     in property <bool> bar: true;
     in property <float> frac;
     in property <color> accent;
-    // A muted word after the value, on the same line; empty for none
-    // (Graphics: the kind of work).
+    // Small and muted after the value, on the same line; empty for none
+    // (Graphics: the temperature, "54 °C" or "N/A").
     in property <string> tag;
+    // The tile takes turns between starred items (Graphics, Drives): its
+    // words and bar fade out and back in, the square and chevron stay.
+    in property <bool> fading: false;
+    // The `PULSE_TIP` key of the title's tip, shown while the title is cut.
+    in property <string> k-key;
+    property <float> fade: root.fading ? 0 : 1;
+    animate fade {
+        duration: Theme.animate ? 250ms : 0ms;
+    }
     // No reading: the value text is smaller so "Not reported" fits.
     in property <bool> small-v: false;
     // The tile opens a detail card above the row (Graphics 3, Drives 4,
@@ -1458,10 +1490,46 @@ component Tile inherits Rectangle {
         color: Theme.mute;
         vertical-alignment: center;
         overflow: elide;
+        opacity: root.fade;
+    }
+
+    // The title's whole width, measured by a see-through copy of a fixed
+    // width (a text measured against its own changing width, or a hidden
+    // one, kept the width of its first, empty text in the built app).
+    k-measure := Text {
+        x: 0;
+        y: 0;
+        width: 1000px;
+        height: 1px;
+        text: root.k;
+        font-family: "Inter";
+        font-size: 13px;
+        font-weight: 500;
+        opacity: 0;
+        accessible-role: AccessibleRole.none;
+    }
+
+    // A cut title (a long card name) shows whole in a tip, at once.
+    Rectangle {
+        x: kt.x;
+        y: kt.y;
+        width: kt.width;
+        height: kt.height;
+        title-own := TouchArea {
+            enabled: !root.button && k-measure.preferred-width > kt.width + 0.5px;
+        }
+
+        Tip {
+            key: root.k-key;
+            text: k-measure.preferred-width > kt.width + 0.5px ? root.k : "";
+            at-once: true;
+            hover: root.button ? (ta.has-hover && ta.mouse-x >= parent.x && ta.mouse-x <= parent.x + parent.width && ta.mouse-y >= parent.y && ta.mouse-y <= parent.y + parent.height) : title-own.has-hover;
+            pressed: root.button ? ta.pressed : title-own.pressed;
+        }
     }
 
     if root.icon != 0: ic := NetIcon {
-        x: kt.x + min(kt.preferred-width, kt.width) + 5px;
+        x: kt.x + min(k-measure.preferred-width, kt.width) + 5px;
         y: kt.y + 2.5px;
         wifi: root.icon == 2;
         bars: root.icon-bars;
@@ -1493,11 +1561,11 @@ component Tile inherits Rectangle {
         color: Theme.ink;
         vertical-alignment: center;
         overflow: elide;
+        opacity: root.fade;
     }
 
-    // A muted word after the figure ("Compute"). 1 px lower, so its
-    // baseline meets the bigger figure's.
-    // 11 px regular so "Compute" fits after "100%" in the 114 px tile.
+    // Small and muted after the figure ("54 °C"), as round 11's `small`:
+    // 11 px regular, 4 px after it, 1 px lower so the baselines meet.
     if root.tag != "": Text {
         x: big.x + big.width + 4px;
         y: 27px;
@@ -1509,6 +1577,7 @@ component Tile inherits Rectangle {
         color: Theme.mute;
         vertical-alignment: center;
         overflow: elide;
+        opacity: root.fade;
     }
 
     Text {
@@ -1522,6 +1591,7 @@ component Tile inherits Rectangle {
         color: Theme.mute;
         vertical-alignment: center;
         overflow: elide;
+        opacity: root.fade;
     }
 
     if root.bar: Rectangle {
@@ -1532,6 +1602,7 @@ component Tile inherits Rectangle {
         border-radius: 3px;
         background: Theme.line;
         clip: true;
+        opacity: root.fade;
         Rectangle {
             x: 0;
             width: parent.width * root.frac;
@@ -1570,79 +1641,51 @@ component Tile inherits Rectangle {
     }
 }
 
-// Compact view: one small figure of the footer row, "Graphics 13%" or
-// "C: 296 GB free": a muted word, the bold figure, more muted words.
-component FootFig inherits Rectangle {
-    in property <string> pre;
-    in property <string> val;
-    in property <string> post;
-    // A second bold figure (the network's up rate).
-    in property <string> val2;
+// Compact view: one small tile of the bottom rows (round 11's `.ff`), 40 px
+// tall: a colored square and a title ("RX 7800 XT", "C: free", "Network"
+// with its connection icon), and under them the figure in bold with a small
+// muted part after it ("17%" "54 °C", "↓ 1.7" "MB/s"). A tile that opens a
+// card (`tappable`) has a chevron and a hover look, and while its card is
+// `open` the open look with square top corners: the card stands on it. The
+// battery's tile opens nothing.
+component Cell inherits Rectangle {
+    in property <color> accent;
+    in property <string> title;
+    in property <string> figure;
+    in property <string> small;
+    // The figure in the warning color (a low battery).
     in property <bool> warn: false;
-    // A colored square first, like the other tiles.
-    in property <color> accent: transparent;
-    width: row.preferred-width;
-    height: 17px;
-    row := HorizontalLayout {
-        spacing: 4px;
-        alignment: start;
-        Rectangle {
-            width: 7px;
-            Rectangle {
-                y: 5px;
-                width: 7px;
-                height: 7px;
-                border-radius: 2px;
-                background: root.accent;
-            }
-        }
-        if root.pre != "": Text {
-            text: root.pre;
-            font-family: "Inter";
-            font-size: 11.5px;
-            color: Theme.mute;
-            vertical-alignment: center;
-        }
-        if root.val != "": Text {
-            text: root.val;
-            font-family: "Inter";
-            font-size: 11.5px;
-            font-weight: 600;
-            color: root.warn ? Theme.warn : Theme.ink;
-            vertical-alignment: center;
-        }
-        if root.post != "": Text {
-            text: root.post;
-            font-family: "Inter";
-            font-size: 11.5px;
-            color: Theme.mute;
-            vertical-alignment: center;
-        }
-        if root.val2 != "": Text {
-            text: root.val2;
-            font-family: "Inter";
-            font-size: 11.5px;
-            font-weight: 600;
-            color: Theme.ink;
-            vertical-alignment: center;
-        }
-    }
-}
-
-// Compact view: the place of one footer figure (a `FootFig` inside it,
-// at x 4, y 2). When the figure opens a detail card (`tappable`) it is a
-// button with a hover look, and while its card is `open` it takes the open
-// look with square top corners: the card above stands on it.
-component FootTap inherits Rectangle {
     in property <bool> tappable: false;
     in property <bool> open: false;
+    // The button's accessible name.
     in property <string> label;
+    // The tile takes turns between starred items (Graphics, Drives): all but
+    // the chevron fades out and back in.
+    in property <bool> fading: false;
+    // The `PULSE_TIP` key of the title's tip, shown while the title is cut.
+    in property <string> title-key;
+    // An icon after the title (Network: 1 Ethernet, 2 Wi-Fi with `icon-bars`
+    // lit), which names itself in a tip, as on the expanded tile.
+    in property <int> icon: 0;
+    in property <int> icon-bars: 0;
+    in property <string> icon-label;
+    in property <string> icon-key;
     callback clicked;
-    height: 21px;
-    border-radius: 6px;
-    border-top-left-radius: root.open ? 0px : 6px;
-    border-top-right-radius: root.open ? 0px : 6px;
-    background: root.open ? Theme.sel : (root.tappable && ta.has-hover ? Theme.tap-hover : transparent);
+    property <bool> button: root.tappable && root.visible;
+    property <float> fade: root.fading ? 0 : 1;
+    animate fade {
+        duration: Theme.animate ? 250ms : 0ms;
+    }
+    // Round 11: 4 px in at the top, 6 at the left, 5 at the right; the
+    // figure keeps 10 px clear of the chevron.
+    property <length> text-w: root.width - 6px - 5px;
+    height: 40px;
+    border-radius: 8px;
+    border-top-left-radius: root.tappable && root.open ? 0px : 8px;
+    border-top-right-radius: root.tappable && root.open ? 0px : 8px;
+    background: root.tappable ? (root.open ? Theme.sel : (ta.has-hover ? Theme.tap-hover : Theme.soft)) : Theme.soft;
+    // A tile that opens a card is a button for assistive technology; the
+    // battery's says what it shows.
     if root.tappable: Rectangle {
         width: parent.width;
         height: parent.height;
@@ -1653,12 +1696,144 @@ component FootTap inherits Rectangle {
             root.clicked();
         }
     }
+    if !root.tappable: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        accessible-role: AccessibleRole.text;
+        accessible-label: root.title + " " + root.figure + " " + root.small;
+    }
 
-    @children
+    Rectangle {
+        x: 6px;
+        y: 8px;
+        width: 7px;
+        height: 7px;
+        border-radius: 2px;
+        background: root.accent;
+        opacity: root.fade;
+    }
+
+    tt := Text {
+        x: 17px;
+        y: 4px;
+        width: root.width - self.x - 5px - (root.icon != 0 ? 17px : 0px);
+        height: 15px;
+        text: root.title;
+        font-family: "Inter";
+        font-size: 11px;
+        color: Theme.mute;
+        vertical-alignment: center;
+        overflow: elide;
+        opacity: root.fade;
+        accessible-role: AccessibleRole.none;
+    }
+
+    // The title's whole width, as the expanded tile measures it.
+    t-measure := Text {
+        x: 0;
+        y: 0;
+        width: 1000px;
+        height: 1px;
+        text: root.title;
+        font-family: "Inter";
+        font-size: 11px;
+        opacity: 0;
+        accessible-role: AccessibleRole.none;
+    }
+
+    // A cut title (a long card name) shows whole in a tip, at once.
+    Rectangle {
+        x: tt.x;
+        y: tt.y;
+        width: tt.width;
+        height: tt.height;
+        title-own := TouchArea {
+            enabled: !root.button && t-measure.preferred-width > tt.width + 0.5px;
+        }
+
+        Tip {
+            key: root.title-key;
+            text: t-measure.preferred-width > tt.width + 0.5px ? root.title : "";
+            at-once: true;
+            hover: root.button ? (ta.has-hover && ta.mouse-x >= parent.x && ta.mouse-x <= parent.x + parent.width && ta.mouse-y >= parent.y && ta.mouse-y <= parent.y + parent.height) : title-own.has-hover;
+            pressed: root.button ? ta.pressed : title-own.pressed;
+        }
+    }
+
+    if root.icon != 0: NetIcon {
+        x: tt.x + min(t-measure.preferred-width, tt.width) + 5px;
+        y: 5.5px;
+        size: 12px;
+        ink: Theme.mute;
+        wifi: root.icon == 2;
+        bars: root.icon-bars;
+        accessible-role: AccessibleRole.image;
+        accessible-label: root.icon-label;
+        accessible-description: root.icon-label;
+        icon-own := TouchArea {
+            enabled: !root.button;
+        }
+
+        Tip {
+            key: root.icon-key;
+            text: root.icon-label;
+            hover: root.button ? (ta.has-hover && ta.mouse-x >= parent.x - 2px && ta.mouse-x <= parent.x + parent.width + 2px && ta.mouse-y >= parent.y - 2px && ta.mouse-y <= parent.y + parent.height + 2px) : icon-own.has-hover;
+            pressed: root.button ? ta.pressed : icon-own.pressed;
+        }
+    }
+
+    // The figure, then its small part 3 px after it (11 px regular, a little
+    // lower so the baselines meet); together they end in "..." when long.
+    fig := Text {
+        x: 6px;
+        y: 21px;
+        width: root.text-w - (root.tappable ? 10px : 0px);
+        height: 17px;
+        text: root.figure;
+        font-family: "Space Grotesk";
+        font-size: 13px;
+        font-weight: 700;
+        color: root.warn ? Theme.warn : Theme.ink;
+        vertical-alignment: center;
+        overflow: elide;
+        opacity: root.fade;
+        accessible-role: AccessibleRole.none;
+    }
+
+    if root.small != "": Text {
+        x: fig.x + min(fig.preferred-width, fig.width) + 3px;
+        y: 21.5px;
+        width: max(0px, fig.x + fig.width - self.x);
+        height: 17px;
+        text: root.small;
+        font-family: "Inter";
+        font-size: 11px;
+        color: Theme.mute;
+        vertical-alignment: center;
+        overflow: elide;
+        opacity: root.fade;
+        accessible-role: AccessibleRole.none;
+    }
+
+    if root.tappable: Path {
+        x: root.width - 5px - 10px;
+        y: 23.5px;
+        width: 10px;
+        height: 10px;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.open ? "M6 15 L12 9 L18 15" : "M6 9 L12 15 L18 9";
+        stroke: root.open ? Theme.ink : Theme.mute;
+        stroke-width: 1.8px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
 
     fs := FocusScope {
         focus-on-click: false;
-        enabled: root.tappable && root.visible;
+        enabled: root.button;
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n") {
                 root.clicked();
@@ -1669,15 +1844,15 @@ component FootTap inherits Rectangle {
     }
 
     ta := TouchArea {
-        enabled: root.tappable && root.visible;
+        enabled: root.button;
         clicked => {
             root.clicked();
         }
     }
 
     Ring {
-        active: fs.has-focus && root.tappable;
-        radius: 6px;
+        active: fs.has-focus && root.button;
+        radius: 8px;
     }
 }
 
@@ -2403,77 +2578,6 @@ component IconToggle inherits Rectangle {
     }
 }
 
-// A choice among a few named options that steps to the next one when pressed
-// ("Automatic", then each drive or card), with the chevrons of a menu.
-component Cycle inherits Rectangle {
-    in property <[string]> options;
-    in property <int> current;
-    in property <string> label;
-    in property <bool> dense: false;
-    callback picked(int);
-    property <int> next: Math.mod(root.current + 1, Math.max(1, root.options.length));
-    property <string> now: root.current >= 0 && root.current < root.options.length ? root.options[root.current] : "";
-    height: root.dense ? 30px : 34px;
-    border-radius: 8px;
-    border-width: 1px;
-    border-color: Theme.line;
-    background: ta.has-hover ? Theme.line : Theme.soft;
-    accessible-role: AccessibleRole.button;
-    accessible-label: root.label + ": " + root.now + ". Press to change.";
-    accessible-action-default => {
-        root.picked(root.next);
-    }
-    Text {
-        x: 10px;
-        width: parent.width - 10px - 26px;
-        height: parent.height;
-        text: root.now;
-        font-family: "Inter";
-        font-size: root.dense ? 12.5px : 13px;
-        font-weight: 600;
-        color: Theme.ink;
-        vertical-alignment: center;
-        overflow: elide;
-    }
-
-    Path {
-        x: parent.width - 22px;
-        y: (parent.height - 14px) / 2;
-        width: 14px;
-        height: 14px;
-        viewbox-x: 0;
-        viewbox-y: 0;
-        viewbox-width: 24;
-        viewbox-height: 24;
-        commands: "M7 15 L12 20 L17 15 M7 9 L12 4 L17 9";
-        stroke: Theme.mute;
-        stroke-width: 1.8px;
-        stroke-line-cap: round;
-        stroke-line-join: round;
-    }
-
-    fs := FocusScope {
-        focus-on-click: false;
-        key-pressed(e) => {
-            if (e.text == " " || e.text == "\n") {
-                root.picked(root.next);
-                return accept;
-            }
-            return reject;
-        }
-    }
-
-    ta := TouchArea {
-        clicked => {
-            root.picked(root.next);
-        }
-    }
-
-    Ring {
-        active: fs.has-focus;
-    }
-}
-
 // ---- Detail cards ----------------------------------------------------------
 //
 // A tile opens a detail card under it. Every card is put together from the
@@ -2555,6 +2659,12 @@ export struct GpuRowItem {
     mem-short: string,
     temp: string,
     hotspot: string,
+    // The driver gives no temperature: the full card says so.
+    no-temp: bool,
+    // With several cards: on the Graphics tile (a filled star), and the last
+    // one on it (its star cannot be taken away).
+    star: bool,
+    last: bool,
 }
 
 // The Drives card's figures, from `detail::DrivesCard` in src/detail.rs (the
@@ -2584,7 +2694,10 @@ export struct DriveItem {
     used-frac: float,
     free: string,
     low: bool,
+    // On the Drives tile (a filled star), the last one on it (its star cannot
+    // be taken away), and the charted drive.
     star: bool,
+    last: bool,
     charted: bool,
     health: int,
     life-frac: float,
@@ -3667,6 +3780,81 @@ component ProcessorCard inherits Rectangle {
     }
 }
 
+// A star (round 11): filled in the tile's color on a drive or graphics card
+// its tile shows; the tile takes turns when several are starred. The last
+// filled star cannot be taken away ("The tile always shows at least one").
+// A control of its own, beside a line's own button, never inside it.
+component Star inherits Rectangle {
+    in property <bool> on;
+    // The last star on the tile: a click changes nothing.
+    in property <bool> last;
+    // What it stars ("C:", "AMD Radeon RX 7800 XT") and its tile ("Drives",
+    // "Graphics"), for assistive technology.
+    in property <string> name;
+    in property <string> tile;
+    in property <color> accent;
+    // On a marked line (the charted drive) an empty star is darker.
+    in property <bool> marked: false;
+    // The `PULSE_TIP` key.
+    in property <string> key;
+    callback clicked;
+    width: 20px;
+    height: 20px;
+    border-radius: 5px;
+    background: ta.has-hover ? Theme.bg.with-alpha(0.5) : transparent;
+    accessible-role: AccessibleRole.button;
+    accessible-label: "Show " + root.name + " on the " + root.tile + " tile";
+    accessible-description: root.tip;
+    accessible-checked: root.on;
+    accessible-enabled: !root.last;
+    accessible-action-default => {
+        root.press();
+    }
+    // Round 11's words for a star.
+    property <string> tip: root.last ? "The tile always shows at least one" : (root.on ? "Shown on the tile. Click to stop" : "Show on the tile");
+    function press() {
+        if (!root.last) {
+            root.clicked();
+        }
+    }
+    Image {
+        width: 14px;
+        height: 14px;
+        source: root.on ? @image-url("star-filled.svg") : @image-url("star.svg");
+        colorize: root.on ? root.accent : (ta.has-hover || root.marked ? Theme.mute : Theme.track-off);
+    }
+
+    fs := FocusScope {
+        focus-on-click: false;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") {
+                root.press();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    ta := TouchArea {
+        clicked => {
+            root.press();
+        }
+    }
+
+    Ring {
+        active: fs.has-focus;
+        radius: 5px;
+    }
+
+    Tip {
+        key: root.key;
+        text: root.tip;
+        hover: ta.has-hover;
+        focused: fs.has-focus;
+        pressed: ta.pressed;
+    }
+}
+
 // The Graphics card: one chart with a line per graphics card (the first
 // with its area, the others dashed) and a legend naming them when there are
 // several, then a row per card with only what the PC reads: use and the
@@ -3680,9 +3868,15 @@ component GraphicsCard inherits Rectangle {
     in property <[GpuRowItem]> rows;
     in property <bool> dense;
     in property <int> range;
+    // More than one card: a star on each row picks what the Graphics tile
+    // shows, and the legend ends in "★ on the tile" (", taking turns" when
+    // more than one is starred: `turns`).
+    in property <bool> stars;
+    in property <bool> turns;
     callback range-picked(int);
     callback link-clicked;
     callback link2-clicked;
+    callback star-clicked(int);
     // Room the panel gives beyond the card's own height (`low-extra`): the
     // chart grows into all of it (a capped chart left a blank band under the
     // last row when the card takes the whole room).
@@ -3782,11 +3976,15 @@ component GraphicsCard inherits Rectangle {
             if root.legend.length > 0: HorizontalLayout {
                 height: 18px;
                 spacing: 12px;
-                alignment: start;
-                // Each name gets an even share at most, so a long one cannot
-                // squeeze the next to nothing.
+                // Stretch: the names keep their width, the space after them
+                // takes the rest, so the star's note ends at the right edge.
+                alignment: stretch;
+                // The names take their own width while they fit; past that
+                // they give way together (each keeps at least a few letters),
+                // so a long one cannot squeeze the next to nothing.
                 for name[i] in root.legend: HorizontalLayout {
-                    max-width: (root.width - 20px - (root.legend.length - 1) * 12px) / root.legend.length;
+                    horizontal-stretch: 0;
+                    min-width: (i == 0 ? 8px : 18px) + 5px + 36px;
                     spacing: 5px;
                     Rectangle {
                         width: i == 0 ? 8px : 18px;
@@ -3808,12 +4006,45 @@ component GraphicsCard inherits Rectangle {
                     }
 
                     Text {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
                         text: name;
                         font-family: "Inter";
                         font-size: 12.5px;
                         color: Theme.ink;
                         vertical-alignment: center;
                         overflow: elide;
+                    }
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                }
+
+                // At the legend's end, muted: what the stars below mean.
+                star-note := HorizontalLayout {
+                    horizontal-stretch: 0;
+                    visible: root.stars;
+                    max-width: root.stars ? 1000px : 0px;
+                    spacing: 5px;
+                    Rectangle {
+                        width: 11px;
+                        Image {
+                            y: (parent.height - self.height) / 2;
+                            width: 11px;
+                            height: 11px;
+                            source: @image-url("star-filled.svg");
+                            colorize: Theme.c-gpu;
+                        }
+                    }
+
+                    Text {
+                        text: root.turns ? "on the tile, taking turns" : "on the tile";
+                        font-family: "Inter";
+                        font-size: 12.5px;
+                        color: Theme.mute;
+                        vertical-alignment: center;
                     }
                 }
             }
@@ -3826,11 +4057,28 @@ component GraphicsCard inherits Rectangle {
                 text: "No graphics card reported.";
             }
 
-            // The compact card: one line per card.
+            // The compact card: one line per card (round 11: star, name, use,
+            // video memory, then the temperature in a 40 px column).
             if root.dense: VerticalLayout {
-                for r in root.rows: HorizontalLayout {
+                for r[i] in root.rows: HorizontalLayout {
                     height: 24px;
                     spacing: 6px;
+                    if root.stars: Rectangle {
+                        width: 20px;
+                        Star {
+                            y: (parent.height - self.height) / 2;
+                            on: r.star;
+                            last: r.last;
+                            name: r.name;
+                            tile: "Graphics";
+                            accent: Theme.c-gpu;
+                            key: "star-" + r.name;
+                            clicked => {
+                                root.star-clicked(i);
+                            }
+                        }
+                    }
+
                     TipText {
                         horizontal-stretch: 1;
                         min-width: 0px;
@@ -3861,9 +4109,9 @@ component GraphicsCard inherits Rectangle {
                         vertical-alignment: center;
                     }
 
-                    if r.temp != "": Text {
+                    Text {
                         horizontal-stretch: 0;
-                        min-width: 44px;
+                        width: 40px;
                         text: r.temp;
                         font-family: "Inter";
                         font-size: 12.5px;
@@ -3874,12 +4122,29 @@ component GraphicsCard inherits Rectangle {
                 }
             }
 
-            // The full card: name and use, a bar, video memory and temperature.
+            // The full card: name and use, a bar, video memory and temperature;
+            // with several cards a star before each (round 11's `.gpr`).
             if !root.dense: VerticalLayout {
                 spacing: 8px;
-                for r in root.rows: VerticalLayout {
+                for r[i] in root.rows: VerticalLayout {
+                    // The star's column: 20 px and 6 apart.
+                    padding-left: root.stars ? 26px : 0px;
                     Rectangle {
                         height: 19px;
+                        if root.stars: Star {
+                            x: -26px;
+                            y: -1px;
+                            on: r.star;
+                            last: r.last;
+                            name: r.name;
+                            tile: "Graphics";
+                            accent: Theme.c-gpu;
+                            key: "star-" + r.name;
+                            clicked => {
+                                root.star-clicked(i);
+                            }
+                        }
+
                         busy-r := HorizontalLayout {
                             x: parent.width - self.preferred-width;
                             width: self.preferred-width;
@@ -3961,6 +4226,15 @@ component GraphicsCard inherits Rectangle {
                                 vertical-alignment: center;
                             }
 
+                            // Round 8 and 11: the driver gives no temperature.
+                            if r.temp == "" && r.no-temp: Text {
+                                text: "Temp not available";
+                                font-family: "Inter";
+                                font-size: 12.5px;
+                                color: Theme.mute;
+                                vertical-alignment: center;
+                            }
+
                             if r.hotspot != "": Text {
                                 text: (r.temp != "" ? "\u{b7} " : "") + r.hotspot;
                                 font-family: "Inter";
@@ -3999,63 +4273,6 @@ component GraphicsCard inherits Rectangle {
                 }
             }
         }
-    }
-}
-
-// The star of a drive line: filled on the drive the Drive tile shows. A
-// control of its own, beside the line's own button, never inside it.
-component DriveStar inherits Rectangle {
-    in property <bool> on;
-    in property <string> name;
-    callback clicked;
-    width: 20px;
-    height: 20px;
-    border-radius: 5px;
-    background: ta.has-hover ? Theme.bg.with-alpha(0.5) : transparent;
-    accessible-role: AccessibleRole.button;
-    accessible-label: root.on ? root.name + " is on the Drive tile. Back to Automatic" : "Show " + root.name + " on the Drive tile";
-    accessible-description: root.tip;
-    accessible-checked: root.on;
-    accessible-action-default => {
-        root.clicked();
-    }
-    // Round 11's words for a star.
-    property <string> tip: root.on ? "Shown on the tile. Click to stop" : "Show on the tile";
-    Image {
-        width: 14px;
-        height: 14px;
-        source: root.on ? @image-url("star-filled.svg") : @image-url("star.svg");
-        colorize: root.on ? Theme.c-drive : (ta.has-hover ? Theme.ink : Theme.mute);
-    }
-
-    fs := FocusScope {
-        focus-on-click: false;
-        key-pressed(e) => {
-            if (e.text == " " || e.text == "\n") {
-                root.clicked();
-                return accept;
-            }
-            return reject;
-        }
-    }
-
-    ta := TouchArea {
-        clicked => {
-            root.clicked();
-        }
-    }
-
-    Ring {
-        active: fs.has-focus;
-        radius: 5px;
-    }
-
-    Tip {
-        key: "star-" + root.name;
-        text: root.tip;
-        hover: ta.has-hover;
-        focused: fs.has-focus;
-        pressed: ta.pressed;
     }
 }
 
@@ -4511,11 +4728,16 @@ component DrivesCard inherits Rectangle {
                             pressed: pick-ta.pressed;
                         }
 
-                        if root.d.stars: DriveStar {
+                        if root.d.stars: Star {
                             x: 0;
                             y: (root.row-h - self.height) / 2;
                             on: drive.star;
+                            last: drive.last;
                             name: drive.name;
+                            tile: "Drives";
+                            accent: Theme.c-drive;
+                            marked: drive.charted;
+                            key: "star-" + drive.name;
                             clicked => {
                                 root.star-clicked(i);
                             }
@@ -4853,29 +5075,22 @@ export component PanelWindow inherits Window {
     // second link of a card that has two.
     callback card-link(int);
     callback card-link-alt(int);
-    // Graphics: the title ("Graphics" or the shown card's name), the percent,
-    // the leading kind of work (empty for drawing) and the video memory line.
-    in property <string> gpu-head: "Graphics";
-    in property <string> gpu-big: "";
-    in property <string> gpu-tag: "";
-    in property <string> gpu-sub: "";
-    in property <bool> gpu-missing: false;
-    in property <float> gpu-frac;
-    // The drive shown (see view.rs): its name ("C:") and the tile title
-    // ("Drive C: free").
-    in property <string> drive-name: "C:";
-    in property <string> drive-key: "Drive C: free";
-    in property <string> drive-big: "";
-    in property <string> drive-sub: "";
-    in property <bool> drive-missing: false;
-    // More than one drive or card: Settings has a row to choose the tile's.
-    in property <bool> drive-more: false;
-    in property <bool> gpu-more: false;
-    // Settings: the pickers' choices ("Automatic" first) and the chosen one.
-    in property <[string]> drive-choices;
-    in property <[string]> gpu-choices;
-    in property <int> drive-pick: 0;
-    in property <int> gpu-pick: 0;
+    // What the Graphics and Drives tiles show: one entry per starred card
+    // or drive (never none), and the one on show now (`gpu-at`, `drive-at`,
+    // kept in range by the app). With several, the tile takes turns every
+    // 5 s with a fade, only while the panel is shown and Settings closed:
+    // `tiles-turned` asks the app for the next ones.
+    in property <[GpuTurn]> gpu-tiles;
+    in property <[DriveTurn]> drive-tiles;
+    in property <int> gpu-at: 0;
+    in property <int> drive-at: 0;
+    callback tiles-turned;
+    // The Graphics card: more than one card (stars on its rows), and more
+    // than one starred (the tile takes turns). A star was clicked: the
+    // card's index.
+    in property <bool> gpu-stars: false;
+    in property <bool> gpu-turns: false;
+    callback gpu-starred(int);
     // Which bottom tiles are shown (the Battery one only with a battery) and
     // the four switches of the Settings "Show" row.
     in property <bool> show-gpu: true;
@@ -4887,10 +5102,6 @@ export component PanelWindow inherits Window {
     in property <bool> tile-net: true;
     in property <bool> tile-bat: true;
     callback tile-toggled(int, bool);
-    callback drive-picked(int);
-    callback card-picked(int);
-    in property <bool> drive-low: false;
-    in property <float> drive-frac;
     in property <string> net-big: "";
     in property <string> net-sub: "";
     in property <bool> has-battery: false;
@@ -4912,9 +5123,9 @@ export component PanelWindow inherits Window {
     // The window's height: set by the app for the view, the Linux list, the work
     // area and the Settings sheet (see `panel_height` in src/view.rs).
     in property <length> panel-h: 580px;
-    // The footer row's network figures.
+    // The compact Network tile's figure ("↓ 1.7") and its unit ("MB/s").
     in property <string> net-down: "";
-    in property <string> net-up: "";
+    in property <string> net-down-unit: "";
     // Top apps: false sorts by memory, true by processor.
     in property <bool> sort-cpu: false;
     // The Settings screen.
@@ -5040,6 +5251,36 @@ export component PanelWindow inherits Window {
             root.alert-fading = false;
         }
     }
+    // The Graphics and Drives tiles with several starred items take turns,
+    // as the alert line does: every 5 s their words fade out (250 ms), the
+    // app moves them on, and they fade back in. Only while the panel is
+    // shown and Settings closed, so a hidden panel has no timer running.
+    property <GpuTurn> gpu-now: root.gpu-tiles[root.gpu-at];
+    property <DriveTurn> drive-now: root.drive-tiles[root.drive-at];
+    property <bool> gpu-cycles: root.gpu-tiles.length > 1 && root.show-gpu;
+    property <bool> drive-cycles: root.drive-tiles.length > 1 && root.show-drive;
+    property <bool> tiles-fading: false;
+    tile-turn := Timer {
+        interval: 5s;
+        running: root.live && !root.settings-open && (root.gpu-cycles || root.drive-cycles);
+        triggered => {
+            if (Theme.animate) {
+                root.tiles-fading = true;
+                tile-swap.running = true;
+            } else {
+                root.tiles-turned();
+            }
+        }
+    }
+    tile-swap := Timer {
+        interval: 250ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.tiles-turned();
+            root.tiles-fading = false;
+        }
+    }
     changed settings-open => {
         if (root.settings-open) {
             root.alert-open = false;
@@ -5160,9 +5401,11 @@ export component PanelWindow inherits Window {
     // the end, else with More at the top, and its scrolling area gets room
     // under its end for it.
     property <length> low-stop: root.low-need <= 0px ? 0px : (root.low-row-stop >= 0px ? min(root.low-row-stop, root.low-need) : (root.low-need <= root.low-prev-top - 8px ? root.low-prev-top - 8px : root.low-more-top - root.low-pad));
-    // Where the joiner ends: the tile's top, or the footer figure's.
-    property <length> low-base: root.compact ? gpu-tap.y : root.tiles-y;
-    property <length> low-room: max(0px, root.low-base - 8px - root.tiles-bottom - 6px);
+    // Where the joiner ends: the tile's top (expanded), or the small tile's
+    // (compact); the joiner is 8 px tall, 6 in the compact panel (round 11).
+    property <length> low-base: root.compact ? root.cells-y : root.tiles-y;
+    property <length> low-join: root.compact ? 6px : 8px;
+    property <length> low-room: max(0px, root.low-base - root.low-join - root.tiles-bottom - 6px);
     // The list left over the card ends on a whole row: the card grows by
     // what is left under the last whole row (more room at its bottom), and
     // with not even one row left it takes the whole room.
@@ -5181,7 +5424,7 @@ export component PanelWindow inherits Window {
         easing: cubic-bezier(0.33, 1, 0.68, 1);
     }
     // The low card's top edge, and the joiner's place (window px) under it.
-    property <length> low-top: root.low-base - 8px - root.low-h;
+    property <length> low-top: root.low-base - root.low-join - root.low-h;
     // The scrolling area's bottom: the list's place, or 6 px over the low
     // card (the step from one to the other grows with the card, no jump).
     property <length> main-bottom: root.list-bottom - root.low-h - min(root.low-h, max(0px, 14px - (root.low-base - root.list-bottom)));
@@ -5189,18 +5432,24 @@ export component PanelWindow inherits Window {
     property <length> gpu-tile-x: 11px;
     property <length> drive-tile-x: 11px + (root.show-gpu ? root.tile-w + 8px : 0px);
     property <length> net-tile-x: 11px + ((root.show-gpu ? 1 : 0) + (root.show-drive ? 1 : 0)) * (root.tile-w + 8px);
-    property <length> low-jx: root.compact ? (root.shown-card == 3 ? gpu-tap.x : (root.shown-card == 4 ? drive-tap.x : net-tap.x)) : (root.shown-card == 3 ? root.gpu-tile-x : (root.shown-card == 4 ? root.drive-tile-x : root.net-tile-x));
-    property <length> low-jw: root.compact ? (root.shown-card == 3 ? gpu-tap.width : (root.shown-card == 4 ? drive-tap.width : net-tap.width)) : root.tile-w;
+    property <length> low-jx: root.compact ? (9px + (root.shown-card == 3 ? 0 : (root.shown-card == 4 ? (root.show-gpu ? 1 : 0) : (root.show-gpu ? 1 : 0) + (root.show-drive ? 1 : 0))) * (root.cell-w + 6px)) : (root.shown-card == 3 ? root.gpu-tile-x : (root.shown-card == 4 ? root.drive-tile-x : root.net-tile-x));
+    property <length> low-jw: root.compact ? root.cell-w : root.tile-w;
     // The bottom tiles that are shown: the row of tiles shares 358 px evenly,
     // the battery strip sits under it. Sizes as in `Bottom` in src/view.rs.
     property <int> tile-n: (root.show-gpu ? 1 : 0) + (root.show-drive ? 1 : 0) + (root.show-net ? 1 : 0);
     property <length> tile-w: root.tile-n == 0 ? 0px : (358px - (root.tile-n - 1) * 8px) / root.tile-n;
     property <length> block-h: (root.tile-n > 0 ? 83px : 0px) + (root.show-bat ? 32px : 0px) + (root.tile-n > 0 && root.show-bat ? 9px : 0px);
-    // Lines in the compact footer: the figures, then the battery; 0 is no row.
+    // The compact panel's bottom (round 11's `.cbot`): a row of small tiles,
+    // 40 px, sharing 362 px 6 apart, and the battery's own row under it, 9 px
+    // from the bottom edge; with neither, only the border.
     property <int> foot-lines: (root.tile-n > 0 ? 1 : 0) + (root.show-bat ? 1 : 0);
-    property <length> foot-y: root.compact ? root.height - (root.foot-lines == 0 ? 1px : (root.foot-lines == 1 ? 33px : 52px)) : root.height - 35px;
+    property <length> cell-w: root.tile-n == 0 ? 0px : (362px - (root.tile-n - 1) * 6px) / root.tile-n;
+    property <length> bat-cell-y: root.height - 9px - 40px;
+    property <length> cells-y: root.bat-cell-y - (root.show-bat ? 46px : 0px);
+    property <length> cells-top: root.foot-lines == 0 ? root.height - 1px : (root.tile-n > 0 ? root.cells-y : root.bat-cell-y);
+    property <length> foot-y: root.height - 35px;
     property <length> tiles-y: root.height - 43px - root.block-h;
-    property <length> list-bottom: root.compact ? root.foot-y - 4px : (root.block-h > 0px ? root.tiles-y - 9px : root.foot-y - 6px);
+    property <length> list-bottom: root.compact ? root.cells-top - 4px : (root.block-h > 0px ? root.tiles-y - 9px : root.foot-y - 6px);
     property <color> bar: ((root.sort-cpu ? Theme.c-cpu : Theme.c-mem));
 
     Rectangle {
@@ -5560,13 +5809,15 @@ export component PanelWindow inherits Window {
         x: 11px;
         y: root.tiles-y;
         width: root.tile-w;
-        k: root.gpu-head;
-        v: root.gpu-big;
-        tag: root.gpu-tag;
-        s: root.gpu-sub;
-        small-v: root.gpu-missing;
-        bar: !root.gpu-missing;
-        frac: root.gpu-frac;
+        k: root.gpu-now.head;
+        k-key: "title-" + root.gpu-now.head;
+        v: root.gpu-now.big;
+        tag: root.gpu-now.temp;
+        s: root.gpu-now.sub;
+        small-v: root.gpu-now.missing;
+        bar: !root.gpu-now.missing;
+        frac: root.gpu-now.frac;
+        fading: root.tiles-fading && root.gpu-cycles;
         accent: Theme.c-gpu;
         tappable: root.cards-tappable;
         open: root.card == 3;
@@ -5580,13 +5831,16 @@ export component PanelWindow inherits Window {
         x: 11px + (root.show-gpu ? root.tile-w + 8px : 0px);
         y: root.tiles-y;
         width: root.tile-w;
-        k: root.drive-key;
-        v: root.drive-big;
-        s: root.drive-sub;
-        small-v: root.drive-missing;
-        bar: !root.drive-missing;
-        frac: root.drive-frac;
-        accent: root.drive-low ? Theme.warn : Theme.c-drive;
+        k: root.drive-now.head;
+        v: root.drive-now.big;
+        s: root.drive-now.sub;
+        small-v: root.drive-now.missing;
+        bar: !root.drive-now.missing;
+        frac: root.drive-now.frac;
+        fading: root.tiles-fading && root.drive-cycles;
+        // Always the Drives color (round 11): a nearly full drive is the
+        // alert line's to report.
+        accent: Theme.c-drive;
         tappable: root.cards-tappable;
         open: root.card == 4;
         label: "Drives details";
@@ -5686,8 +5940,8 @@ export component PanelWindow inherits Window {
         }
     }
 
-    // footer (the compact one has no line when it has nothing in it)
-    if !root.compact || root.foot-lines > 0: Rectangle {
+    // footer line (the expanded panel's; the compact one has none)
+    if !root.compact: Rectangle {
         x: 1px;
         y: root.foot-y;
         width: root.width - 2px;
@@ -5695,68 +5949,59 @@ export component PanelWindow inherits Window {
         background: Theme.line;
     }
 
-    // footer, compact: small figures in one row (the battery has a second
-    // line, or the first when no figure is shown)
-    // Each figure sits in its own `FootTap` (the figure at x 13 + 10 px
-    // apart, as before), so the one that opens a card can join it.
-    gpu-tap := FootTap {
+    // Compact: round 11's small tiles at the bottom, Graphics, Drives and
+    // Network sharing one row; one click opens a tile's card over the row.
+    if root.compact && root.show-gpu: Cell {
         x: 9px;
-        y: root.foot-y + 5px;
-        width: gpu-fig.width + 8px;
-        visible: root.compact && root.show-gpu;
+        y: root.cells-y;
+        width: root.cell-w;
+        accent: Theme.c-gpu;
+        title: root.gpu-now.head;
+        title-key: "title-" + root.gpu-now.head;
+        figure: root.gpu-now.big;
+        small: root.gpu-now.temp;
+        fading: root.tiles-fading && root.gpu-cycles;
         tappable: root.cards-tappable;
         open: root.card == 3;
         label: "Graphics details";
         clicked => {
             root.card-toggled(3);
         }
-        gpu-fig := FootFig {
-            x: 4px;
-            y: 2px;
-            pre: "Graphics";
-            val: root.gpu-missing ? "n/a" : root.gpu-big;
-            accent: Theme.c-gpu;
-        }
     }
 
-    drive-tap := FootTap {
-        x: root.show-gpu ? gpu-tap.x + gpu-tap.width + 2px : 9px;
-        y: root.foot-y + 5px;
-        width: drive-fig.width + 8px;
-        visible: root.compact && root.show-drive;
+    if root.compact && root.show-drive: Cell {
+        x: 9px + (root.show-gpu ? root.cell-w + 6px : 0px);
+        y: root.cells-y;
+        width: root.cell-w;
+        accent: Theme.c-drive;
+        title: root.drive-now.missing ? "Drive" : root.drive-now.name + " free";
+        figure: root.drive-now.big;
+        fading: root.tiles-fading && root.drive-cycles;
         tappable: root.cards-tappable;
         open: root.card == 4;
         label: "Drives details";
         clicked => {
             root.card-toggled(4);
         }
-        drive-fig := FootFig {
-            x: 4px;
-            y: 2px;
-            pre: root.drive-missing ? "Drive" : root.drive-name;
-            val: root.drive-missing ? "n/a" : root.drive-big;
-            post: root.drive-missing ? "" : "free";
-            accent: root.drive-low ? Theme.warn : Theme.c-drive;
-        }
     }
 
-    net-tap := FootTap {
-        x: root.show-drive ? drive-tap.x + drive-tap.width + 2px : (root.show-gpu ? gpu-tap.x + gpu-tap.width + 2px : 9px);
-        y: root.foot-y + 5px;
-        width: net-fig.width + 8px;
-        visible: root.compact && root.show-net;
+    if root.compact && root.show-net: Cell {
+        x: 9px + ((root.show-gpu ? 1 : 0) + (root.show-drive ? 1 : 0)) * (root.cell-w + 6px);
+        y: root.cells-y;
+        width: root.cell-w;
+        accent: Theme.c-net;
+        title: "Network";
+        figure: root.net-down;
+        small: root.net-down-unit;
+        icon: root.net-icon;
+        icon-bars: root.net-icon-bars;
+        icon-label: root.net-icon-label;
+        icon-key: "net-icon";
         tappable: root.cards-tappable;
         open: root.card == 5;
         label: "Network details";
         clicked => {
             root.card-toggled(5);
-        }
-        net-fig := FootFig {
-            x: 4px;
-            y: 2px;
-            val: root.net-down;
-            val2: root.net-up;
-            accent: Theme.c-net;
         }
     }
 
@@ -5769,7 +6014,7 @@ export component PanelWindow inherits Window {
         x: root.px;
         y: root.low-top;
         width: root.width - 2 * root.px;
-        height: root.low-h + 8px;
+        height: root.low-h + root.low-join;
         visible: root.low-h > 0.5px;
         clip: true;
         Rectangle {
@@ -5784,7 +6029,7 @@ export component PanelWindow inherits Window {
             x: low.jx;
             y: root.low-h - 1px;
             width: root.low-jw;
-            height: 9px;
+            height: root.low-join + 1px;
             background: Theme.sel;
         }
 
@@ -5812,9 +6057,14 @@ export component PanelWindow inherits Window {
                 lines: root.gpu-lines;
                 legend: root.gpu-legend;
                 rows: root.gpu-rows;
+                stars: root.gpu-stars;
+                turns: root.gpu-turns;
                 range: root.card-range;
                 range-picked(i) => {
                     root.card-range-picked(i);
+                }
+                star-clicked(i) => {
+                    root.gpu-starred(i);
                 }
                 link-clicked => {
                     root.card-link(3);
@@ -5873,12 +6123,16 @@ export component PanelWindow inherits Window {
         }
     }
 
-    if root.compact && root.show-bat: FootFig {
-        x: 13px;
-        y: root.foot-y + (root.tile-n > 0 ? 26px : 7px);
-        pre: "Battery";
-        val: root.bat-big;
-        post: "· " + root.bat-sub;
+    // Compact: the battery's own small tile, on a row of its own under the
+    // others (round 11); it opens nothing.
+    if root.compact && root.show-bat: Cell {
+        x: 9px;
+        y: root.bat-cell-y;
+        width: 362px;
+        accent: Theme.mute;
+        title: "Battery";
+        figure: root.bat-big;
+        small: root.bat-sub;
         warn: root.bat-low;
     }
 
@@ -6442,36 +6696,6 @@ export component PanelWindow inherits Window {
                     }
                 }
 
-                if root.drive-more && root.tile-drive: SRow {
-                    name: "Drive";
-                    icon: @image-url("hard-drive.svg");
-                    ctl-w: 150px;
-                    Cycle {
-                        width: 150px;
-                        label: "Drive on the Drive tile";
-                        options: root.drive-choices;
-                        current: root.drive-pick;
-                        picked(i) => {
-                            root.drive-picked(i);
-                        }
-                    }
-                }
-
-                if root.gpu-more && root.tile-gpu: SRow {
-                    name: "Graphics card";
-                    icon: @image-url("circuit-board.svg");
-                    ctl-w: 190px;
-                    Cycle {
-                        width: 190px;
-                        label: "Card on the Graphics tile";
-                        options: root.gpu-choices;
-                        current: root.gpu-pick;
-                        picked(i) => {
-                            root.card-picked(i);
-                        }
-                    }
-                }
-
                 // A newer version: install it, how it goes, or why it failed.
                 if root.update-state > 0: SRow {
                     name: root.update-title;
@@ -6874,40 +7098,6 @@ export component PanelWindow inherits Window {
                             toggled(v) => {
                                 root.tile-toggled(3, v);
                             }
-                        }
-                    }
-                }
-
-                if root.drive-more && root.tile-drive: CRow {
-                    name: "Drive";
-                    icon: @image-url("hard-drive.svg");
-                    ctl-w: 130px;
-                    ctl-h: 30px;
-                    Cycle {
-                        width: 130px;
-                        dense: true;
-                        label: "Drive on the Drive tile";
-                        options: root.drive-choices;
-                        current: root.drive-pick;
-                        picked(i) => {
-                            root.drive-picked(i);
-                        }
-                    }
-                }
-
-                if root.gpu-more && root.tile-gpu: CRow {
-                    name: "Graphics card";
-                    icon: @image-url("circuit-board.svg");
-                    ctl-w: 170px;
-                    ctl-h: 30px;
-                    Cycle {
-                        width: 170px;
-                        dense: true;
-                        label: "Card on the Graphics tile";
-                        options: root.gpu-choices;
-                        current: root.gpu-pick;
-                        picked(i) => {
-                            root.card-picked(i);
                         }
                     }
                 }

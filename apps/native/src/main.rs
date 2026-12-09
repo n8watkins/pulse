@@ -15,6 +15,7 @@ mod marks;
 mod notice;
 mod record;
 mod sessions;
+mod stars;
 mod tray;
 mod update;
 mod view;
