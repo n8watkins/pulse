@@ -637,6 +637,111 @@ mod tests {
         assert!(!last.net_detail.adapters.is_empty());
     }
 
+    /// (working set, private bytes) of this process, MB.
+    fn own_memory() -> (f64, f64) {
+        use windows_sys::Win32::System::ProcessStatus::{
+            K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX,
+        };
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        // SAFETY: a zeroed plain-data struct with its size given.
+        unsafe {
+            let mut c: PROCESS_MEMORY_COUNTERS_EX = core::mem::zeroed();
+            let cb = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+            c.cb = cb;
+            K32GetProcessMemoryInfo(GetCurrentProcess(), (&raw mut c).cast(), cb);
+            let mb = |b: usize| b as f64 / 1_048_576.0;
+            (mb(c.WorkingSetSize), mb(c.PrivateUsage))
+        }
+    }
+
+    /// The cost of each new read on this PC, and what loading AMD's library
+    /// adds to the process and gives back when the worker ends.
+    #[test]
+    fn live_detail_costs() {
+        if !live("live_detail_costs") {
+            return;
+        }
+        let ms = |t: Instant| t.elapsed().as_secs_f64() * 1e3;
+        let median = |mut v: Vec<f64>| {
+            v.sort_by(f64::total_cmp);
+            (v[v.len() / 2], v[v.len() - 1])
+        };
+        let gpus = crate::perf::Extras::new()
+            .read(Wanted::default(), false)
+            .gpus;
+        let before = own_memory();
+        let mut temps = crate::adlx::Temps::default();
+        let t = Instant::now();
+        let first = temps.read();
+        println!(
+            "adlx first read (load, start, read): {:.1} ms, {} cards",
+            ms(t),
+            first.len()
+        );
+        let loaded = own_memory();
+        let mut v = Vec::new();
+        for _ in 0..50 {
+            let t = Instant::now();
+            temps.read();
+            v.push(ms(t));
+        }
+        let (m, x) = median(v);
+        println!("adlx read: median {m:.3} ms, max {x:.3} ms");
+        drop(temps);
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let after = own_memory();
+        println!(
+            "memory (working set, private MB): before {before:.1?}, loaded {loaded:.1?}, unloaded {after:.1?}"
+        );
+        let mut v = Vec::new();
+        for _ in 0..20 {
+            let t = Instant::now();
+            crate::health::win::identify("C:");
+            v.push(ms(t));
+        }
+        let (m, x) = median(v);
+        println!("identify C: median {m:.3} ms, max {x:.3} ms");
+        let (disk, ..) = crate::health::win::identify("C:").expect("C: disk");
+        let mut nsid = 0;
+        let mut v = Vec::new();
+        for _ in 0..50 {
+            let t = Instant::now();
+            crate::health::win::health(disk, &mut nsid);
+            v.push(ms(t));
+        }
+        let (m, x) = median(v);
+        println!("nvme health (open, read, close): median {m:.3} ms, max {x:.3} ms");
+        let mut cards = crate::cards::Cards::new();
+        let mut v = Vec::new();
+        for _ in 0..20 {
+            let t = Instant::now();
+            cards.detail(&gpus);
+            v.push(ms(t));
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let (m, x) = median(v);
+        println!(
+            "graphics detail (shared memory counter and temperatures): median {m:.3} ms, max {x:.3} ms"
+        );
+        let mut x = crate::perf::Extras::new();
+        let w = Wanted {
+            graphics: false,
+            drive_speed: false,
+        };
+        let (mut open, mut hid) = (Vec::new(), Vec::new());
+        for i in 0..40 {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let t = Instant::now();
+            x.read(w, i % 2 == 0);
+            if i % 2 == 0 { &mut open } else { &mut hid }.push(ms(t));
+        }
+        let (mo, xo) = median(open);
+        let (mh, xh) = median(hid);
+        println!(
+            "drives and network only: open {mo:.3} ms (max {xo:.3}), hidden {mh:.3} ms (max {xh:.3})"
+        );
+    }
+
     #[test]
     fn icons_and_names_come_from_the_exe() {
         if !live("icons_and_names_come_from_the_exe") {
