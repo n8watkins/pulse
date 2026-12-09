@@ -33,6 +33,8 @@ export global Theme {
     out property <color> c-cpu: dark ? #60a5fa : #2563eb;
     out property <color> c-mem: dark ? #a78bfa : #7c3aed;
     out property <color> c-gpu: dark ? #fbbf24 : #d97706;
+    // The Graphics chart's second card (its line is dashed too).
+    out property <color> c-gpu2: dark ? #fed7aa : #7c2d12;
     out property <color> c-drive: dark ? #2dd4bf : #0d9488;
     out property <color> c-net: dark ? #f472b6 : #db2777;
     out property <duration> motion: animate ? 400ms : 0ms;
@@ -994,7 +996,7 @@ component FootTap inherits Rectangle {
     @children
 
     fs := FocusScope {
-        enabled: root.tappable;
+        enabled: root.tappable && root.visible;
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n") {
                 root.clicked();
@@ -1005,7 +1007,7 @@ component FootTap inherits Rectangle {
     }
 
     ta := TouchArea {
-        enabled: root.tappable;
+        enabled: root.tappable && root.visible;
         clicked => {
             root.clicked();
         }
@@ -2084,6 +2086,31 @@ export struct CpuCardData {
     speed: string,
 }
 
+// The Graphics card's chart, from `detail::GraphicsCard` in src/detail.rs
+// (the other cards' dashed lines, the legend and the rows are models).
+export struct GpuCardData {
+    line: string,
+    fill: string,
+    empty: float,
+    started: string,
+    started2: string,
+    scale: string,
+    ago: string,
+}
+
+// One graphics card's row in the Graphics card (`detail::GpuRow`).
+export struct GpuRowItem {
+    name: string,
+    built-in: bool,
+    busy: string,
+    work: string,
+    frac: float,
+    mem: string,
+    mem-short: string,
+    temp: string,
+    hotspot: string,
+}
+
 // The time range: 3 min, 1 hour, 24 hours (0 to 2).
 component RangeSeg inherits Rectangle {
     in property <int> current;
@@ -2203,15 +2230,114 @@ component CardLink inherits Rectangle {
     }
 }
 
-// The first row of every card: the time range at the left, the link at the right.
+// A link into Windows as an icon (a card with two links shows them so); it
+// names itself in a tip (`CardTip`) while pointed at or focused (`active`).
+component CardIconLink inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <string> hint;
+    out property <bool> active: ta.has-hover || fs.has-focus;
+    callback clicked;
+    width: 28px;
+    height: 24px;
+    border-radius: 6px;
+    background: ta.has-hover ? Theme.soft : transparent;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.label;
+    accessible-description: root.hint;
+    accessible-action-default => {
+        root.clicked();
+    }
+    Image {
+        width: 16px;
+        height: 16px;
+        source: root.icon;
+        colorize: Theme.ink;
+    }
+
+    fs := FocusScope {
+        enabled: root.visible;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    ta := TouchArea {
+        enabled: root.visible;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    Ring {
+        active: fs.has-focus;
+        radius: 6px;
+    }
+}
+
+// The name of the icon link pointed at, in a small dark label under it.
+component CardTip inherits Rectangle {
+    in property <string> text;
+    width: t.preferred-width + 14px;
+    height: 22px;
+    border-radius: 5px;
+    background: Theme.ink;
+    visible: root.text != "";
+    t := Text {
+        x: 7px;
+        text: root.text;
+        font-family: "Inter";
+        font-size: 12px;
+        font-weight: 500;
+        color: Theme.bg;
+        vertical-alignment: center;
+    }
+}
+
+// The first row of every card: the time range at the left, the link at the
+// right; or two links as icons (`icon1`, `icon2` named `name1`, `name2`),
+// whose name is `tip` while one is pointed at.
 component CardHead inherits Rectangle {
     in property <int> range;
     in property <bool> dense;
     in property <string> link;
     in property <string> link-hint;
+    in property <image> icon1;
+    in property <image> icon2;
+    in property <string> name1;
+    in property <string> name2;
+    in property <string> hint2;
+    out property <string> tip: root.name1 != "" && i1.active ? root.name1 : (root.name2 != "" && i2.active ? root.name2 : "");
     callback range-picked(int);
     callback link-clicked;
+    callback link2-clicked;
     height: root.dense ? 24px : 26px;
+    i1 := CardIconLink {
+        x: i2.x - self.width - 2px;
+        y: (root.height - self.height) / 2;
+        visible: root.name1 != "";
+        icon: root.icon1;
+        label: root.name1;
+        clicked => {
+            root.link-clicked();
+        }
+    }
+
+    i2 := CardIconLink {
+        x: root.width - self.width + 4px;
+        y: (root.height - self.height) / 2;
+        visible: root.name2 != "";
+        icon: root.icon2;
+        label: root.name2;
+        hint: root.hint2;
+        clicked => {
+            root.link2-clicked();
+        }
+    }
     RangeSeg {
         x: 0;
         y: 0;
@@ -3017,6 +3143,321 @@ component ProcessorCard inherits Rectangle {
     }
 }
 
+// The Graphics card: one chart with a line per graphics card (the first
+// with its area, the others dashed) and a legend naming them when there are
+// several, then a row per card with only what the PC reads: use and the
+// kind of work, video memory, and the temperature and hotspot where the
+// driver gives them. It opens above the bottom row (a low card: no joiner
+// of its own) and has no More.
+component GraphicsCard inherits Rectangle {
+    in property <GpuCardData> d;
+    in property <[string]> lines;
+    in property <[string]> legend;
+    in property <[GpuRowItem]> rows;
+    in property <bool> dense;
+    in property <int> range;
+    callback range-picked(int);
+    callback link-clicked;
+    callback link2-clicked;
+    out property <length> full-h: frame.height;
+    property <length> plot-w: root.dense ? 342px : 290px;
+    property <length> plot-h: root.dense ? 34px : 40px;
+    height: frame.height;
+    frame := CardFrame {
+        join: 0px;
+        dense: root.dense;
+        body-h: body.preferred-height;
+        body := VerticalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            padding-top: root.dense ? 8px : 10px;
+            padding-bottom: root.dense ? 8px : 10px;
+            alignment: start;
+            head := CardHead {
+                dense: root.dense;
+                range: root.range;
+                icon1: @image-url("graphics-settings.svg");
+                name1: "Graphics settings";
+                icon2: @image-url("task-manager.svg");
+                name2: "Open Task Manager";
+                hint2: "Windows' own shortcut is Ctrl+Shift+Esc";
+                range-picked(i) => {
+                    root.range-picked(i);
+                }
+                link-clicked => {
+                    root.link-clicked();
+                }
+                link2-clicked => {
+                    root.link2-clicked();
+                }
+            }
+
+            Rectangle {
+                height: 6px;
+            }
+
+            Rectangle {
+                height: chart.height;
+                chart := HistoryChart {
+                    x: 0;
+                    y: 0;
+                    strip: root.dense;
+                    plot-w: root.plot-w;
+                    plot-h: root.plot-h;
+                    line: root.d.line;
+                    fill: root.d.fill;
+                    empty: root.d.empty;
+                    started: root.d.started;
+                    started2: root.d.started2;
+                    scale: root.d.scale;
+                    ago: root.d.ago;
+                    accent: Theme.c-gpu;
+                }
+
+                // The second card on: dashed, the colors taking turns.
+                for l[i] in root.lines: Path {
+                    x: 0;
+                    y: 0;
+                    width: root.plot-w;
+                    height: root.plot-h;
+                    viewbox-x: 0;
+                    viewbox-y: 0;
+                    viewbox-width: root.plot-w / 1px;
+                    viewbox-height: root.plot-h / 1px;
+                    commands: l;
+                    stroke: Math.mod(i, 2) == 0 ? Theme.c-gpu2 : Theme.c-gpu;
+                    stroke-width: 2px;
+                }
+            }
+
+            if root.legend.length > 0: Rectangle {
+                height: 4px;
+            }
+
+            if root.legend.length > 0: HorizontalLayout {
+                height: 18px;
+                spacing: 12px;
+                alignment: start;
+                for name[i] in root.legend: HorizontalLayout {
+                    spacing: 5px;
+                    Rectangle {
+                        width: i == 0 ? 8px : 18px;
+                        if i == 0: Rectangle {
+                            y: 5px;
+                            width: 8px;
+                            height: 8px;
+                            border-radius: 2px;
+                            background: Theme.c-gpu;
+                        }
+                        // The dashed line's look: three dashes.
+                        for k in (i == 0 ? 0 : 3): Rectangle {
+                            x: k * 7px;
+                            y: 8px;
+                            width: 4px;
+                            height: 2.5px;
+                            background: Math.mod(i, 2) == 1 ? Theme.c-gpu2 : Theme.c-gpu;
+                        }
+                    }
+
+                    Text {
+                        text: name;
+                        font-family: "Inter";
+                        font-size: 12.5px;
+                        color: Theme.ink;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 8px;
+            }
+
+            // The compact card: one line per card.
+            if root.dense: VerticalLayout {
+                for r in root.rows: HorizontalLayout {
+                    height: 24px;
+                    spacing: 6px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: r.name;
+                        font-family: "Inter";
+                        font-size: 12.5px;
+                        color: Theme.ink;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    Text {
+                        horizontal-stretch: 0;
+                        min-width: 34px;
+                        text: r.busy;
+                        font-family: "Inter";
+                        font-size: 12.5px;
+                        font-weight: 600;
+                        color: Theme.ink;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+
+                    if r.mem-short != "": Text {
+                        horizontal-stretch: 0;
+                        text: r.mem-short;
+                        font-family: "Inter";
+                        font-size: 12.5px;
+                        color: Theme.mute;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+
+                    if r.temp != "": Text {
+                        horizontal-stretch: 0;
+                        min-width: 44px;
+                        text: r.temp;
+                        font-family: "Inter";
+                        font-size: 12.5px;
+                        color: Theme.mute;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            // The full card: name and use, a bar, video memory and temperature.
+            if !root.dense: VerticalLayout {
+                spacing: 8px;
+                for r in root.rows: VerticalLayout {
+                    Rectangle {
+                        height: 19px;
+                        busy-r := HorizontalLayout {
+                            x: parent.width - self.preferred-width;
+                            width: self.preferred-width;
+                            spacing: 4px;
+                            Text {
+                                text: r.busy;
+                                font-family: "Inter";
+                                font-size: 12.5px;
+                                font-weight: r.busy != "Not reported" ? 600 : 400;
+                                color: r.busy != "Not reported" ? Theme.ink : Theme.mute;
+                                vertical-alignment: center;
+                            }
+
+                            if r.work != "": Text {
+                                text: r.work;
+                                font-family: "Inter";
+                                font-size: 12.5px;
+                                color: Theme.mute;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        nm := Text {
+                            x: 0;
+                            width: min(self.preferred-width, max(0px, parent.width - busy-r.width - 8px - (r.built-in ? bi.preferred-width + 5px : 0px)));
+                            text: r.name;
+                            font-family: "Inter";
+                            font-size: 13px;
+                            font-weight: 600;
+                            color: Theme.ink;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        bi := Text {
+                            x: nm.width + 5px;
+                            visible: r.built-in;
+                            text: "built in";
+                            font-family: "Inter";
+                            font-size: 12.5px;
+                            color: Theme.mute;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    Rectangle {
+                        height: 4px;
+                    }
+
+                    Rectangle {
+                        height: 5px;
+                        border-radius: 3px;
+                        background: Theme.line;
+                        clip: true;
+                        Rectangle {
+                            x: 0;
+                            width: parent.width * r.frac;
+                            border-radius: 3px;
+                            background: Theme.c-gpu;
+                        }
+                    }
+
+                    Rectangle {
+                        height: 4px;
+                    }
+
+                    Rectangle {
+                        height: 18px;
+                        temp := HorizontalLayout {
+                            x: parent.width - self.preferred-width;
+                            width: self.preferred-width;
+                            spacing: 4px;
+                            if r.temp != "": Text {
+                                text: r.temp;
+                                font-family: "Inter";
+                                font-size: 12.5px;
+                                font-weight: 600;
+                                color: Theme.ink;
+                                vertical-alignment: center;
+                            }
+
+                            if r.hotspot != "": Text {
+                                text: (r.temp != "" ? "\u{b7} " : "") + r.hotspot;
+                                font-family: "Inter";
+                                font-size: 12.5px;
+                                color: Theme.mute;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        if r.mem != "": HorizontalLayout {
+                            x: 0;
+                            width: max(0px, parent.width - temp.width - (temp.width > 0px ? 8px : 0px));
+                            spacing: 4px;
+                            alignment: start;
+                            Text {
+                                horizontal-stretch: 0;
+                                text: "Video memory";
+                                font-family: "Inter";
+                                font-size: 12.5px;
+                                color: Theme.mute;
+                                vertical-alignment: center;
+                            }
+
+                            Text {
+                                horizontal-stretch: 1;
+                                text: r.mem;
+                                font-family: "Inter";
+                                font-size: 12.5px;
+                                font-weight: 600;
+                                color: Theme.ink;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        CardTip {
+            x: frame.width - 6px - self.width;
+            y: body.padding-top + head.height + 2px;
+            text: head.tip;
+        }
+    }
+}
+
 export component PanelWindow inherits Window {
     in property <string> status: "";
     in property <bool> status-warn: false;
@@ -3042,11 +3483,17 @@ export component PanelWindow inherits Window {
     in property <CpuCardData> cpu-card;
     in property <[float]> cpu-cores;
     in property <[AppItem]> cpu-apps;
+    in property <GpuCardData> gpu-card;
+    in property <[string]> gpu-lines;
+    in property <[string]> gpu-legend;
+    in property <[GpuRowItem]> gpu-rows;
     callback card-toggled(int);
     callback card-range-picked(int);
     callback card-more-toggled;
-    // A card's link into Windows was clicked (the card's number).
+    // A card's link into Windows was clicked (the card's number), and the
+    // second link of a card that has two.
     callback card-link(int);
+    callback card-link-alt(int);
     // Graphics: the title ("Graphics" or the shown card's name), the percent,
     // the leading kind of work (empty for drawing) and the video memory line.
     in property <string> gpu-head: "Graphics";
@@ -3245,7 +3692,7 @@ export component PanelWindow inherits Window {
     property <bool> low-open: root.card >= 3;
     // Graphics (3): its whole height (More as it is), where its More row
     // starts and where the row above More starts; 0 when it is not open.
-    property <length> gpu-low-full: 0px;
+    property <length> gpu-low-full: root.card == 3 ? gpu.full-h : 0px;
     property <length> gpu-low-more-top: 0px;
     property <length> gpu-low-prev-top: 0px;
 
@@ -3607,11 +4054,11 @@ export component PanelWindow inherits Window {
         bar: !root.gpu-missing;
         frac: root.gpu-frac;
         accent: Theme.c-gpu;
-        more: root.gpu-more;
-        open: root.list-open == 2;
-        label: "Graphics cards: show all " + root.gpu-list.length;
+        tappable: !root.settings-open;
+        open: root.card == 3;
+        label: "Graphics details";
         clicked => {
-            root.list-open = root.list-open == 2 ? 0 : 2;
+            root.card-toggled(3);
         }
     }
 
@@ -3729,9 +4176,12 @@ export component PanelWindow inherits Window {
         y: root.foot-y + 5px;
         width: gpu-fig.width + 8px;
         visible: root.compact && root.show-gpu;
-        tappable: false;
-        open: false;
+        tappable: !root.settings-open;
+        open: root.card == 3;
         label: "Graphics details";
+        clicked => {
+            root.card-toggled(3);
+        }
         gpu-fig := FootFig {
             x: 4px;
             y: 2px;
@@ -3812,6 +4262,26 @@ export component PanelWindow inherits Window {
             content-h: root.low-full;
 
             // Graphics card (3).
+            gpu := GraphicsCard {
+                y: 0;
+                width: parent.width;
+                visible: root.shown-card == 3;
+                dense: root.compact;
+                d: root.gpu-card;
+                lines: root.gpu-lines;
+                legend: root.gpu-legend;
+                rows: root.gpu-rows;
+                range: root.card-range;
+                range-picked(i) => {
+                    root.card-range-picked(i);
+                }
+                link-clicked => {
+                    root.card-link(3);
+                }
+                link2-clicked => {
+                    root.card-link-alt(3);
+                }
+            }
 
             // Drives card (4).
 
