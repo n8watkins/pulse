@@ -194,6 +194,12 @@ jobs:
             --url http://127.0.0.1:8765/setup.exe --out out/feed/good/pulse-windows.json
           python scripts/write-feed.py --version "$NEW" --sig out/feed/other.exe.sig \
             --url http://127.0.0.1:8765/setup.exe --out out/feed/bad/pulse-windows.json
+          # The running version itself: up to date, nothing to show.
+          mkdir -p out/feed/current
+          cp out/feed/other.exe out/feed/current.exe
+          npx --yes "$TAURI_CLI" signer sign --app-version "$OLD" out/feed/current.exe > /dev/null
+          python scripts/write-feed.py --version "$OLD" --sig out/feed/current.exe.sig \
+            --url http://127.0.0.1:8765/current.exe --out out/feed/current/pulse-windows.json
           cat out/feed/good/pulse-windows.json
       - name: Install the older test setup, then update it from the feeds
         shell: pwsh
@@ -281,6 +287,33 @@ jobs:
             Remove-Item out\shots\pulse-shot-copy.exe -ErrorAction SilentlyContinue
             Remove-Item out\shots\settings -Recurse -ErrorAction SilentlyContinue
           }
+      - name: Processor time while hidden, by update state
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $server = Start-Process -FilePath python -ArgumentList "-m", "http.server", "8765", "--bind", "127.0.0.1", "--directory", "`"$((Resolve-Path out\feed).Path)`"" -PassThru -WindowStyle Hidden
+          function Cpu([string]$feed, [int]$run) {
+            $env:PULSE_SAMPLE = "1"
+            $env:PULSE_SETTINGS_DIR = Join-Path $env:RUNNER_TEMP ("pulse-cpu-" + [guid]::NewGuid().ToString("N"))
+            New-Item -ItemType Directory -Force $env:PULSE_SETTINGS_DIR | Out-Null
+            $env:PULSE_INSTANCE_NAME = "pulse-cpu-" + [guid]::NewGuid().ToString("N")
+            $env:PULSE_AUTOSTART_NAME = "Pulse CPU test"
+            if ($feed) { $env:PULSE_UPDATE_FEED = "http://127.0.0.1:8765/$feed/pulse-windows.json" } else { Remove-Item env:PULSE_UPDATE_FEED -ErrorAction SilentlyContinue }
+            $p = Start-Process -FilePath out\exe\test-updates.exe -PassThru
+            Start-Sleep -Seconds 12
+            $p.Refresh(); $c0 = $p.TotalProcessorTime; $t0 = Get-Date
+            Start-Sleep -Seconds 40
+            $p.Refresh(); $c1 = $p.TotalProcessorTime; $t1 = Get-Date
+            Stop-Process -Id $p.Id -Force
+            [pscustomobject]@{ feed = $(if ($feed) { $feed } else { "none" }); run = $run; cpuPctOfOneCore = [math]::Round(100 * ($c1 - $c0).TotalSeconds / ($t1 - $t0).TotalSeconds, 3) }
+          }
+          try {
+            $rows = foreach ($run in 1..2) { foreach ($feed in @("", "current", "good")) { Cpu $feed $run } }
+          } finally {
+            Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
+          }
+          $rows | Format-Table -AutoSize | Out-String | Write-Output
+          $rows | ConvertTo-Json | Set-Content out\cpu-by-state.json
       - name: Memory with and without a feed to check
         shell: pwsh
         run: |
@@ -315,6 +348,7 @@ jobs:
             out/measure-off
             out/measure-feed
             out/memory-updates.json
+            out/cpu-by-state.json
             out/feed/*.json
             out/feed/*/*.json
           if-no-files-found: warn
