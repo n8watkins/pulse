@@ -3,9 +3,10 @@
 //! software), read from DXGI at start and again only when the counters name a
 //! card the list does not have.
 
+use crate::adlx::{self, Temps};
 use crate::gpu::{self, Adapter, Luid};
 use crate::perf::Query;
-use crate::{Gpu, GpuEngine};
+use crate::{Gpu, GpuDetail, GpuEngine};
 use core::ffi::c_void;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -32,9 +33,17 @@ const MEMORY: &str = r"\GPU Adapter Memory(*)\Dedicated Usage";
 /// cards the counters name (a card DXGI does not list stays unknown).
 const RELIST: Duration = Duration::from_secs(60);
 
+/// Shared system memory in use, one instance per (card, physical GPU).
+const SHARED: &str = r"\GPU Adapter Memory(*)\Shared Usage";
+
 pub(crate) struct Cards {
     engines: Option<Query>,
     memory: Option<Query>,
+    /// The shared memory counter, opened the first time the open panel asks
+    /// (`None` before that; `Some(None)` when it cannot be opened).
+    shared: Option<Option<Query>>,
+    /// The temperatures, from AMD's library (see `adlx`).
+    temps: Temps,
     adapters: Vec<Adapter>,
     /// LUIDs of software adapters, left out of the cards.
     software: Vec<Luid>,
@@ -48,11 +57,36 @@ impl Cards {
         Self {
             engines: Query::new(&[ENGINES]),
             memory: Query::new(&[MEMORY]),
+            shared: None,
+            temps: Temps::default(),
             adapters,
             software,
             listed_at: Instant::now(),
             last: Vec::new(),
         }
+    }
+
+    /// The Graphics card's figures for `gpus` (this read's cards), in their
+    /// order. Only the open panel calls it.
+    pub fn detail(&mut self, gpus: &[Gpu]) -> Vec<GpuDetail> {
+        let shared = read_all(
+            self.shared
+                .get_or_insert_with(|| Query::new(&[SHARED]))
+                .as_ref(),
+        )
+        .map(|items| gpu::memory_by_card(items.iter().map(|(n, v, ok)| (n.as_str(), *v, *ok))));
+        let amd = self.temps.read();
+        adlx::match_cards(gpus, &amd)
+            .into_iter()
+            .zip(gpus)
+            .map(|(a, g)| GpuDetail {
+                luid: g.luid,
+                temp_c: a.and_then(|a| a.temp_c),
+                hotspot_c: a.and_then(|a| a.hotspot_c),
+                integrated: a.and_then(|a| a.integrated),
+                shared_used: shared.as_ref().and_then(|m| m.get(&g.luid).copied()),
+            })
+            .collect()
     }
 
     pub fn read(&mut self) -> Vec<Gpu> {
