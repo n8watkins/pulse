@@ -627,9 +627,6 @@ pub struct DrivesCard {
     /// card: its first [`DRIVE_LINES_SHOWN`] lines, so it never ends on half
     /// a line.
     pub list_max: f32,
-    /// The More row's muted words; under More, `rows` again with their kind,
-    /// model and size.
-    pub more_label: String,
 }
 
 /// What a drive's health line says. Only NVMe drives have one: every other
@@ -669,15 +666,16 @@ pub struct DriveRow {
     pub life: String,
     pub temp: String,
     pub status: String,
-    /// Under More: "NVMe SSD · Samsung SSD 990 PRO 1TB" and "of 931 GB".
-    pub detail: String,
-    pub size: String,
     /// The whole line in words, for assistive technology.
     pub said: String,
-    /// Where the line starts in the list, logical px from the list's top
-    /// (the lines above it with their health lines), so More's reveal can
-    /// stop on a whole line.
-    pub top: f32,
+    /// The line's tip (round 11 has no More row; what it held is here):
+    /// "C: Windows, NVMe SSD, Samsung SSD 990 PRO 1TB. 296 GB free of
+    /// 931 GB. Read 3.0 MB/s, write 1.0 MB/s. Reported by the drive: 6% of
+    /// its life used, 38 °C, no warnings."
+    pub tip: String,
+    /// The health line's tip: "Reported by the drive: 6% of its life used,
+    /// 38 °C, no warnings"; empty without a health report.
+    pub health_tip: String,
 }
 
 /// A drive's line and its health line, logical px (`DrivesCard` in
@@ -791,12 +789,67 @@ pub fn health_words(h: &pulse_readings::NvmeHealth) -> String {
         .join(", ")
 }
 
-/// One drive's line.
+/// What an NVMe drive reports, in the words of round 11's tips: "Reported by
+/// the drive: 6% of its life used, 38 °C, no warnings".
+fn health_tip(life: &str, temp: &str, warnings: &str) -> String {
+    let mut tip = format!("Reported by the drive: {life} of its life used");
+    if !temp.is_empty() {
+        let _ = write!(tip, ", {temp}");
+    }
+    let _ = write!(
+        tip,
+        ", {}",
+        if warnings.is_empty() {
+            "no warnings"
+        } else {
+            warnings
+        }
+    );
+    tip
+}
+
+/// A drive line's tip: what the drive is, its size, what it moves now (when
+/// speeds are measured) and what it reports about its health.
+fn drive_tip(
+    row: &DriveRow,
+    kind: &str,
+    model: &str,
+    total: &str,
+    speeds: Option<(u64, u64)>,
+) -> String {
+    let mut tip = row.name.clone();
+    let what: Vec<&str> = [row.label.as_str(), kind, model]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !what.is_empty() {
+        let _ = write!(tip, " {}.", what.join(", "));
+    }
+    let _ = write!(tip, " {} free of {total}.", row.free);
+    match speeds {
+        Some((0, 0)) => tip.push_str(" Idle."),
+        Some((read, write)) => {
+            let _ = write!(tip, " Read {}, write {}.", rate(read), rate(write));
+        }
+        None => {}
+    }
+    match row.health {
+        HealthLine::Good | HealthLine::Warn => {
+            let _ = write!(tip, " {}.", row.health_tip);
+        }
+        HealthLine::Missing => tip.push_str(" This drive does not report its health."),
+        HealthLine::None => {}
+    }
+    tip
+}
+
+/// One drive's line. `speeds`: whether the drives' speeds are measured.
 fn drive_row(
     d: &pulse_readings::Drive,
     info: Option<&pulse_readings::DiskInfo>,
     star: bool,
     charted: bool,
+    speeds: bool,
 ) -> DriveRow {
     use pulse_readings::DriveBus;
     let label = d.label.clone().unwrap_or_default();
@@ -866,7 +919,12 @@ fn drive_row(
     if star {
         said.push_str(" Shown on the Drive tile.");
     }
-    DriveRow {
+    let health_tip = match health {
+        HealthLine::Good => health_tip(&life, &temp, ""),
+        HealthLine::Warn => health_tip(&life, &temp, &status),
+        HealthLine::Missing | HealthLine::None => String::new(),
+    };
+    let mut row = DriveRow {
         name: d.name.clone(),
         label,
         used_frac: d.used_share().clamp(0.0, 1.0),
@@ -879,11 +937,18 @@ fn drive_row(
         life,
         temp,
         status,
-        detail,
-        size: format!("of {total}"),
         said,
-        top: 0.0,
-    }
+        tip: String::new(),
+        health_tip,
+    };
+    row.tip = drive_tip(
+        &row,
+        &kind,
+        &model,
+        &total,
+        speeds.then_some((d.read_bps, d.write_bps)),
+    );
+    row
 }
 
 /// Builds the Drives card: `drives` as the tile lists them, their disks from
@@ -920,19 +985,16 @@ pub fn drives(
         ),
         None => (String::new(), String::new(), String::new()),
     };
-    let mut top = 0.0;
     let rows: Vec<DriveRow> = drives
         .iter()
         .map(|d| {
-            let mut r = drive_row(
+            drive_row(
                 d,
                 detail.of(&d.name),
                 drives.len() > 1 && shown.is_some_and(|s| std::ptr::eq(s, d)),
                 drives.len() > 1 && charted.is_some_and(|c| std::ptr::eq(c, d)),
-            );
-            r.top = top;
-            top += r.height();
-            r
+                detail.speeds,
+            )
         })
         .collect();
     DrivesCard {
@@ -957,11 +1019,6 @@ pub fn drives(
             .sum::<f32>()
             .max(DRIVE_ROW_H),
         rows,
-        more_label: if ask.dense {
-            "kind, model and size".to_owned()
-        } else {
-            "kind, model and size of each drive".to_owned()
-        },
     }
 }
 
@@ -1256,9 +1313,9 @@ pub struct NetworkCard {
 pub struct AdapterRow {
     /// The connection's name in Windows ("Ethernet", "Wi-Fi").
     pub name: String,
-    /// Under the name, muted (full card only): the model, after the signal
-    /// for Wi-Fi ("strong signal, 84% · Intel Wi-Fi 6E AX211 160MHz"). May be
-    /// empty.
+    /// After the name, muted (full card only): the model, then the Wi-Fi
+    /// signal or that it is not connected ("Intel Wi-Fi 6E AX211 160MHz ·
+    /// strong signal"). May be empty.
     pub model: String,
     pub wifi: bool,
     pub connected: bool,
@@ -1266,11 +1323,14 @@ pub struct AdapterRow {
     /// connected Wi-Fi whose signal Windows did not give (it is connected, the
     /// icon claims nothing more); 0 while not connected.
     pub bars: i32,
-    /// "1.6 MB/s" and "190 KB/s"; empty while not connected.
+    /// "1.6 MB/s" and "190 KB/s"; "0 MB/s" and "0 KB/s" while not connected.
     pub down: String,
     pub up: String,
-    /// The whole line for assistive technology and the tip.
+    /// The whole line for assistive technology.
     pub label: String,
+    /// The line's tip: "Wi-Fi: Intel Wi-Fi 6E AX211 160MHz · strong signal";
+    /// empty without a model.
+    pub tip: String,
 }
 
 /// What the Network card needs besides the snapshot and the store.
@@ -1343,30 +1403,38 @@ fn adapter_row(a: &pulse_readings::NetAdapter) -> AdapterRow {
     let wifi = a.kind == NetKind::WiFi;
     let mut model = clean_model(&a.model);
     let mut bars = 0;
-    let mut signal = String::new();
+    // After the model, as round 11: the Wi-Fi signal in words (only when
+    // Windows gave it; nothing is guessed), or that it is not connected.
+    let mut state = "";
     if wifi && a.connected {
         bars = 3;
-        // The signal only when Windows gave it; nothing is guessed.
         if let Some(pct) = a.signal_pct() {
             let (words, n) = signal_words(pct);
             bars = n;
-            signal = format!("{words}, {pct}%");
+            state = words;
         }
+    } else if !a.connected {
+        state = "not connected";
     }
-    // The signal first: the line cuts the end of a long model, never it.
-    if !signal.is_empty() {
+    if !state.is_empty() {
         if !model.is_empty() {
-            signal.push_str(" \u{b7} ");
+            model.push_str(" \u{b7} ");
         }
-        model.insert_str(0, &signal);
+        model.push_str(state);
     }
+    // An adapter that is not connected moves nothing: round 11 shows zeros.
     let (down, up) = if a.connected {
         (
             format!("{}/s", view::format_bytes(a.down_bps)),
             format!("{}/s", view::format_bytes(a.up_bps)),
         )
     } else {
-        (String::new(), String::new())
+        ("0 MB/s".to_owned(), "0 KB/s".to_owned())
+    };
+    let tip = if model.is_empty() {
+        String::new()
+    } else {
+        format!("{}: {model}", a.name)
     };
     let mut label = a.name.clone();
     if !model.is_empty() {
@@ -1374,8 +1442,6 @@ fn adapter_row(a: &pulse_readings::NetAdapter) -> AdapterRow {
     }
     if a.connected {
         let _ = write!(label, ", down {down}, up {up}");
-    } else {
-        label.push_str(", not connected");
     }
     AdapterRow {
         name: a.name.clone(),
@@ -1386,6 +1452,7 @@ fn adapter_row(a: &pulse_readings::NetAdapter) -> AdapterRow {
         down,
         up,
         label,
+        tip,
     }
 }
 
@@ -1912,17 +1979,49 @@ mod tests {
             ("6%", "38 \u{b0}C", "Good")
         );
         assert!((a.life_frac - 0.06).abs() < 1e-6);
-        assert_eq!(a.detail, "NVMe SSD \u{b7} Model C:");
-        assert_eq!(a.size, "of 931 GB");
         assert_eq!(
             a.said,
             "C: Windows, NVMe SSD \u{b7} Model C:. 296 GB free of 931 GB. 6% of its life used, \
              38 \u{b0}C, Good. Shown on the Drive tile."
         );
-        // SATA: no health line at all.
+        // The line's tip holds what round 10's More row did (kind, model,
+        // size), the speeds and the health; the health line's tip the
+        // health alone, in round 11's words.
+        assert_eq!(
+            a.tip,
+            "C: Windows, NVMe SSD, Model C:. 296 GB free of 931 GB. Read 3.0 MB/s, write \
+             1.0 MB/s. Reported by the drive: 6% of its life used, 38 \u{b0}C, no warnings."
+        );
+        assert_eq!(
+            a.health_tip,
+            "Reported by the drive: 6% of its life used, 38 \u{b0}C, no warnings"
+        );
+        // SATA: no health line at all, and no label: the kind follows the letter.
         assert_eq!(b.health, HealthLine::None);
-        assert!(b.status.is_empty() && b.life.is_empty());
-        assert_eq!(b.detail, "SATA SSD \u{b7} Model D:");
+        assert!(b.status.is_empty() && b.life.is_empty() && b.health_tip.is_empty());
+        assert_eq!(
+            b.tip,
+            "D: SATA SSD, Model D:. 38.0 GB free of 931 GB. Read 3.0 MB/s, write 1.0 MB/s."
+        );
+    }
+
+    #[test]
+    fn a_drive_tip_says_idle_and_leaves_out_what_is_not_known() {
+        let (mut list, mut detail) = two_drives();
+        list[1].read_bps = 0;
+        list[1].write_bps = 0;
+        let store = Store::new(Instant::now());
+        let c = drives(&list, &detail, &store, Instant::now(), DRV_ASK);
+        assert_eq!(
+            c.rows[1].tip,
+            "D: SATA SSD, Model D:. 38.0 GB free of 931 GB. Idle."
+        );
+        // Speeds not measured, kind and model unknown: only what is known.
+        detail.speeds = false;
+        detail.drives.clear();
+        let c = drives(&list, &detail, &store, Instant::now(), DRV_ASK);
+        assert_eq!(c.rows[0].tip, "C: Windows. 296 GB free of 931 GB.");
+        assert_eq!(c.rows[1].tip, "D: 38.0 GB free of 931 GB.");
     }
 
     #[test]
@@ -1942,11 +2041,24 @@ mod tests {
         assert_eq!(a.life, "130%");
         assert_eq!(a.life_frac, 1.0);
         assert!(a.temp.is_empty());
+        assert_eq!(
+            a.health_tip,
+            "Reported by the drive: 130% of its life used, Spare blocks low, 8 media errors"
+        );
+        assert!(a.tip.ends_with(&format!(" {}.", a.health_tip)), "{}", a.tip);
         // NVMe that did not answer.
         detail.drives[0].health = None;
         let c = drives(&list, &detail, &store, Instant::now(), DRV_ASK);
         assert_eq!(c.rows[0].health, HealthLine::Missing);
         assert_eq!(c.rows[0].status, "Health not available");
+        assert!(c.rows[0].health_tip.is_empty());
+        assert!(
+            c.rows[0]
+                .tip
+                .ends_with(" This drive does not report its health."),
+            "{}",
+            c.rows[0].tip
+        );
         // A health report on a drive that is not NVMe is never shown.
         detail.drives[1].health = Some(health(10, Some(30)));
         let c = drives(&list, &detail, &store, Instant::now(), DRV_ASK);
@@ -1955,7 +2067,7 @@ mod tests {
         detail.drives.clear();
         let c = drives(&list, &detail, &store, Instant::now(), DRV_ASK);
         assert!(c.rows.iter().all(|r| r.health == HealthLine::None));
-        assert_eq!(c.rows[0].detail, "Kind not reported");
+        assert!(c.rows[0].said.contains("Kind not reported"));
         let one = health(1, None);
         assert_eq!(health_words(&one), "");
         let all = pulse_readings::NvmeHealth {
@@ -2108,10 +2220,6 @@ mod tests {
         assert_eq!(c.rows[0].life, "255%");
         // Five lines, two with a health line: the list's room before it scrolls.
         assert_eq!(c.list_max, 5.0 * 25.0 + 2.0 * 16.0);
-        // Each line knows where it starts: after a warning, a missing health
-        // line, then plain lines.
-        let tops: Vec<f32> = c.rows.iter().map(|r| r.top).collect();
-        assert_eq!(tops, [0.0, 41.0, 82.0, 107.0, 132.0]);
         let mut six = list.clone();
         six.push(drive("J:", None, 1, 2));
         let c6 = drives(
@@ -2122,7 +2230,7 @@ mod tests {
             DRV_ASK,
         );
         assert_eq!(c6.list_max, c.list_max);
-        assert_eq!(c.rows[4].detail, "Kind not reported");
+        assert!(c.rows[4].said.contains("Kind not reported"));
     }
 
     fn adapter(name: &str, wifi: bool, connected: bool) -> pulse_readings::NetAdapter {
@@ -2231,11 +2339,15 @@ mod tests {
             e.label,
             "Ethernet: Realtek PCIe 2.5GbE Family Controller, down 1.6 MB/s, up 190 KB/s"
         );
-        // -58 dBm is 84 in Windows' quality: strong, three arcs.
+        // One line, name then model; the whole of it in the tip.
+        assert_eq!(e.tip, "Ethernet: Realtek PCIe 2.5GbE Family Controller");
+        // -58 dBm is 84 in Windows' quality: strong, three arcs; the words
+        // after the model, as round 11.
         assert!(w.wifi);
+        assert_eq!(w.model, "Intel Wi-Fi 6E AX211 160MHz \u{b7} strong signal");
         assert_eq!(
-            w.model,
-            "strong signal, 84% \u{b7} Intel Wi-Fi 6E AX211 160MHz"
+            w.tip,
+            "Wi-Fi: Intel Wi-Fi 6E AX211 160MHz \u{b7} strong signal"
         );
         assert_eq!(w.bars, 3);
     }
@@ -2244,15 +2356,15 @@ mod tests {
     fn the_signal_is_shown_only_when_windows_gave_it() {
         let mut a = adapter("Wi-Fi", true, true);
         for (dbm, words, bars) in [
-            (-60, "strong signal, 80%", 3),
-            (-67, "fair signal, 66%", 2),
-            (-83, "fair signal, 34%", 2),
-            (-84, "weak signal, 32%", 1),
-            (-95, "weak signal, 10%", 1),
+            (-60, "strong signal", 3),
+            (-67, "fair signal", 2),
+            (-83, "fair signal", 2),
+            (-84, "weak signal", 1),
+            (-95, "weak signal", 1),
         ] {
             a.signal_dbm = Some(dbm);
             let r = adapter_row(&a);
-            assert!(r.model.starts_with(words), "{dbm}: {}", r.model);
+            assert!(r.model.ends_with(words), "{dbm}: {}", r.model);
             assert_eq!(r.bars, bars, "{dbm}");
         }
         // Connected, no signal from Windows: no words, the icon claims only
@@ -2261,19 +2373,30 @@ mod tests {
         let r = adapter_row(&a);
         assert_eq!(r.model, "Intel Wi-Fi 6E AX211 160MHz");
         assert_eq!(r.bars, 3);
-        // Not connected: no speeds, no signal, no lit arcs.
+        // Not connected: zero speeds and no lit arcs, as round 11, and the
+        // line says why.
         let off = adapter_row(&adapter("Wi-Fi", true, false));
-        assert!(off.down.is_empty() && off.up.is_empty());
+        assert_eq!((off.down.as_str(), off.up.as_str()), ("0 MB/s", "0 KB/s"));
         assert_eq!(off.bars, 0);
         assert!(!off.connected);
         assert_eq!(
-            off.label,
-            "Wi-Fi: Intel Wi-Fi 6E AX211 160MHz, not connected"
+            off.model,
+            "Intel Wi-Fi 6E AX211 160MHz \u{b7} not connected"
         );
+        assert_eq!(
+            off.label,
+            "Wi-Fi: Intel Wi-Fi 6E AX211 160MHz \u{b7} not connected"
+        );
+        assert_eq!(off.tip, off.label);
         // No model and a signal: the signal alone.
         a.model = String::new();
         a.signal_dbm = Some(-75);
-        assert_eq!(adapter_row(&a).model, "fair signal, 50%");
+        let bare = adapter_row(&a);
+        assert_eq!(bare.model, "fair signal");
+        assert_eq!(bare.tip, "Wi-Fi: fair signal");
+        // No model at all: no tip (the name says it all).
+        a.signal_dbm = None;
+        assert!(adapter_row(&a).tip.is_empty());
     }
 
     #[test]

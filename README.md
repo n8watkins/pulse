@@ -82,7 +82,7 @@ The Windows call lives in `apps/native/src/notice.rs`, so another platform can s
 
 ## Detail cards
 
-Tapping a tile opens its detail card under it: a chart over 3 minutes, 1 hour or 24 hours, rows of figures, a More row for the rest (Graphics and Network have none), and one or two links into Windows at the top right (one as words, two as icons that name themselves in a tip).
+Tapping a tile opens its detail card under it: a chart over 3 minutes, 1 hour or 24 hours, rows of figures, a More row for the rest (Graphics, Drives and Network have none), and one or two links into Windows at the top right (one as words, two as icons that name themselves in a tip).
 The tile takes the open look (`Theme.sel`) and a joiner ties it to the card; tapping it again, Esc or hiding the panel closes the card.
 Every card opens on the range chosen in Settings with More closed, and opens whole with no scrollbar in both panels at their full height.
 Settings has two rows for the cards, in both panels: "Detail cards" (a switch, on by default; off, the tiles and the compact footer figures are not buttons and open nothing, and an open card closes) and "History opens on" (3 min, 1 hour or 24 hours; 1 hour by default), saved as `detail_cards` and `history_range` (`"3m"`, `"1h"`, `"24h"`) in `settings.json`.
@@ -128,7 +128,8 @@ Under it is one line per drive: its letter and label, a bar of the space used an
 With more than one drive each line has two controls side by side: a star that puts the drive on the Drive tile (a filled star is the tile's drive; clicking it goes back to Automatic), and the line itself, a button that charts that drive and marks its line.
 The card opens charting the tile's drive.
 Five lines show before the list scrolls inside the card.
-More lists each drive's kind and model and its size.
+The card has no More row (round 11): pointing at a drive's line shows its kind, model, size, speeds and health in a tip ("C: Windows, NVMe SSD, Samsung SSD 990 PRO 1TB. 296 GB free of 931 GB. Read 3.2 MB/s, write 1.1 MB/s. Reported by the drive: 6% of its life used, 38 °C, no warnings."), and pointing at a health line what the drive reports ("Reported by the drive: 6% of its life used, 38 °C, no warnings").
+A star's tip says "Show on the tile", or "Shown on the tile. Click to stop" on the tile's drive.
 Its two links are icons at the top right that name themselves in a tip, as on the Graphics card: "Open This PC" (`shell:MyComputerFolder`) and "Disks & volumes" in Settings (`ms-settings:disks-and-volumes`).
 Past five lines the list's edges fade in the card's color while it scrolls; it has no thumb of its own beside the card's.
 Where the figures come from (no administrator rights; `crates/pulse-readings/src/drives.rs` and `health.rs`, read only while the panel is open, except the speeds and free space):
@@ -141,8 +142,10 @@ Where the figures come from (no administrator rights; `crates/pulse-readings/src
   An NVMe drive that does not answer (for example behind a RAID controller) says "Health not available"; any other kind of drive gets no health line, since it reports nothing without administrator rights.
 
 The Network card opens from the Network tile (expanded) or the network figure in the footer (compact), above the bottom row.
-It shows download speed (an area) and upload speed (a muted line) over the range on one scale, which steps through 100, 200, 500 KB/s, 1, 2, 5, 10 MB/s and on to fit the busier of the two, and under it each Ethernet and Wi-Fi adapter: an icon (a small monitor with a plug for Ethernet, a Wi-Fi fan whose lit arcs show the signal), its name in Windows and what it moves now, or "Not connected", with the model on a second, muted line under the name in the full card (the compact card keeps one line per adapter).
-A connected Wi-Fi adapter starts that second line with its signal ("strong signal, 84% · Intel Wi-Fi 6E AX211 160MHz", so a long model is cut, never the signal): Windows' 0 to 100 signal quality from the received strength in dBm, strong from 67, fair from 34, weak below, with three, two or one arcs lit.
+It shows download speed (an area) and upload speed (a muted line) over the range on one scale, which steps through 100, 200, 500 KB/s, 1, 2, 5, 10 MB/s and on to fit the busier of the two, and under it each Ethernet and Wi-Fi adapter: an icon (a small monitor with a plug for Ethernet, a Wi-Fi fan whose lit arcs show the signal), its name in Windows, in the full card its model after the name, and at the right what it moves now, all on one line (round 11).
+The model is cut with an ellipsis when it does not fit, and pointing at the name shows the whole of it in a tip ("Wi-Fi: Intel Wi-Fi 6E AX211 160MHz · strong signal").
+A connected Wi-Fi adapter ends the model with its signal ("· strong signal"): Windows' 0 to 100 signal quality from the received strength in dBm, strong from 67, fair from 34, weak below, with three, two or one arcs lit.
+An adapter that is not connected ends it with "· not connected" and moves "0 MB/s" and "0 KB/s", as round 11 shows it.
 When Windows gives no signal, nothing is said and all three arcs are drawn: the icon claims only that it is connected.
 Its link is "Network settings", Windows' Network & internet page (`ms-settings:network`).
 The card has no More: the one thing past what it shows, the programs using the network, needs a network event trace that only an administrator can start, and Pulse never asks for administrator rights.
@@ -185,8 +188,9 @@ A push is a few additions; the chart paths are only built while a card is open.
 3. The view: a component in `ui/panel.slint` like `MemoryCard` or `ProcessorCard`, built from `CardFrame`, `CardHead`, `HistoryChart`, `LegendItem`, `GrowLine`, `CoreBars`, `MoreRow`, `CardTable` and `CardCaption`; its data struct; an instance in the panel's scrolling area next to `mem` and `cpu`, with its `join-x` and `join-w` under its tile; and `card-target` and `card-more-top` taking its height and its More row.
    A card of the bottom row (Graphics 3, Drives 4, Network 5) is built like `GraphicsCard` instead: its `CardFrame` has `join: 0px` (the panel draws its joiner), it goes in `low-scroll` under its own comment, and it sets the three lines of its block (`gpu-low-full`, `-more-top`, `-prev-top`, positions from its own top, gated by its number); its compact height counts the joiner too.
    Its `full-h` is its own height (`body.preferred-height`), and it takes `extra-h: root.low-extra`, the room beyond that height which keeps the list above on whole rows: its body is `body.preferred-height + root.extra-h` tall with `alignment: stretch` (the frame's `body-h`, and the layout's own `height`, which must be set: a layout left alone in a plain rectangle keeps its preferred height), and only its chart stretches (`preferred-height`/`min-height` its own height, `max-height` a large constant (said outright: a box without one takes its chart's own height as its largest, and one made from `extra-h` loops through `full-h`), `HistoryChart.view-h` its own plot height), so the room is never a blank band.
-   A low card with More should also give its rows: a `public pure function row-stop(limit: length) -> length` returning the top of its last whole row at or before `limit` (see `DrivesCard`), and the fourth line of its block (`drive-low-row-stop: root.card == 4 ? drv.row-stop(root.low-need) : -1px`); More's reveal then stops on that row with the card's end at its bottom edge and no empty room under it. A card without it keeps the older stop, with room added under its end.
-   Two links show as icons through `CardHead`'s `icon1`/`name1` and `icon2`/`name2`, with a `CardTip` under the head; the second link is `card-link-alt`.
+   A low card with More may also give its rows: a `public pure function row-stop(limit: length) -> length` returning the top of its last whole row at or before `limit`, and the fourth line of its block (for example `gpu-low-row-stop: root.card == 3 ? gpu.row-stop(root.low-need) : -1px`); More's reveal then stops on that row with the card's end at its bottom edge and no empty room under it. A card without it keeps the older stop, with room added under its end.
+   Two links show as icons through `CardHead`'s `icon1`/`name1` and `icon2`/`name2` (`key1`/`key2` name their tips for `PULSE_TIP`); the second link is `card-link-alt`.
+   Anything that needs a tip uses the shared parts (see "Tips"), never one of its own.
    A bar in a card draws its empty part in `Theme.track` (so does a legend swatch for that part), never `Theme.line`, which is nearly the card's own color.
 4. The tile: `tappable: root.cards-tappable` (off while Settings is open or "Detail cards" is off), `open` and `clicked => { root.card-toggled(N) }` (a bottom tile and its compact footer place, `gpu-tap`, `drive-tap` or `net-tap`, both); in `app.rs`, `card_view` (a `CardView` of its own) and `card_link` (and `card_link_alt`) handle the new `Card`.
 5. Pictures: add cases to `scripts/shots-cards.json` (a case may carry a `settings` object, written as `settings.json` before the start) and a `PULSE_OPEN` word in `logic::parse_open`, and add the word to `PULSE_OPEN` in the hook list under "Build and measure".
@@ -234,6 +238,26 @@ Settings has a "Graphics card" row (only with several cards) that steps through 
 The choice is saved by the card's name and which of that name it is (`favorite_card`, `{"name": "AMD Radeon RX 7800 XT", "nth": 0}`; two identical cards are told apart by their order): the adapter id changes between boots, so it is never saved.
 A favorite that is not there falls back to Automatic and stays saved.
 No reading at all stays "Not reported", never 0%.
+
+## Tips
+
+A tip is a small label that names an icon, explains a line, or shows a cut name in full, in round 11's look: dark on the light panel and light on the dark one, 12.5 px, at most 300 px wide (a longer text wraps), centered over what it names, under it when there is no room above, and never closer than 8 px to the panel's edges.
+Slint has no tip of its own, and the panel is a small borderless window, so a tip is drawn inside the panel, never as a window of its own.
+The parts, in `ui/panel.slint`:
+
+- `Tips`, a global: the one tip on show (its text and the place of what it names), and `hide()`.
+- `TipLayer`: draws that tip over everything, the last element of `PanelWindow`; nothing exists while no tip is on show.
+- `Tip`: put it over the element (its place and size, by default its parent's) and give it the element's `hover`, `focused` and `pressed` (from the element's own `TouchArea` and `FocusScope`), its `text` and a `key` for `PULSE_TIP`.
+  It shows after 400 ms of pointing (`at-once` for a cut name, as round 11), at once on keyboard focus, hides when the pointer leaves or the focus goes, and stays away after a press until the pointer has left.
+  It takes no clicks and no focus; the element sets its `accessible-description` to the same text.
+  An element inside a bigger button (a part of a row) passes the button's pointer for its own place (see `AppRow`'s `over` and the drive lines).
+- `TipText`: a one-line text that ends in an ellipsis and shows its whole text in a tip, only while it is actually cut.
+
+A click anywhere, a turn of the wheel, scrolling, Esc (before it closes anything else) and hiding the panel take the tip away (`app.rs` hides it on the window's mouse and wheel events).
+The tips round 11 has: the header buttons ("Compact view" or "Expanded view", "Settings", "Hide Pulse"), the footer's shortcut ("Press Alt, Shift and P together, from anywhere in Windows"), the Network tile's icon ("Ethernet", "Wi-Fi, strong signal"), the cards' icon links, the Drives card's stars, lines and health lines, the Network card's adapters, and every cut name in the list and the cards' tables.
+
+The footer shows the shortcut as key caps ("Alt", "Shift", "P") followed by "open or close Pulse", or "Click the tray icon to open Pulse" with the shortcut off.
+The expanded panel's battery strip is one line, 32 px tall ("Battery", the percent, then "plugged in", "on battery" or with Windows' estimate "on battery, 3 h left" (`BatteryLifeTime` of `GetSystemPowerStatus`; whole hours from an hour on, minutes under it), and a bar), so the cards still open whole with a battery shown.
 
 ## Tile choices
 
@@ -388,15 +412,18 @@ Environment hooks, for tests and screenshots:
   With `PULSE_STRESS=1` the Drive tile instead gets that many drives with the widest figures ("Drive W: free", "999 GB", "999 MB/s"), and the Drives card long labels and models and every kind of health line (a drive warning about everything, one with "Health not available").
 - `PULSE_GPUS=0|1|2` replaces the graphics readings with that many made-up cards: none (the tile says "Not reported"), one, or two (the second one, with more video memory, is the card shown when nothing is chosen, named in the title).
   It works with `PULSE_SAMPLE=1`, with the real reader, and with `PULSE_STRESS=1`, whose cards carry the widest figures (100% on compute, a very long name, "95.9 of 96 GB"); without it the sample and the stress data have one card.
-- `PULSE_BATTERY=<percent>,<plugged 0|1>` replaces the battery reading (for example `12,0` or `80,1`), to see the Battery tile on a desktop PC.
+- `PULSE_BATTERY=<percent>,<plugged 0|1>[,<minutes left>]` replaces the battery reading (for example `12,0`, `80,1` or `64,0,185`), to see the Battery tile on a desktop PC; the minutes left count only on battery.
 - `PULSE_WORK_H=<logical px>` pretends the work area is that tall, to check the panel on a short display.
-- `PULSE_OPEN=settings|settings-end|alerts|memory|memory-more|processor|processor-more|graphics|drives|drives-more|network` starts with the Settings screen, Settings scrolled to its end, the alert list open (when there is a problem), the Memory, Processor or Drives card open with More closed or open, or the Graphics or Network card open (neither has More).
+- `PULSE_OPEN=settings|settings-end|alerts|memory|memory-more|processor|processor-more|graphics|drives|network` starts with the Settings screen, Settings scrolled to its end, the alert list open (when there is a problem), the Memory or Processor card open with More closed or open, or the Graphics, Drives or Network card open (none of them has More).
   With `PULSE_STRESS=1` the Graphics card's cards carry the widest rows: 100 °C with a 110 °C hotspot, and a built-in card sharing 15.9 GB.
 - `PULSE_NET=ethernet|wifi-off|wifi-weak|wifi-nosignal|none` reshapes the network adapters a shown panel's reading lists, to picture the Network card's cases on any PC (the sample has Ethernet plus a connected Wi-Fi at -58 dBm): `ethernet` keeps the Ethernet adapters only, `wifi-off` disconnects the Wi-Fi ones, `wifi-weak` and `wifi-nosignal` keep only the Wi-Fi ones, connected and carrying all the traffic, at -88 dBm or with no signal from Windows, and `none` lists no adapter.
   It works with the sample and with the real reader.
 - `PULSE_RANGE=3m|1h|24h` is the range a detail card opens on, whatever "History opens on" in Settings says.
   With `PULSE_SAMPLE=1` the history starts with a made-up day, the same on every run, so every range is drawn whole.
 - `PULSE_HIDE=graphics,drive,network,battery` (or `all`) starts with those tiles hidden, whatever `settings.json` says; it only hides.
+- `PULSE_TIP=<key>` shows one tip without a pointer, 1.5 s after the start (after a `PULSE_OPEN` card has opened and the first reading is in), and keeps it until a click, a scroll or Esc, to picture tips.
+  The keys: `view`, `settings` and `hide` (the header buttons), `footer-keys` (the shortcut in the footer), `net-icon` (the Network tile's icon), `this-pc` and `disks` (the Drives card's links), `graphics-settings` and `graphics-task-manager` (the Graphics card's links), `drive-<letter>` and `health-<letter>` (a drive's line and its health line, `drive-C:`), `star-<letter>` (a drive's star), `adapter-<name>` (a Network card adapter, `adapter-Wi-Fi`), `alert-detail-<n>` (a problem's line of detail in the alert list, from 0, when cut), and `name-<name>` (a cut name: an app or Linux program in the list, an app in a card's table, a card in the compact Graphics card; it shows only when the name is cut).
+  A key that names nothing on show shows nothing.
 - `PULSE_DEMO_SHORTCUT=recording|keys|taken|failed|invalid` (with `PULSE_OPEN=settings`) shows one state of the shortcut field without any key press: `recording` (waiting for keys), `keys` (Alt and Shift held, with the "hold two" warning), `taken` (another app has it), `failed`, `invalid`.
   It registers nothing.
   The off state needs no hook: a `settings.json` with `"hotkey": ""` and `"hotkey_last": "Ctrl+Shift+F20"` shows the switch off with the combination dimmed.

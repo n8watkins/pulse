@@ -442,6 +442,9 @@ pub struct Battery {
     pub pct: u8,
     /// Whether the charger is connected.
     pub plugged: bool,
+    /// On battery, Windows' estimate of the minutes left; `None` while
+    /// plugged in or while Windows does not know yet.
+    pub mins_left: Option<u32>,
 }
 
 /// Processes grouped by executable name.

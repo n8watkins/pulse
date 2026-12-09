@@ -26,7 +26,8 @@ const FIG_H: f32 = 34.0;
 /// The sizes here and in `ui/panel.slint` (`Metrics`) are the same numbers.
 pub const EXPANDED_H: f32 = 620.0;
 const ROW_PITCH: f32 = 53.0;
-/// The expanded list's top edge, the tiles row (83), the battery strip (50),
+/// The expanded list's top edge, the tiles row (83), the battery strip (one
+/// line, 32, as round 11),
 /// the gap between the list, the tiles and the strip (9), the gap under the
 /// bottom block to the footer line (8, so the block ends 43 px above the
 /// panel's bottom) and, with no block at all, the gap from the list to the
@@ -35,7 +36,7 @@ const ROW_PITCH: f32 = 53.0;
 /// tiles 118 px under it, "Top apps" 9 px lower and 34 px tall: 209.)
 const LIST_Y: f32 = 209.0;
 const TILES_H: f32 = 83.0;
-const STRIP_H: f32 = 50.0;
+const STRIP_H: f32 = 32.0;
 const BLOCK_GAP: f32 = 9.0;
 const BLOCK_BOTTOM: f32 = 43.0;
 const FOOT_H: f32 = 35.0;
@@ -437,7 +438,7 @@ pub struct Extra {
     pub drives: Vec<Drive>,
     pub net_down_bps: u64,
     pub net_up_bps: u64,
-    pub battery: Option<(u8, bool)>,
+    pub battery: Option<pulse_readings::Battery>,
 }
 
 impl Extra {
@@ -474,7 +475,11 @@ impl Extra {
             drives: list,
             net_down_bps: 999 * 1024,
             net_up_bps: 99 * (1 << 20) + (1 << 20) * 9 / 10,
-            battery: Some((100, false)),
+            battery: Some(pulse_readings::Battery {
+                pct: 100,
+                plugged: false,
+                mins_left: Some(5999),
+            }),
         }
     }
 
@@ -484,7 +489,7 @@ impl Extra {
             drives: s.drives.clone(),
             net_down_bps: s.net_down_bps,
             net_up_bps: s.net_up_bps,
-            battery: s.battery.as_ref().map(|b| (b.pct, b.plugged)),
+            battery: s.battery.clone(),
         }
     }
 }
@@ -824,23 +829,78 @@ pub fn tooltip(snap: &Snapshot) -> String {
     lines.join("\n")
 }
 
-/// Footer, left side: the key cap text (empty when the shortcut is off) and
-/// the sentence after it.
-pub fn footer_hint(hotkey: &str) -> (String, &'static str) {
-    if hotkey.is_empty() {
-        (String::new(), "Click the tray icon to open Pulse")
-    } else {
-        (hotkey.to_owned(), FOOT_LONG)
+/// Footer, left side (round 11): the shortcut's keys, one cap each, the
+/// words after them, the tip that names the shortcut, and all of it in words
+/// for assistive technology. With the shortcut off: no keys, no tip.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Footer {
+    pub keys: Vec<String>,
+    pub words: &'static str,
+    pub tip: String,
+    pub said: String,
+}
+
+pub fn footer(hotkey: &str) -> Footer {
+    let keys = shortcut_keys(hotkey);
+    if keys.is_empty() {
+        let words = "Click the tray icon to open Pulse";
+        return Footer {
+            keys,
+            words,
+            tip: String::new(),
+            said: words.to_owned(),
+        };
+    }
+    let named = keys_in_words(&keys);
+    Footer {
+        tip: format!("Press {named} together, from anywhere in Windows"),
+        said: format!("{named}: open or close Pulse"),
+        words: "open or close Pulse",
+        keys,
     }
 }
 
-pub const FOOT_LONG: &str = "opens and closes Pulse";
-/// Used instead when a long key cap leaves no room for [`FOOT_LONG`].
-pub const FOOT_SHORT: &str = "toggles Pulse";
+/// "Alt+Shift+P" as its keys: "Alt", "Shift", "P". The modifiers come first
+/// and end in "+"; whatever follows is the key, even a "+" of its own.
+pub fn shortcut_keys(hotkey: &str) -> Vec<String> {
+    let mut rest = hotkey.trim();
+    let mut keys = Vec::new();
+    while let Some(m) = ["Ctrl+", "Alt+", "Shift+"]
+        .into_iter()
+        .find(|m| rest.len() > m.len() && rest.starts_with(m))
+    {
+        keys.push(m.trim_end_matches('+').to_owned());
+        rest = &rest[m.len()..];
+    }
+    if !rest.is_empty() {
+        keys.push(rest.to_owned());
+    }
+    keys
+}
+
+/// "Alt, Shift and P": round 11's words for the keys in a tip.
+fn keys_in_words(keys: &[String]) -> String {
+    match keys {
+        [] => String::new(),
+        [one] => one.clone(),
+        [head @ .., last] => format!("{} and {last}", head.join(", ")),
+    }
+}
 
 /// Footer, right side.
 pub fn updated_ago(secs: u64) -> String {
     format!("Updated {secs}s ago")
+}
+
+/// A tip's text as it wraps: a unit stays with its figure ("38 °C",
+/// "1.9 MB/s") and a speed in one piece ("MB/s"), where the line breaker
+/// would otherwise cut after the slash or between the figure and its unit.
+pub fn glue_units(text: &str) -> String {
+    let mut out = text.replace("/s", "/\u{2060}s");
+    for unit in ["\u{b0}C", "B/", "KB/", "MB/", "GB/", "GB ", "GB.", "TB"] {
+        out = out.replace(&format!(" {unit}"), &format!("\u{a0}{unit}"));
+    }
+    out
 }
 
 /// Share of the machine the processor bar is scaled against at least.
@@ -1501,12 +1561,24 @@ fn tiles(x: &Extra, picks: &Picks) -> Tiles {
         net_sub: format!("\u{2191} {}/s", format_bytes(x.net_up_bps)),
         net_down: format!("\u{2193}{}/s", format_bytes(x.net_down_bps)),
         net_up: format!("\u{2191}{}/s", format_bytes(x.net_up_bps)),
-        battery: x.battery.map(|(pct, plugged)| BatteryView {
-            low: !plugged && pct <= BATTERY_LOW,
-            big: format!("{pct}%"),
-            sub: if plugged { "Plugged in" } else { "On battery" }.into(),
-            frac: f32::from(pct.min(100)) / 100.0,
+        battery: x.battery.as_ref().map(|b| BatteryView {
+            low: !b.plugged && b.pct <= BATTERY_LOW,
+            big: format!("{}%", b.pct),
+            sub: battery_words(b),
+            frac: f32::from(b.pct.min(100)) / 100.0,
         }),
+    }
+}
+
+/// After the battery's percent, as round 11: "plugged in", "on battery", or
+/// with Windows' estimate "on battery, 3 h left" (whole hours from an hour
+/// on, minutes under it).
+pub fn battery_words(b: &pulse_readings::Battery) -> String {
+    match (b.plugged, b.mins_left) {
+        (true, _) => "plugged in".to_owned(),
+        (false, None) => "on battery".to_owned(),
+        (false, Some(m)) if m < 60 => format!("on battery, {m} min left"),
+        (false, Some(m)) => format!("on battery, {} h left", (m + 30) / 60),
     }
 }
 
@@ -2459,6 +2531,7 @@ mod tests {
         s.battery = Some(pulse_readings::Battery {
             pct: 80,
             plugged: true,
+            mins_left: None,
         });
         let t = tooltip(&s);
         let lines: Vec<&str> = t.lines().collect();
@@ -2471,6 +2544,7 @@ mod tests {
         s.battery = Some(pulse_readings::Battery {
             pct: 40,
             plugged: false,
+            mins_left: Some(95),
         });
         let t = tooltip(&s);
         assert_eq!(t.lines().count(), 3);
@@ -2483,12 +2557,42 @@ mod tests {
     #[test]
     fn footer_texts() {
         assert_eq!(
-            footer_hint("Alt+Shift+P"),
-            ("Alt+Shift+P".to_owned(), "opens and closes Pulse")
+            footer("Alt+Shift+P"),
+            Footer {
+                keys: vec!["Alt".into(), "Shift".into(), "P".into()],
+                words: "open or close Pulse",
+                tip: "Press Alt, Shift and P together, from anywhere in Windows".into(),
+                said: "Alt, Shift and P: open or close Pulse".into(),
+            }
         );
         assert_eq!(
-            footer_hint(""),
-            (String::new(), "Click the tray icon to open Pulse")
+            footer(""),
+            Footer {
+                keys: Vec::new(),
+                words: "Click the tray icon to open Pulse",
+                tip: String::new(),
+                said: "Click the tray icon to open Pulse".into(),
+            }
+        );
+        assert_eq!(
+            footer("Ctrl+F12").tip,
+            "Press Ctrl and F12 together, from anywhere in Windows"
+        );
+        assert_eq!(
+            shortcut_keys("Ctrl+Alt+Shift+F20"),
+            ["Ctrl", "Alt", "Shift", "F20"]
+        );
+        // A key that is itself "+" stays a key; a lone key is one cap.
+        assert_eq!(shortcut_keys("Ctrl++"), ["Ctrl", "+"]);
+        assert_eq!(shortcut_keys("F9"), ["F9"]);
+        assert_eq!(shortcut_keys("  "), Vec::<String>::new());
+        assert_eq!(
+            glue_units("Read 3.0 MB/s, 38 \u{b0}C."),
+            "Read 3.0\u{a0}MB/\u{2060}s, 38\u{a0}\u{b0}C."
+        );
+        assert_eq!(
+            glue_units("296 GB free of 1.8 TB. Read 0 B/s."),
+            "296\u{a0}GB free of 1.8\u{a0}TB. Read 0\u{a0}B/\u{2060}s."
         );
         assert_eq!(updated_ago(0), "Updated 0s ago");
         assert_eq!(updated_ago(7), "Updated 7s ago");
@@ -2527,11 +2631,13 @@ mod tests {
     }
 
     #[test]
-    fn the_battery_strip_costs_a_row() {
+    fn the_one_line_battery_strip_costs_one_row() {
+        // Round 11's strip is 32 px: with its gap it costs 41 px, one row
+        // of the five.
         assert_eq!(fit(1000.0, Bottom::all(true)).rows, 4);
         assert_eq!(fit(620.0, Bottom::all(true)).rows, 4);
-        assert_eq!(fit(615.0, Bottom::all(true)).rows, 4);
-        assert_eq!(fit(614.0, Bottom::all(true)).rows, 3);
+        assert_eq!(fit(597.0, Bottom::all(true)).rows, 4);
+        assert_eq!(fit(596.0, Bottom::all(true)).rows, 3);
         let l = fit(300.0, Bottom::all(true));
         assert_eq!(l.rows, MIN_ROWS);
     }
@@ -2550,9 +2656,9 @@ mod tests {
         // The block under the list, and how many 53 px rows fit above it.
         let cases = [
             (only(true, true, true, false), 83.0, 5),
-            (only(true, true, true, true), 142.0, 4),
+            (only(true, true, true, true), 124.0, 4),
             (only(true, false, false, false), 83.0, 5),
-            (only(false, false, false, true), 50.0, 5),
+            (only(false, false, false, true), 32.0, 6),
             (only(false, false, false, false), 0.0, 6),
         ];
         for (b, block, rows) in cases {
@@ -3010,20 +3116,35 @@ mod tests {
 
     #[test]
     fn missing_gpu_says_so_and_battery_shows_when_present() {
+        let bat = |pct, plugged, mins_left| {
+            Some(pulse_readings::Battery {
+                pct,
+                plugged,
+                mins_left,
+            })
+        };
         let x = Extra {
-            battery: Some((86, true)),
+            battery: bat(86, true, None),
             ..Extra::default()
         };
         let t = tiles(&x, &Picks::default());
         assert_eq!(t.gpu_big, "Not reported");
         assert!(t.gpu_missing && t.gpu_frac == 0.0);
         let b = t.battery.unwrap();
-        assert_eq!((b.big.as_str(), b.sub.as_str()), ("86%", "Plugged in"));
+        assert_eq!((b.big.as_str(), b.sub.as_str()), ("86%", "plugged in"));
         assert_eq!(tiles(&Extra::default(), &Picks::default()).battery, None);
+        // Round 11's words on battery: whole hours from an hour on.
+        let words = |b: Option<pulse_readings::Battery>| battery_words(&b.unwrap());
+        assert_eq!(words(bat(64, false, None)), "on battery");
+        assert_eq!(words(bat(64, false, Some(185))), "on battery, 3 h left");
+        assert_eq!(words(bat(64, false, Some(89))), "on battery, 1 h left");
+        assert_eq!(words(bat(64, false, Some(90))), "on battery, 2 h left");
+        assert_eq!(words(bat(9, false, Some(45))), "on battery, 45 min left");
+        assert_eq!(words(bat(9, true, Some(45))), "plugged in");
         let low = |pct, plugged| {
             tiles(
                 &Extra {
-                    battery: Some((pct, plugged)),
+                    battery: bat(pct, plugged, None),
                     ..Extra::default()
                 },
                 &Picks::default(),
@@ -3466,12 +3587,6 @@ mod tests {
         assert_eq!(format_bytes_at(mb(999.7), 10.0), "1.0 GB");
         assert_eq!(format_bytes(100 * (1 << 30) - 1), "100 GB");
         assert_eq!(format_bytes(2100 * (1 << 20)), "2.1 GB");
-    }
-
-    #[test]
-    fn the_footer_has_a_short_fallback_sentence() {
-        assert_eq!(FOOT_SHORT, "toggles Pulse");
-        assert!(FOOT_SHORT.len() < FOOT_LONG.len());
     }
 
     fn session(

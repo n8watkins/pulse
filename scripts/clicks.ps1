@@ -20,7 +20,10 @@
 #     square only then) and the More row is back where it was;
 #   - the alert line sits on the title row, a click opens its list of
 #     problems, a click elsewhere closes it and a problem's link opens its
-#     card.
+#     card;
+#   - a tip never swallows or delays a click: with the Network tile's icon
+#     tip on show one click opens the card, and a click on the footer's keys
+#     takes their tip away, leaving no focus ring.
 #
 # Writes <Out>\<case>\NN-<step>.png, <Out>\results.json and a summary; with
 # -Strict the exit code is 1 when any check failed.
@@ -397,6 +400,62 @@ function Case-Alerts($view) {
   } finally { Stop-Panel $pn }
 }
 
+# Tips never swallow or delay a click: the pointer rests on the Network
+# tile's icon until its tip shows (a light label over the tile in the dark
+# theme), then one click there opens the Network card and takes the tip away.
+# Then the same on the footer's shortcut keys, which open nothing: the click
+# only takes the tip away and leaves no focus ring.
+function TipPixels($shot, $x0, $y0, $x1, $y1) {
+  return [U]::Count($shot, (C "f1f4f2"), 2, [math]::Max(0, $x0), [math]::Max(0, $y0), [math]::Min($shot.W - 1, $x1), [math]::Min($shot.H - 1, $y1))
+}
+function Case-TipClick {
+  $case = "expanded-tips-click"
+  Write-Output "$case"
+  $pn = Start-Panel $case "expanded"
+  try {
+    $s = $pn.s
+    $shot = Shot $pn "shown"
+    $t = Locate $pn $shot "net" "tile"
+    if ($null -eq $t) { Check $case "shown" "the net tile is on the panel" $false "no square of its color"; return }
+    # The icon after "Network" (x 23 + the title + 5, y 9.5, 14 px).
+    $p = P $pn $t 90 16
+    $band = @($t.x, ($t.y - [int](40 * $s)), ($t.x + $t.w), ($t.y + [int](4 * $s)))
+    $before = TipPixels $shot $band[0] $band[1] $band[2] $band[3]
+    [void][U]::Move($shot.L + $p[0], $shot.T + $p[1])
+    Start-Sleep -Milliseconds 900
+    $shot = Shot $pn "icon-pointed"
+    $on = TipPixels $shot $band[0] $band[1] $band[2] $band[3]
+    Check $case "icon pointed" "the icon's tip shows after a short wait" (($on - $before) -ge [int](600 * $s * $s)) "$before light pixels before, $on after"
+    [void][U]::Click($shot.L + $p[0], $shot.T + $p[1])
+    Start-Sleep -Milliseconds $WaitMs
+    $shot = Shot $pn "icon-clicked"
+    Check $case "icon clicked" "one click on the icon opens the Network card" (IsOpen $pn $shot $t) "tile color at its sample point"
+    # The card now stands over the band: count only where the tip was, over
+    # the tile's own top rows, which the card does not cover.
+    $off = TipPixels $shot $band[0] ($t.y - [int](2 * $s)) $band[2] ($t.y + [int](4 * $s))
+    Check $case "icon clicked" "the click takes the tip away" ($off -lt [int](40 * $s * $s)) "$off light pixels where the tip was"
+    $ring = RingPixels $pn $shot $t
+    Check $case "icon clicked" "no focus ring after a mouse click" ($ring -lt 8) "$ring focus-colored pixels"
+    # The footer's keys: 11 px in, the caps centered 18 px under the footer line.
+    $kx = [int](40 * $s); $ky = $shot.H - [int](17 * $s)
+    $kband = @(0, ($shot.H - [int](90 * $s)), [int](320 * $s), ($shot.H - [int](36 * $s)))
+    $base = TipPixels $shot $kband[0] $kband[1] $kband[2] $kband[3]
+    [void][U]::Move($shot.L + $kx, $shot.T + $ky)
+    Start-Sleep -Milliseconds 900
+    $shot = Shot $pn "keys-pointed"
+    $on = TipPixels $shot $kband[0] $kband[1] $kband[2] $kband[3]
+    Check $case "keys pointed" "the shortcut's tip shows" (($on - $base) -ge [int](1500 * $s * $s)) "$base light pixels before, $on after"
+    [void][U]::Click($shot.L + $kx, $shot.T + $ky)
+    Start-Sleep -Milliseconds $WaitMs
+    $shot = Shot $pn "keys-clicked"
+    $off = TipPixels $shot $kband[0] $kband[1] $kband[2] $kband[3]
+    Check $case "keys clicked" "a click takes the tip away" (($off - $base) -lt [int](300 * $s * $s)) "$base light pixels before the tip, $off after the click"
+    $ring = [U]::Count($shot, $col.focus, 24, 0, $shot.H - [int](36 * $s), $shot.W - 1, $shot.H - 1)
+    Check $case "keys clicked" "no focus ring after a mouse click" ($ring -lt 8) "$ring focus-colored pixels"
+  } finally { Stop-Panel $pn }
+}
+
+Case-TipClick
 foreach ($v in @("expanded", "compact")) {
   Case-Alerts $v
   $top = $(if ($v -eq "compact") { "mini" } else { "hero" })
