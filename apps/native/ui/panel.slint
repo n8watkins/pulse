@@ -3248,7 +3248,10 @@ component GraphicsCard inherits Rectangle {
                 height: 18px;
                 spacing: 12px;
                 alignment: start;
+                // Each name gets an even share at most, so a long one cannot
+                // squeeze the next to nothing.
                 for name[i] in root.legend: HorizontalLayout {
+                    max-width: (root.width - 20px - (root.legend.length - 1) * 12px) / root.legend.length;
                     spacing: 5px;
                     Rectangle {
                         width: i == 0 ? 8px : 18px;
@@ -3282,6 +3285,10 @@ component GraphicsCard inherits Rectangle {
 
             Rectangle {
                 height: 8px;
+            }
+
+            if root.rows.length == 0: CardCaption {
+                text: "No graphics card reported.";
             }
 
             // The compact card: one line per card.
