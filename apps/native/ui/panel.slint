@@ -3044,6 +3044,10 @@ component GraphicsCard inherits Rectangle {
         body-h: body.preferred-height + root.extra-h;
         // Only the chart stretches (everything else has a fixed height).
         body := VerticalLayout {
+            // As tall as the card, said outright: left alone, a layout in a
+            // plain rectangle keeps its own preferred height, and the extra
+            // room showed as a blank band under the last row.
+            height: self.preferred-height + root.extra-h;
             padding-left: 10px;
             padding-right: 10px;
             padding-top: root.dense ? 8px : 10px;
@@ -3475,6 +3479,10 @@ component DrivesCard inherits Rectangle {
         body-h: body.preferred-height + root.extra-h;
         // Only the chart stretches (everything else has a fixed height).
         body := VerticalLayout {
+            // As tall as the card, said outright: left alone, a layout in a
+            // plain rectangle keeps its own preferred height, and the extra
+            // room showed as a blank band under the last row.
+            height: self.preferred-height + root.extra-h;
             padding-left: 10px;
             padding-right: 10px;
             padding-top: root.dense ? 8px : 10px;
@@ -4109,6 +4117,10 @@ component NetworkCard inherits Rectangle {
         body-h: body.preferred-height + root.extra-h;
         // Only the chart stretches (everything else has a fixed height).
         body := VerticalLayout {
+            // As tall as the card, said outright: left alone, a layout in a
+            // plain rectangle keeps its own preferred height, and the extra
+            // room showed as a blank band under the last row.
+            height: self.preferred-height + root.extra-h;
             padding-left: 10px;
             padding-right: 10px;
             padding-top: root.dense ? 8px : 10px;
