@@ -2388,6 +2388,9 @@ component HistoryChart inherits Rectangle {
     in property <string> alert;
     in property <string> ago;
     in property <color> accent;
+    // The height the paths were drawn for (src/detail.rs); a taller plot
+    // stretches them (a low card's chart takes the room it is given).
+    in property <length> view-h: root.plot-h;
     property <length> x0: root.plot-w * root.empty;
     height: root.strip ? root.plot-h : root.plot-h + 16px;
 
@@ -2424,7 +2427,7 @@ component HistoryChart inherits Rectangle {
         viewbox-x: 0;
         viewbox-y: 0;
         viewbox-width: root.plot-w / 1px;
-        viewbox-height: root.plot-h / 1px;
+        viewbox-height: root.view-h / 1px;
         commands: root.fill;
         fill: root.accent.with-alpha(0.16);
     }
@@ -2437,7 +2440,7 @@ component HistoryChart inherits Rectangle {
         viewbox-x: 0;
         viewbox-y: 0;
         viewbox-width: root.plot-w / 1px;
-        viewbox-height: root.plot-h / 1px;
+        viewbox-height: root.view-h / 1px;
         commands: root.line;
         stroke: root.accent;
         stroke-width: 2px;
@@ -2452,7 +2455,7 @@ component HistoryChart inherits Rectangle {
         viewbox-x: 0;
         viewbox-y: 0;
         viewbox-width: root.plot-w / 1px;
-        viewbox-height: root.plot-h / 1px;
+        viewbox-height: root.view-h / 1px;
         commands: root.dash;
         stroke: Theme.mute;
         stroke-width: 1px;
@@ -2460,7 +2463,7 @@ component HistoryChart inherits Rectangle {
 
     if !root.strip && root.alert != "": Text {
         x: root.plot-w + 6px;
-        y: root.alert-y * 1px + 3px;
+        y: root.alert-y * root.plot-h / root.view-h * 1px + 3px;
         height: 14px;
         text: root.alert;
         font-family: "Inter";
@@ -3169,20 +3172,27 @@ component GraphicsCard inherits Rectangle {
     callback range-picked(int);
     callback link-clicked;
     callback link2-clicked;
-    out property <length> full-h: frame.height;
+    // Room the panel gives beyond the card's own height (`low-extra`): the
+    // chart grows into it, to twice its height at most.
+    in property <length> extra-h: 0px;
+    // The card's own height, without `extra-h`.
+    out property <length> full-h: body.preferred-height;
     property <length> plot-w: root.dense ? 342px : 290px;
     property <length> plot-h: root.dense ? 34px : 40px;
+    // The chart's own height: the plot, and the time labels in the full card.
+    property <length> chart-h: root.dense ? root.plot-h : root.plot-h + 16px;
     height: frame.height;
     frame := CardFrame {
         join: 0px;
         dense: root.dense;
-        body-h: body.preferred-height;
+        body-h: body.preferred-height + root.extra-h;
+        // Only the chart stretches (everything else has a fixed height).
         body := VerticalLayout {
             padding-left: 10px;
             padding-right: 10px;
             padding-top: root.dense ? 8px : 10px;
             padding-bottom: root.dense ? 8px : 10px;
-            alignment: start;
+            alignment: stretch;
             head := CardHead {
                 dense: root.dense;
                 range: root.range;
@@ -3206,14 +3216,18 @@ component GraphicsCard inherits Rectangle {
                 height: 6px;
             }
 
-            Rectangle {
-                height: chart.height;
+            chart-box := Rectangle {
+                preferred-height: root.chart-h;
+                min-height: root.chart-h;
+                max-height: 2 * root.chart-h;
+                vertical-stretch: 1;
                 chart := HistoryChart {
                     x: 0;
                     y: 0;
                     strip: root.dense;
                     plot-w: root.plot-w;
-                    plot-h: root.plot-h;
+                    plot-h: chart-box.height - (root.chart-h - root.plot-h);
+                    view-h: root.plot-h;
                     line: root.d.line;
                     fill: root.d.fill;
                     empty: root.d.empty;
@@ -3229,7 +3243,7 @@ component GraphicsCard inherits Rectangle {
                     x: 0;
                     y: 0;
                     width: root.plot-w;
-                    height: root.plot-h;
+                    height: chart.plot-h;
                     viewbox-x: 0;
                     viewbox-y: 0;
                     viewbox-width: root.plot-w / 1px;
@@ -3756,6 +3770,10 @@ export component PanelWindow inherits Window {
     property <length> low-list: root.low-room - root.low-full - root.head-gap - 34px;
     property <int> low-rows: root.low-list < root.low-row ? 0 : floor(root.low-list / root.low-row);
     property <length> low-target: root.low-full <= 0.5px ? 0px : (root.low-rows == 0 ? root.low-room : max(root.low-full, root.low-room - root.head-gap - 34px - min(root.low-rows * root.low-row, list.preferred-height)));
+    // Room given to the low card beyond its own height (the leftover that
+    // keeps the list on whole rows): each low card takes it as `extra-h` and
+    // grows its chart into it, so it never shows as a blank band.
+    property <length> low-extra: root.low-full <= 0.5px ? 0px : max(0px, root.low-target - root.low-full);
     // The card as drawn (without its joiner): grows up from its tile.
     property <length> low-h: root.low-target;
     animate low-h {
@@ -4316,7 +4334,7 @@ export component PanelWindow inherits Window {
             fade-radius: low.radius;
             // Room under the card's end, only while More is open, so More's
             // reveal can stop on a whole row (see `low-stop`).
-            content-h: root.low-full + (root.card-more ? max(0px, root.low-stop + root.low-target - root.low-full) : 0px);
+            content-h: max(root.low-full + root.low-extra, root.card-more ? root.low-stop + root.low-target : 0px);
 
             // Graphics card (3).
             gpu := GraphicsCard {
@@ -4324,6 +4342,7 @@ export component PanelWindow inherits Window {
                 width: parent.width;
                 visible: root.shown-card == 3;
                 dense: root.compact;
+                extra-h: root.low-extra;
                 d: root.gpu-card;
                 lines: root.gpu-lines;
                 legend: root.gpu-legend;
