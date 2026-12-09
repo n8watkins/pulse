@@ -127,8 +127,8 @@ pub(crate) use win::Drives;
 #[cfg(windows)]
 mod win {
     use super::{Meters, counter_paths, scan};
-    use crate::Drive;
     use crate::perf::Query;
+    use crate::{DiskInfo, Drive, DriveBus, NvmeHealth, health};
     use std::time::{Duration, Instant};
     use windows_sys::Win32::Storage::FileSystem::{
         GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
@@ -186,6 +186,20 @@ mod win {
         Some(String::from_utf16_lossy(&buf[..n]))
     }
 
+    /// The NVMe health is read at most this often while the panel is open.
+    const HEALTH_EVERY: Duration = Duration::from_secs(5);
+
+    /// What is known about one drive's disk.
+    struct Disk {
+        name: String,
+        /// The disk number, `None` when the drive has no single disk.
+        number: Option<u32>,
+        info: DiskInfo,
+        /// The namespace id that last answered, and when health was read.
+        nsid: u32,
+        health_at: Option<Instant>,
+    }
+
     pub(crate) struct Drives {
         list: Vec<Drive>,
         listed: Option<Instant>,
@@ -193,6 +207,9 @@ mod win {
         /// Whether the speed counters are open (they are closed while the
         /// Drive tile is hidden: only the space is needed then).
         speeds: bool,
+        /// The disks under the listed drives, found the first time the open
+        /// panel asks (never while hidden).
+        disks: Vec<Disk>,
     }
 
     impl Drives {
@@ -202,7 +219,60 @@ mod win {
                 listed: None,
                 meters: Meters::default(),
                 speeds: true,
+                disks: Vec::new(),
             }
+        }
+
+        /// What each listed drive is and, for NVMe drives, their health: the
+        /// disk is identified once per drive, the health read at most every
+        /// [`HEALTH_EVERY`]. Called only while the panel is open.
+        pub(crate) fn detail(&mut self) -> Vec<DiskInfo> {
+            self.disks
+                .retain(|d| self.list.iter().any(|x| x.name == d.name));
+            for drive in &self.list {
+                if self.disks.iter().any(|d| d.name == drive.name) {
+                    continue;
+                }
+                let found = health::win::identify(&drive.name);
+                self.disks.push(Disk {
+                    name: drive.name.clone(),
+                    number: found.as_ref().map(|f| f.0),
+                    info: DiskInfo {
+                        name: drive.name.clone(),
+                        bus: found.as_ref().map(|f| f.1),
+                        model: found.as_ref().and_then(|f| f.2.clone()),
+                        ssd: found.as_ref().and_then(|f| f.3),
+                        health: None,
+                    },
+                    nsid: 0,
+                    health_at: None,
+                });
+            }
+            // Two drives on one disk share its reading.
+            let mut read: Vec<(u32, Option<NvmeHealth>)> = Vec::new();
+            for d in &mut self.disks {
+                let (Some(n), Some(DriveBus::Nvme)) = (d.number, d.info.bus) else {
+                    continue;
+                };
+                if d.health_at.is_some_and(|t| t.elapsed() < HEALTH_EVERY) {
+                    continue;
+                }
+                let h = match read.iter().find(|(k, _)| *k == n) {
+                    Some((_, h)) => *h,
+                    None => {
+                        let h = health::win::health(n, &mut d.nsid);
+                        read.push((n, h));
+                        h
+                    }
+                };
+                d.info.health = h;
+                d.health_at = Some(Instant::now());
+            }
+            self.list
+                .iter()
+                .filter_map(|x| self.disks.iter().find(|d| d.name == x.name))
+                .map(|d| d.info.clone())
+                .collect()
         }
 
         /// Reads the list and the space; the speeds too when `speeds` is true.
