@@ -1921,6 +1921,8 @@ export struct DriveItem {
     detail: string,
     size: string,
     said: string,
+    // Where the line starts in the list, px from its top.
+    top: float,
 }
 
 // The time range: 3 min, 1 hour, 24 hours (0 to 2).
@@ -3370,6 +3372,37 @@ component DrivesCard inherits Rectangle {
     property <length> row-h: 25px;
     property <length> health-h: 16px;
     property <length> last-h: root.drives.length == 0 ? 0px : (root.drives[root.drives.length - 1].health != 0 ? root.row-h + root.health-h : root.row-h);
+    // The top of the last whole row at or before `limit` (px from the card's
+    // own top), where More's reveal stops (`row-stop` in `PanelWindow`).
+    // Rows: each line under More, the More row, the list's first five lines
+    // (the rest scroll inside the list), the list's heading; else the top.
+    public pure function row-stop(limit: length) -> length {
+        if (root.more-open && root.drives.length > 0 && limit >= more-row.y + more-row.height + 6px) {
+            return more-row.y + more-row.height + 6px + min(floor((limit - more-row.y - more-row.height - 6px) / 22px), root.drives.length - 1) * 22px;
+        }
+        if (limit >= more-row.y) {
+            return more-row.y;
+        }
+        if (root.drives.length > 4 && root.drives[4].top * 1px < list.height && limit >= list.y + root.drives[4].top * 1px) {
+            return list.y + root.drives[4].top * 1px;
+        }
+        if (root.drives.length > 3 && root.drives[3].top * 1px < list.height && limit >= list.y + root.drives[3].top * 1px) {
+            return list.y + root.drives[3].top * 1px;
+        }
+        if (root.drives.length > 2 && root.drives[2].top * 1px < list.height && limit >= list.y + root.drives[2].top * 1px) {
+            return list.y + root.drives[2].top * 1px;
+        }
+        if (root.drives.length > 1 && limit >= list.y + root.drives[1].top * 1px) {
+            return list.y + root.drives[1].top * 1px;
+        }
+        if (limit >= list.y) {
+            return list.y;
+        }
+        if (limit >= list.y - 20px) {
+            return list.y - 20px;
+        }
+        return 0px;
+    }
     // The columns: star, letter, label, used bar, free (no star with one drive).
     property <length> id-x: root.d.stars ? 25px : 0px;
     property <length> name-x: root.id-x + 25px;
@@ -4083,16 +4116,22 @@ export component PanelWindow inherits Window {
     property <length> gpu-low-full: root.card == 3 ? gpu.full-h : 0px;
     property <length> gpu-low-more-top: 0px;
     property <length> gpu-low-prev-top: 0px;
+    // Optional: the top of the last whole row at or before `low-need`
+    // (from the card's own `row-stop`), where More's reveal stops; -1px
+    // when the card gives none (see `low-stop`).
+    property <length> gpu-low-row-stop: -1px;
 
     // Drives (4), as Graphics.
     property <length> drive-low-full: root.card == 4 ? drv.full-h : 0px;
     property <length> drive-low-more-top: root.card == 4 ? drv.more-top : 0px;
     property <length> drive-low-prev-top: root.card == 4 ? drv.prev-top : 0px;
+    property <length> drive-low-row-stop: root.card == 4 ? drv.row-stop(root.low-need) : -1px;
 
     // Network (5), as Graphics.
     property <length> net-low-full: 0px;
     property <length> net-low-more-top: 0px;
     property <length> net-low-prev-top: 0px;
+    property <length> net-low-row-stop: -1px;
 
     // The open low card's height, 0 when none is open.
     property <length> low-full: max(root.gpu-low-full, root.drive-low-full, root.net-low-full);
@@ -4100,11 +4139,18 @@ export component PanelWindow inherits Window {
     property <length> low-prev-top: max(root.gpu-low-prev-top, root.drive-low-prev-top, root.net-low-prev-top);
     // Every card's top padding (`pad` on the card components).
     property <length> low-pad: root.compact ? 8px : 10px;
-    // Where More's reveal stops in a low card, as in the top cards (see
-    // `reveal`): not at all when the card fits, with the row above More
-    // whole at the top when that shows the end, else with More at the top.
-    // The card's scrolling area gets room under its end for it.
-    property <length> low-stop: root.low-full - root.low-target <= 0px ? 0px : (root.low-full - root.low-target <= root.low-prev-top - 8px ? root.low-prev-top - 8px : root.low-more-top - root.low-pad);
+    // How far the open low card must scroll to show its end.
+    property <length> low-need: root.low-full - root.low-target;
+    property <length> low-row-stop: max(root.gpu-low-row-stop, root.drive-low-row-stop, root.net-low-row-stop);
+    // Where More's reveal stops in a low card: not at all when the card
+    // fits. A card that gives its rows (`row-stop`) stops on the last whole
+    // row at or before its end, so the top edge is on a whole row and the
+    // card is never empty under its end (the last line may sit faded under
+    // the bottom edge). Any other card stops as the top cards do (see
+    // `reveal`): with the row above More whole at the top when that shows
+    // the end, else with More at the top, and its scrolling area gets room
+    // under its end for it.
+    property <length> low-stop: root.low-need <= 0px ? 0px : (root.low-row-stop >= 0px ? min(root.low-row-stop, root.low-need) : (root.low-need <= root.low-prev-top - 8px ? root.low-prev-top - 8px : root.low-more-top - root.low-pad));
     // Where the joiner ends: the tile's top, or the footer figure's.
     property <length> low-base: root.compact ? gpu-tap.y : root.tiles-y;
     property <length> low-room: max(0px, root.low-base - 8px - root.tiles-bottom - 6px);
@@ -4680,9 +4726,10 @@ export component PanelWindow inherits Window {
             fade-edges: true;
             fade-color: Theme.sel;
             fade-radius: low.radius;
-            // Room under the card's end, only while More is open, so More's
-            // reveal can stop on a whole row (see `low-stop`).
-            content-h: max(root.low-full + root.low-extra, root.card-more ? root.low-stop + root.low-target : 0px);
+            // Room under the card's end, only while More is open and only for
+            // a card that gives no rows, so More's reveal can stop on a
+            // whole row (see `low-stop`).
+            content-h: max(root.low-full + root.low-extra, root.card-more && root.low-row-stop < 0px ? root.low-stop + root.low-target : 0px);
 
             // Graphics card (3).
             gpu := GraphicsCard {

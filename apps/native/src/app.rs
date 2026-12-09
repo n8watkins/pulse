@@ -671,6 +671,7 @@ impl Panel {
                 detail: r.detail.into(),
                 size: r.size.into(),
                 said: r.said.into(),
+                top: r.top,
             })
             .collect();
         CardView::Drives(data, rows, c.list_max)

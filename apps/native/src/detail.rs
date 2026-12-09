@@ -648,6 +648,10 @@ pub struct DriveRow {
     pub size: String,
     /// The whole line in words, for assistive technology.
     pub said: String,
+    /// Where the line starts in the list, logical px from the list's top
+    /// (the lines above it with their health lines), so More's reveal can
+    /// stop on a whole line.
+    pub top: f32,
 }
 
 /// A drive's line and its health line, logical px (`DrivesCard` in
@@ -859,6 +863,7 @@ fn drive_row(
         detail,
         size: format!("of {total}"),
         said,
+        top: 0.0,
     }
 }
 
@@ -896,15 +901,19 @@ pub fn drives(
         ),
         None => (String::new(), String::new(), String::new()),
     };
+    let mut top = 0.0;
     let rows: Vec<DriveRow> = drives
         .iter()
         .map(|d| {
-            drive_row(
+            let mut r = drive_row(
                 d,
                 detail.of(&d.name),
                 drives.len() > 1 && shown.is_some_and(|s| std::ptr::eq(s, d)),
                 drives.len() > 1 && charted.is_some_and(|c| std::ptr::eq(c, d)),
-            )
+            );
+            r.top = top;
+            top += r.height();
+            r
         })
         .collect();
     DrivesCard {
@@ -1834,6 +1843,10 @@ mod tests {
         assert_eq!(c.rows[0].life, "255%");
         // Five lines, two with a health line: the list's room before it scrolls.
         assert_eq!(c.list_max, 5.0 * 25.0 + 2.0 * 16.0);
+        // Each line knows where it starts: after a warning, a missing health
+        // line, then plain lines.
+        let tops: Vec<f32> = c.rows.iter().map(|r| r.top).collect();
+        assert_eq!(tops, [0.0, 41.0, 82.0, 107.0, 132.0]);
         let mut six = list.clone();
         six.push(drive("J:", None, 1, 2));
         let c6 = drives(
