@@ -312,6 +312,10 @@ struct Panel {
     /// the drive the tile shows).
     drives_rows: Rc<VecModel<DriveItem>>,
     charted_drive: RefCell<Option<String>>,
+    /// The Graphics card's dashed lines, legend and rows.
+    gpu_lines: Rc<VecModel<SharedString>>,
+    gpu_legend: Rc<VecModel<SharedString>>,
+    gpu_rows: Rc<VecModel<GpuRowItem>>,
 }
 
 /// The open card's figures, built while the newest reading is locked and
@@ -320,6 +324,7 @@ enum CardView {
     Memory(MemCardData, Vec<AppView>),
     Processor(CpuCardData, Vec<f32>, Vec<AppView>),
     Drives(DrivesCardData, Vec<DriveItem>, f32),
+    Graphics(GpuCardData, detail::GraphicsCard),
 }
 
 /// A second start or `--quit` that arrived before the window existed.
@@ -434,6 +439,13 @@ impl Panel {
         let has_battery = l.extra.battery.is_some();
         let bottom = Bottom::new(mode.shown, has_battery);
         self.reading_at.set(l.at);
+        // A card opened from a bottom tile closes when its tile is hidden.
+        if self.card.get() == Some(Card::Graphics) && !bottom.gpu {
+            self.close_card();
+        }
+        if self.card.get() == Some(Card::Drives) && !bottom.drive {
+            self.close_card();
+        }
         let card = self.card_view(&l.snap, &l.extra, mode.view == PanelView::Compact);
         drop(guard);
         match card {
@@ -452,6 +464,31 @@ impl Panel {
                 self.ui.set_drives_card(data);
                 self.ui.set_drives_list_max(list_max);
                 fill(&self.drives_rows, rows.into_iter());
+            }
+            Some(CardView::Graphics(data, c)) => {
+                self.ui.set_gpu_card(data);
+                fill(
+                    &self.gpu_lines,
+                    c.more_lines.into_iter().map(SharedString::from),
+                );
+                fill(
+                    &self.gpu_legend,
+                    c.legend.into_iter().map(SharedString::from),
+                );
+                fill(
+                    &self.gpu_rows,
+                    c.rows.into_iter().map(|r| GpuRowItem {
+                        name: r.name.into(),
+                        built_in: r.built_in,
+                        busy: r.busy.into(),
+                        work: r.work.into(),
+                        frac: r.frac,
+                        mem: r.mem.into(),
+                        mem_short: r.mem_short.into(),
+                        temp: r.temp.into(),
+                        hotspot: r.hotspot.into(),
+                    }),
+                );
             }
             None => {}
         }
@@ -586,6 +623,7 @@ impl Panel {
         match self.card.get()? {
             Card::Memory => Some(self.memory_view(snap, dense)),
             Card::Processor => Some(self.processor_view(snap, dense)),
+            Card::Graphics => Some(self.graphics_view(snap, dense)),
             Card::Drives => Some(self.drives_view(snap, extra, dense)),
         }
     }
@@ -670,14 +708,29 @@ impl Panel {
         self.apply_latest();
     }
 
-    /// One of the Drives card's links: This PC (0) or the disks and volumes
-    /// page of Settings (1).
-    fn drives_link(&self, which: i32) {
-        win::open_program(if which == 0 {
-            detail::THIS_PC
-        } else {
-            detail::DISKS_AND_VOLUMES
-        });
+    fn graphics_view(&self, snap: &Snapshot, dense: bool) -> CardView {
+        let ask = detail::GraphicsAsk {
+            range: self.range.get(),
+            dense,
+        };
+        let mut c = {
+            let store = self
+                .store
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            detail::graphics(snap, &store, Instant::now(), ask)
+        };
+        let chart = std::mem::take(&mut c.chart);
+        let data = GpuCardData {
+            line: chart.line.into(),
+            fill: chart.fill.into(),
+            empty: chart.empty,
+            started: chart.started.into(),
+            started2: chart.started2.into(),
+            scale: std::mem::take(&mut c.scale).into(),
+            ago: std::mem::take(&mut c.ago).into(),
+        };
+        CardView::Graphics(data, c)
     }
 
     fn processor_view(&self, snap: &Snapshot, dense: bool) -> CardView {
@@ -802,8 +855,31 @@ impl Panel {
     /// A card's link into Windows. Task Manager takes the focus, so a panel
     /// that hides on blur goes away by itself.
     fn card_link(&self, which: i32) {
-        if let Some(Card::Memory | Card::Processor) = Card::from_index(which) {
-            win::open_program(detail::TASK_MANAGER);
+        match Card::from_index(which) {
+            Some(Card::Memory | Card::Processor) => {
+                win::open_program(detail::TASK_MANAGER);
+            }
+            Some(Card::Graphics) => {
+                win::open_program(detail::GRAPHICS_SETTINGS);
+            }
+            Some(Card::Drives) => {
+                win::open_program(detail::THIS_PC);
+            }
+            None => {}
+        }
+    }
+
+    /// A card's second link (cards with two links show them as icons):
+    /// Task Manager on the Graphics card, Disks & volumes on the Drives card.
+    fn card_link_alt(&self, which: i32) {
+        match Card::from_index(which) {
+            Some(Card::Graphics) => {
+                win::open_program(detail::TASK_MANAGER);
+            }
+            Some(Card::Drives) => {
+                win::open_program(detail::DISKS_AND_VOLUMES);
+            }
+            _ => {}
         }
     }
 
@@ -1590,6 +1666,7 @@ fn spawn_reader(
                 // A development knob: very long names everywhere.
                 view::stress_snapshot(&mut snap);
                 snap.set_gpus(view::stress_gpus(cards.unwrap_or(1)));
+                snap.gpu_detail = view::stress_gpu_detail(&snap.gpus);
             } else if let Some(n) = cards.filter(|_| !sample) {
                 // The real reader with made-up cards in place of the real ones.
                 snap.set_gpus(pulse_readings::sample_gpus(n, 0.5));
@@ -1800,6 +1877,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     ui.set_cpu_apps(ModelRc::from(cpu_apps.clone()));
     let drives_rows = Rc::new(VecModel::<DriveItem>::default());
     ui.set_drives_rows(ModelRc::from(drives_rows.clone()));
+    let gpu_lines = Rc::new(VecModel::<SharedString>::default());
+    ui.set_gpu_lines(ModelRc::from(gpu_lines.clone()));
+    let gpu_legend = Rc::new(VecModel::<SharedString>::default());
+    ui.set_gpu_legend(ModelRc::from(gpu_legend.clone()));
+    let gpu_rows = Rc::new(VecModel::<GpuRowItem>::default());
+    ui.set_gpu_rows(ModelRc::from(gpu_rows.clone()));
     let shown = Arc::new(AtomicBool::new(false));
     let knobs = Knobs {
         refresh: Arc::new(AtomicU8::new(settings.hidden_refresh_s)),
@@ -1882,6 +1965,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         cpu_apps,
         drives_rows,
         charted_drive: RefCell::new(None),
+        gpu_lines,
+        gpu_legend,
+        gpu_rows,
     });
     PANEL.with(|p| *p.borrow_mut() = Some(panel.clone()));
     panel.sync_settings_ui();
@@ -1979,7 +2065,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     });
     panel
         .ui
-        .on_drives_link(|i| with_panel(|p| p.drives_link(i)));
+        .on_card_link_alt(|i| with_panel(|p| p.card_link_alt(i)));
 
     // Tray: left click toggles, right click opens the menu.
     let menu = Menu::new();

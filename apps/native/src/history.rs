@@ -244,8 +244,6 @@ impl Lines {
     }
 
     /// The series of `key`, `None` when it has had no reading.
-    // The Graphics and Drives cards (built in their own changes) read it.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn get(&self, key: &str) -> Option<&Series> {
         self.list
             .iter()

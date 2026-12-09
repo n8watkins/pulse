@@ -666,6 +666,21 @@ pub fn stress_gpus(cards: usize) -> Vec<Gpu> {
     .collect()
 }
 
+/// The stress cards' detail, for the Graphics card's widest rows: the first
+/// at 100 °C with a 110 °C hotspot, the second built in, sharing 15.9 GB.
+pub fn stress_gpu_detail(gpus: &[Gpu]) -> Vec<pulse_readings::GpuDetail> {
+    gpus.iter()
+        .enumerate()
+        .map(|(i, g)| pulse_readings::GpuDetail {
+            luid: g.luid,
+            temp_c: Some(if i == 0 { 100.0 } else { 99.0 }),
+            hotspot_c: (i == 0).then_some(110.0),
+            integrated: Some(i == 1),
+            shared_used: Some(159 * (1 << 30) / 10),
+        })
+        .collect()
+}
+
 /// The first Linux label of the stress rows. `PULSE_STRESS_LEN=<n>` cuts or
 /// repeats it to n characters, to sweep lengths around the point where the
 /// name starts to be cut.
@@ -1555,7 +1570,7 @@ fn gpu_tag(g: &Gpu) -> &'static str {
 /// 0.5 GB"). Only the use when the total is unknown ("9.2 GB used"), empty
 /// when neither is known.
 #[allow(clippy::cast_precision_loss)]
-fn video_memory(used: Option<u64>, total: Option<u64>) -> String {
+pub fn video_memory(used: Option<u64>, total: Option<u64>) -> String {
     let gb = |b: u64| b as f64 / GB;
     let one = |v: f64| {
         if v >= 99.95 {
@@ -1583,7 +1598,7 @@ fn video_memory(used: Option<u64>, total: Option<u64>) -> String {
 /// maker shares: "AMD Radeon RX 7800 XT" is "RX 7800 XT", "NVIDIA GeForce
 /// RTX 4090" is "RTX 4090", "Intel(R) UHD Graphics 770" is "UHD Graphics 770".
 /// A brand stays when only generic words follow ("Radeon Graphics").
-fn short_gpu_name(name: &str) -> String {
+pub fn short_gpu_name(name: &str) -> String {
     let clean = name
         .replace("(TM)", "")
         .replace("(tm)", "")
@@ -1611,7 +1626,7 @@ fn short_gpu_name(name: &str) -> String {
     }
 }
 
-fn round_half_up(v: f64) -> i64 {
+pub fn round_half_up(v: f64) -> i64 {
     #[allow(clippy::cast_possible_truncation)]
     {
         (v + 0.5).floor() as i64

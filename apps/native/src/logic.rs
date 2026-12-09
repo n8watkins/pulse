@@ -189,8 +189,8 @@ pub enum OpenHook {
     },
 }
 
-/// `PULSE_OPEN=settings|settings-end|cards|memory|memory-more|processor|processor-more|drives|drives-more`
-/// (any case); anything else opens nothing.
+/// `PULSE_OPEN=settings|settings-end|cards|memory|memory-more|processor|processor-more|graphics|drives|drives-more`
+/// (any case); anything else opens nothing. The Graphics card has no More.
 pub fn parse_open(v: &str) -> Option<OpenHook> {
     use crate::detail::Card;
     let card = |card, more| Some(OpenHook::Card { card, more });
@@ -204,6 +204,7 @@ pub fn parse_open(v: &str) -> Option<OpenHook> {
         "processor-more" => card(Card::Processor, true),
         "drives" => card(Card::Drives, false),
         "drives-more" => card(Card::Drives, true),
+        "graphics" => card(Card::Graphics, false),
         _ => None,
     }
 }
@@ -276,6 +277,7 @@ mod tests {
         assert_eq!(parse_open("Memory-More"), card(Card::Memory, true));
         assert_eq!(parse_open("processor"), card(Card::Processor, false));
         assert_eq!(parse_open(" PROCESSOR-more"), card(Card::Processor, true));
+        assert_eq!(parse_open("Graphics"), card(Card::Graphics, false));
         use crate::history::Range;
         assert_eq!(parse_range("24h"), Some(Range::Hour24));
         assert_eq!(parse_range(" 3M "), Some(Range::Min3));

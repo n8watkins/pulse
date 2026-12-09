@@ -75,7 +75,22 @@ Tapping a tile opens its detail card under it: a chart over 3 minutes, 1 hour or
 The tile takes the open look (`Theme.sel`) and a joiner ties it to the card; tapping it again, Esc or hiding the panel closes the card.
 Every card opens on 1 hour with More closed, and opens whole with no scrollbar in both panels at their full height.
 The open card, the "Top apps" heading and the list scroll as one area under the Processor and Memory tiles, which stay in place; the thumb sits in the side margin.
-Built so far: Memory, Processor and Drives.
+A card opened from the bottom row (Graphics, Drives, Network) opens above that row instead, standing on its tile with the joiner under it; in the compact panel it stands on its footer figure, which is a button for it.
+It takes its room from the list above and never grows past the room left under the Processor and Memory tiles; past that its own content scrolls inside it, and when less than the "Top apps" line would be left of the list, the card takes the whole room.
+Built so far: Memory, Processor, Graphics and Drives.
+
+The Graphics card shows one chart with a line per graphics card (the first in the Graphics color with its area, the others dashed in a darker or paler shade), scaled to 25%, 50% or 100% (the smallest that holds every line over the range), with a legend naming the cards ("RX 7800 XT", "Built-in") when there are several.
+Under it each card has a row: its name, "built in" when it is part of the processor, its use and the kind of work leading (as on the tile, and "3D" for drawing), a bar, its video memory (for a built-in card, the system memory it shares) and its temperature and hotspot.
+The compact card has one line per card: name, use, video memory and temperature.
+Its two links are icons that name themselves in a tip: "Graphics settings" (Windows' per-app graphics page, `ms-settings:display-advancedgraphics`) and "Open Task Manager".
+It shows only what is read (see `GpuDetail` in `crates/pulse-readings` and `docs/HARDWARE-READINGS.md`):
+
+- Use, the kind of work and video memory: the same counters as the tile (see "Graphics"); the history is each card's use, kept per card by name and which of that name it is.
+- Temperature and hotspot: AMD's own library (ADLX), only on AMD cards and only where it answers; any other card shows no temperature at all, not a placeholder.
+- "Built in" and the shared memory: from the same library, so only an AMD card says it is built in.
+- No power figure: the built-in Radeon's is the whole chip's, so none is shown for any card.
+
+The chart has a line for up to 4 cards (the store keeps no more); every card has its row.
 
 The Processor card shows processor use over the range (scaled to 100%), a bar for each logical processor ("Each core"), the process and thread counts, and under More the top apps by processor, the model, its cores and logical processors, and its speed now against its base speed.
 Its link is "Open Task Manager", as on Memory.
@@ -100,7 +115,8 @@ With more than one drive each line has two controls side by side: a star that pu
 The card opens charting the tile's drive.
 Five lines show before the list scrolls inside the card.
 More lists each drive's kind and model and its size.
-Its two links are icons at the top right (there is no tooltip; each has its accessible name): "Open This PC" (`shell:MyComputerFolder`) and "Disks and volumes" in Settings (`ms-settings:disks-and-volumes`).
+Its two links are icons at the top right that name themselves in a tip, as on the Graphics card: "Open This PC" (`shell:MyComputerFolder`) and "Disks & volumes" in Settings (`ms-settings:disks-and-volumes`).
+Past five lines the list's edges fade in the card's color while it scrolls; it has no thumb of its own beside the card's.
 Where the figures come from (no administrator rights; `crates/pulse-readings/src/drives.rs` and `health.rs`, read only while the panel is open, except the speeds and free space):
 
 - Speeds: the drive's `\LogicalDisk(<letter>:)` counters, as on the tile, kept in the history while they are measured (only while the Drive tile is shown).
@@ -137,7 +153,9 @@ A push is a few additions; the chart paths are only built while a card is open.
 1. The figures: add what the reader must give to `Snapshot` in `crates/pulse-readings` (`None` when Windows does not give it; read panel-only figures only `with_apps`), and a `Series` per charted reading to `history::Store` (pushed in `Store::push`).
 2. The model: a function in `apps/native/src/detail.rs` like `memory`, returning plain strings and the chart from `detail::chart`, with unit tests; add the card to `Card` and `Card::ALL`, and its closed compact height to `dense_height` (the compact panel keeps room for the tallest, `dense_height_max`).
 3. The view: a component in `ui/panel.slint` like `MemoryCard` or `ProcessorCard`, built from `CardFrame`, `CardHead`, `HistoryChart`, `LegendItem`, `GrowLine`, `CoreBars`, `MoreRow`, `CardTable` and `CardCaption`; its data struct; an instance in the panel's scrolling area next to `mem` and `cpu`, with its `join-x` and `join-w` under its tile; and `card-target` and `card-more-top` taking its height and its More row.
-4. The tile: `tappable`, `open` and `clicked => { root.card-toggled(N) }`; in `app.rs`, `card_view` (a `CardView` of its own) and `card_link` handle the new `Card`.
+   A card of the bottom row (Graphics 3, Drives 4, Network 5) is built like `GraphicsCard` instead: its `CardFrame` has `join: 0px` (the panel draws its joiner), it goes in `low-scroll` under its own comment, and it sets the three lines of its block (`gpu-low-full`, `-more-top`, `-prev-top`, positions from its own top, gated by its number); its compact height counts the joiner too.
+   Two links show as icons through `CardHead`'s `icon1`/`name1` and `icon2`/`name2`, with a `CardTip` under the head; the second link is `card-link-alt`.
+4. The tile: `tappable`, `open` and `clicked => { root.card-toggled(N) }` (a bottom tile and its compact footer place, `gpu-tap`, `drive-tap` or `net-tap`, both); in `app.rs`, `card_view` (a `CardView` of its own) and `card_link` (and `card_link_alt`) handle the new `Card`.
 5. Pictures: add cases to `scripts/shots-cards.json` and a `PULSE_OPEN` word in `logic::parse_open`.
 
 ## Drives
@@ -191,12 +209,10 @@ They are all on by default, and a settings file from before this keeps every til
 In the expanded view the tiles that are shown share the row's width evenly (114 px each for three, 175 for two, the whole 358 for one); with none shown the row is gone and the apps list takes the space, and the battery strip under it goes the same way.
 In the compact footer a hidden tile's figure is left out, and with nothing shown the footer row is gone and the panel is that much shorter.
 
-With more than one card, the Graphics tile is a button (a small chevron at its right says so; Tab, then Space or Enter, work too).
-It opens a small list over the bottom tiles with one line per card (name and kind of work, busy percent, video memory), a star on each line and a close button.
-The Drive tile opens the Drives card instead, whose lines have the same stars (see "Detail cards").
-A filled star is the favorite; clicking another star makes it the favorite, clicking the filled one goes back to Automatic.
-Esc, the close button, a click anywhere else or hiding the panel closes it.
-The compact view has no list: the footer shows the favorite and the choice is made in Settings.
+The Graphics tile opens the Graphics card (see "Detail cards"); the favorite card is chosen in Settings.
+The Drive tile opens the Drives card, whose lines have a star each: a filled star is the favorite; clicking another star makes it the favorite, clicking the filled one goes back to Automatic.
+Settings chooses too.
+(The list of graphics cards over the bottom tiles, `PULSE_OPEN=cards`, is no longer opened by the tile; Esc, its close button, a click anywhere else or hiding the panel closes it.)
 
 A hidden tile's reading is skipped where that is cheap and safe (`pulse_readings::Wanted`): with Graphics hidden the card counters (both PDH queries, which expand over every process) are not read; with Drive hidden the drives' speed counters are closed.
 The drives' free space is always read (the header warns about a nearly full drive whether or not the tile is shown), and the network and battery readings are one cheap call each, kept, so the tray tooltip and the Settings row for a battery stay right.
@@ -340,7 +356,8 @@ Environment hooks, for tests and screenshots:
   It works with `PULSE_SAMPLE=1`, with the real reader, and with `PULSE_STRESS=1`, whose cards carry the widest figures (100% on compute, a very long name, "95.9 of 96 GB"); without it the sample and the stress data have one card.
 - `PULSE_BATTERY=<percent>,<plugged 0|1>` replaces the battery reading (for example `12,0` or `80,1`), to see the Battery tile on a desktop PC.
 - `PULSE_WORK_H=<logical px>` pretends the work area is that tall, to check the panel on a short display.
-- `PULSE_OPEN=settings|settings-end|cards|memory|memory-more|processor|processor-more|drives|drives-more` starts with the Settings screen, Settings scrolled to its end, the list of cards open (for screenshots; the list needs more than one card, see `PULSE_GPUS`, and the expanded view), or the Memory, Processor or Drives card open with More closed or open.
+- `PULSE_OPEN=settings|settings-end|cards|memory|memory-more|processor|processor-more|graphics|drives|drives-more` starts with the Settings screen, Settings scrolled to its end, the list of cards open (for screenshots; the list needs more than one card, see `PULSE_GPUS`, and the expanded view), the Memory, Processor or Drives card open with More closed or open, or the Graphics card open (it has no More).
+  With `PULSE_STRESS=1` the Graphics card's cards carry the widest rows: 100 °C with a 110 °C hotspot, and a built-in card sharing 15.9 GB.
 - `PULSE_RANGE=3m|1h|24h` is the range a detail card opens on (1 hour otherwise).
   With `PULSE_SAMPLE=1` the history starts with a made-up day, the same on every run, so every range is drawn whole.
 - `PULSE_HIDE=graphics,drive,network,battery` (or `all`) starts with those tiles hidden, whatever `settings.json` says; it only hides.
