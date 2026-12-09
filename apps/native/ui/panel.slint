@@ -2865,6 +2865,16 @@ export component PanelWindow inherits Window {
     callback low-mem-toggled(bool);
     callback low-mem-level-picked(int);
     in property <string> version: "";
+    // The updater (src/app/update_ui.rs): 0 nothing to show, 1 a newer
+    // version, 2 downloading or installing, 3 failed.
+    in property <int> update-state: 0;
+    in property <string> update-title;
+    in property <string> update-note;
+    in property <string> update-button;
+    in property <string> update-short;
+    callback update-clicked;
+    // The compact Settings line's link: Install, or Try again.
+    property <bool> update-link: root.update-state == 1 || root.update-state == 3;
     callback close-clicked;
     callback sort-picked(int);
     callback keep-toggled(bool);
@@ -3005,11 +3015,21 @@ export component PanelWindow inherits Window {
         y: 9px;
         size: root.ib;
         source: @image-url("settings.svg");
-        label: "Settings";
+        label: root.update-state == 1 ? "Settings, an update is available" : "Settings";
         on: !root.settings-open;
         clicked => {
             root.settings-shown();
         }
+    }
+
+    // A newer version: a dot on the gear, whose Settings screen installs it.
+    if root.update-state == 1 && !root.settings-open: Rectangle {
+        x: root.close-x - 2px - 9px;
+        y: 9px + 5px;
+        width: 7px;
+        height: 7px;
+        border-radius: 3.5px;
+        background: Theme.c-cpu;
     }
 
     IconBtn {
@@ -3908,6 +3928,22 @@ export component PanelWindow inherits Window {
                     }
                 }
 
+                // A newer version: install it, how it goes, or why it failed.
+                if root.update-state > 0: SRow {
+                    name: root.update-title;
+                    note: root.update-note;
+                    warn: root.update-state == 3;
+                    icon: @image-url("download.svg");
+                    ctl-w: 96px;
+                    if root.update-state != 2: PButton {
+                        text: root.update-button;
+                        primary: root.update-state == 1;
+                        clicked => {
+                            root.update-clicked();
+                        }
+                    }
+                }
+
                 // About: the version, and Slint's own attribution widget (its
                 // Royalty-free license asks for it on an About screen), scaled down.
                 Rectangle {
@@ -4365,17 +4401,61 @@ export component PanelWindow inherits Window {
             colorize: Theme.ink;
         }
 
+        // A newer version takes the line: what it is or how it goes, and a
+        // link that installs it (or tries again).
         Text {
             x: 36px;
             y: root.height - 28px;
-            width: root.width - 36px - 14px - 70px;
+            width: root.width - 36px - 14px - 70px - (root.update-link ? link-t.preferred-width + 10px : 0px);
             height: 27px;
-            text: "Pulse " + root.version + " · Licenses are in the install folder.";
+            text: root.update-state > 0 ? root.update-short : "Pulse " + root.version + " · Licenses are in the install folder.";
             font-family: "Inter";
             font-size: 11.5px;
-            color: Theme.mute;
+            color: root.update-state == 3 ? Theme.warn : Theme.mute;
             vertical-alignment: center;
             overflow: elide;
+        }
+
+        Rectangle {
+            visible: root.update-link;
+            x: root.width - 14px - 70px - self.width;
+            y: root.height - 28px;
+            width: root.update-link ? link-t.preferred-width + 6px : 0px;
+            height: 27px;
+            accessible-role: button;
+            accessible-label: link-t.text;
+            accessible-action-default => {
+                root.update-clicked();
+            }
+            link-t := Text {
+                text: root.update-button;
+                font-family: "Inter";
+                font-size: 11.5px;
+                font-weight: 600;
+                color: link-ta.has-hover ? Theme.ink : Theme.c-cpu;
+                vertical-alignment: center;
+            }
+
+            link-fs := FocusScope {
+                key-pressed(e) => {
+                    if (e.text == " " || e.text == "\n") {
+                        root.update-clicked();
+                        return accept;
+                    }
+                    return reject;
+                }
+            }
+
+            link-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.update-clicked();
+                }
+            }
+
+            Ring {
+                active: link-fs.has-focus;
+            }
         }
 
         Rectangle {

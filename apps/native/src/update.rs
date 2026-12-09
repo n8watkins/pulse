@@ -602,7 +602,8 @@ mod tests {
 
     #[test]
     fn a_malformed_or_missing_feed_is_an_error_never_an_update() {
-        let cases: [(&str, fn(&Error) -> bool); 4] = [
+        type Expected = fn(&Error) -> bool;
+        let cases: [(&str, Expected); 4] = [
             ("not json", |e| matches!(e, Error::InvalidFeed(_))),
             (r#"{"version":"99.0","platforms":{}}"#, |e| {
                 matches!(e, Error::InvalidVersion(_))
