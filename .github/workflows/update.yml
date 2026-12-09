@@ -314,6 +314,13 @@ jobs:
           }
           $rows | Format-Table -AutoSize | Out-String | Write-Output
           $rows | ConvertTo-Json | Set-Content out\cpu-by-state.json
+          # A pending update must cost nothing while hidden (the panel is only updated when shown).
+          foreach ($run in 1..2) {
+            $none = ($rows | Where-Object { $_.run -eq $run -and $_.feed -eq "none" }).cpuPctOfOneCore
+            foreach ($r in $rows | Where-Object { $_.run -eq $run -and $_.feed -ne "none" }) {
+              if ($r.cpuPctOfOneCore -gt $none + 0.05) { throw "hidden with feed '$($r.feed)': $($r.cpuPctOfOneCore)% of one core, $none% without a feed" }
+            }
+          }
       - name: Memory with and without a feed to check
         shell: pwsh
         run: |

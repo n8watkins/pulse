@@ -1274,6 +1274,7 @@ impl Panel {
         self.shown.store(true, Ordering::Relaxed);
         self.avail_h.set(win::avail_height(h));
         self.apply_latest();
+        update_ui::sync(self);
         win::place(h, self.height.get());
         if let Some(tx) = measure {
             *self

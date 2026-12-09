@@ -58,17 +58,32 @@ fn with_updater<T>(f: impl FnOnce(&mut Updater) -> T) -> Option<T> {
     UPDATER.with(|u| u.borrow_mut().as_mut().map(f))
 }
 
-/// Shows `status` in the panel.
+/// Keeps `status` and shows it in the panel when the panel is open; a hidden
+/// panel gets it from [`sync`] as it opens. Like the readings, nothing in the
+/// window changes while it is hidden: a changed property marks the hidden
+/// window for a redraw that never comes, and the event loop then costs
+/// processor time on every wake (measured in CI's "Update" workflow).
 fn show(status: Status) {
-    let line = update::line(&status);
     with_updater(|u| u.status = status);
     with_panel(|p| {
-        p.ui.set_update_title(line.title.into());
-        p.ui.set_update_note(line.note.into());
-        p.ui.set_update_button(line.button.into());
-        p.ui.set_update_short(line.short.into());
-        p.ui.set_update_state(line.state);
+        if p.visible.get() {
+            sync(p);
+        }
     });
+}
+
+/// Puts the kept status into the panel; `Panel::show` calls it as the panel
+/// opens.
+pub(super) fn sync(panel: &Panel) {
+    let Some(line) = with_updater(|u| update::line(&u.status)) else {
+        return;
+    };
+    let ui = &panel.ui;
+    ui.set_update_title(line.title.into());
+    ui.set_update_note(line.note.into());
+    ui.set_update_button(line.button.into());
+    ui.set_update_short(line.short.into());
+    ui.set_update_state(line.state);
 }
 
 fn check_now() {
