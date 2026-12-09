@@ -821,7 +821,7 @@ pub struct NetworkCard {
 pub struct AdapterRow {
     /// The connection's name in Windows ("Ethernet", "Wi-Fi").
     pub name: String,
-    /// After the name, muted (full card only): the model, after the signal
+    /// Under the name, muted (full card only): the model, after the signal
     /// for Wi-Fi ("strong signal, 84% · Intel Wi-Fi 6E AX211 160MHz"). May be
     /// empty.
     pub model: String,

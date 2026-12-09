@@ -3574,18 +3574,21 @@ component NetIcon inherits Rectangle {
     }
 }
 
-// One adapter in the Network card: its icon, its name, the model after it
-// (full card only, cut with an ellipsis first), and at the right what it
-// moves now, or "Not connected".
+// One adapter in the Network card: its icon, its name and at the right what
+// it moves now, or "Not connected"; in the full card a second, muted line
+// under the name says the signal (Wi-Fi) and the model, like a drive's
+// health line in the Drives card.
 component AdapterLine inherits Rectangle {
     in property <NetAdapterItem> item;
     in property <bool> show-model;
-    height: 19px;
+    property <length> line-h: 19px;
+    property <bool> two: root.show-model && root.item.model != "";
+    height: root.two ? root.line-h + 16px : root.line-h;
     accessible-role: AccessibleRole.text;
     accessible-label: root.item.label;
     NetIcon {
         x: 0;
-        y: (root.height - self.height) / 2;
+        y: (root.line-h - self.height) / 2;
         wifi: root.item.wifi;
         bars: root.item.bars;
         ink: root.item.connected || root.item.wifi ? Theme.mute : Theme.mute.with-alpha(0.42);
@@ -3594,8 +3597,9 @@ component AdapterLine inherits Rectangle {
     // The right part: "↓ 1.6 MB/s ↑ 190 KB/s" or "Not connected".
     speeds := HorizontalLayout {
         x: root.width - self.width;
+        y: 0;
         width: self.preferred-width;
-        height: root.height;
+        height: root.line-h;
         spacing: 3px;
         if root.item.connected: Text {
             text: "\u{2193}";
@@ -3642,8 +3646,9 @@ component AdapterLine inherits Rectangle {
     property <length> avail: max(0px, speeds.x - 8px - name-t.x);
     name-t := Text {
         x: 20px;
+        y: 0;
         width: min(self.preferred-width, root.avail);
-        height: root.height;
+        height: root.line-h;
         text: root.item.name;
         font-family: "Inter";
         font-size: 12.5px;
@@ -3652,11 +3657,12 @@ component AdapterLine inherits Rectangle {
         overflow: elide;
     }
 
-    if root.show-model && root.item.model != "": Text {
-        x: name-t.x + name-t.width + 8px;
-        width: max(0px, speeds.x - 8px - self.x);
-        visible: self.width >= 24px;
-        height: root.height;
+    // The signal words (Wi-Fi with a signal) and the model, under the name.
+    if root.two: Text {
+        x: name-t.x;
+        y: root.line-h - 1px;
+        width: root.width - self.x;
+        height: 16px;
         text: root.item.model;
         font-family: "Inter";
         font-size: 12px;
@@ -3784,7 +3790,7 @@ component NetworkCard inherits Rectangle {
             }
 
             for a[i] in root.adapters: VerticalLayout {
-                padding-top: i == 0 ? 0px : 6px;
+                padding-top: i == 0 ? 0px : (root.dense ? 6px : 8px);
                 AdapterLine {
                     item: a;
                     show-model: !root.dense;
