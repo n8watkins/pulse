@@ -77,6 +77,10 @@ export struct AppItem {
 }
 
 // A keyboard-focus ring, drawn over a control while it has focus.
+// The keyboard focus ring. Only Tab moves the focus: every FocusScope has
+// `focus-on-click: false`, so a mouse click never leaves a ring, and a
+// FocusScope drawn over its TouchArea (the Processor and Memory tiles) never
+// takes a click for itself (one that did made the first click only focus).
 component Ring inherits Rectangle {
     in property <bool> active;
     in property <length> radius: 8px;
@@ -125,6 +129,7 @@ component IconBtn inherits Rectangle {
     }
 
     fs := FocusScope {
+        focus-on-click: false;
         enabled: root.on;
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n") {
@@ -169,6 +174,7 @@ component PButton inherits Rectangle {
     }
 
     fs := FocusScope {
+        focus-on-click: false;
         enabled: root.on;
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n") {
@@ -212,6 +218,7 @@ component PSwitch inherits Rectangle {
     }
 
     fs := FocusScope {
+        focus-on-click: false;
         enabled: root.on;
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n") {
@@ -301,6 +308,7 @@ component Seg inherits Rectangle {
             }
 
             fs := FocusScope {
+                focus-on-click: false;
                 enabled: root.on;
                 key-pressed(e) => {
                     if (e.text == " " || e.text == "\n") {
@@ -500,6 +508,7 @@ component Hero inherits Rectangle {
     }
 
     tap-fs := FocusScope {
+        focus-on-click: false;
         enabled: root.tappable;
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n") {
@@ -659,6 +668,7 @@ component MiniTile inherits Rectangle {
     }
 
     tap-fs := FocusScope {
+        focus-on-click: false;
         enabled: root.tappable;
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n") {
@@ -890,6 +900,7 @@ component Tile inherits Rectangle {
     }
 
     fs := FocusScope {
+        focus-on-click: false;
         enabled: root.button;
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n") {
@@ -1000,6 +1011,7 @@ component FootTap inherits Rectangle {
     @children
 
     fs := FocusScope {
+        focus-on-click: false;
         enabled: root.tappable && root.visible;
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n") {
@@ -1480,6 +1492,7 @@ component AppRow inherits Rectangle {
     // Enter while it has the keyboard focus, opens or closes the list. Nothing
     // else on a row is clickable, so the whole row can be the target.
     fs := FocusScope {
+        focus-on-click: false;
         enabled: root.foldable;
         accessible-role: button;
         accessible-label: (root.is-open ? "Collapse " : "Expand ") + root.item.name;
@@ -1672,6 +1685,7 @@ component Pill inherits Rectangle {
     }
 
     fs := FocusScope {
+        focus-on-click: false;
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n") {
                 root.toggled(!root.on);
@@ -1723,6 +1737,7 @@ component IconToggle inherits Rectangle {
     }
 
     fs := FocusScope {
+        focus-on-click: false;
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n") {
                 root.toggled(!root.on);
@@ -1793,6 +1808,7 @@ component Cycle inherits Rectangle {
     }
 
     fs := FocusScope {
+        focus-on-click: false;
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n") {
                 root.picked(root.next);
@@ -2012,6 +2028,7 @@ component RangeSeg inherits Rectangle {
             }
 
             fs := FocusScope {
+                focus-on-click: false;
                 key-pressed(e) => {
                     if (e.text == " " || e.text == "\n") {
                         root.picked(i);
@@ -2062,6 +2079,7 @@ component CardLink inherits Rectangle {
     }
 
     fs := FocusScope {
+        focus-on-click: false;
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n") {
                 root.clicked();
@@ -2109,6 +2127,7 @@ component CardIconLink inherits Rectangle {
     }
 
     fs := FocusScope {
+        focus-on-click: false;
         enabled: root.visible;
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n") {
@@ -2511,6 +2530,7 @@ component MoreRow inherits Rectangle {
     }
 
     fs := FocusScope {
+        focus-on-click: false;
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n") {
                 root.toggled();
@@ -3376,6 +3396,7 @@ component DriveStar inherits Rectangle {
     }
 
     fs := FocusScope {
+        focus-on-click: false;
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n") {
                 root.clicked();
@@ -3818,6 +3839,7 @@ component DrivesCard inherits Rectangle {
                                 root.drive-picked(i);
                             }
                             pick-fs := FocusScope {
+                                focus-on-click: false;
                                 key-pressed(e) => {
                                     if (e.text == " " || e.text == "\n") {
                                         root.drive-picked(i);
@@ -4450,9 +4472,18 @@ export component PanelWindow inherits Window {
     // with the row above More whole, or with More at the top (see `reveal`).
     // It scrolls once the card has grown: the area cannot scroll past
     // content that is not there yet.
+    // More closed: back to the card's top. The reveal above may have scrolled
+    // the card up to its More row; left there, the shrunken card showed only
+    // that row under the tiles, with the list right after it.
     changed card-more => {
         if (root.card-more && root.card != 0) {
             reveal-timer.running = true;
+        } else if (!root.card-more) {
+            reveal-timer.running = false;
+            if (root.low-open) {
+                low-scroll.to-top();
+            }
+            main.to-top();
         }
     }
     reveal-timer := Timer {
@@ -5444,6 +5475,7 @@ export component PanelWindow inherits Window {
                         }
 
                         field-fs := FocusScope {
+                            focus-on-click: false;
                             key-pressed(e) => {
                                 if (e.text == " " || e.text == "\n") {
                                     root.field-clicked();
@@ -6024,6 +6056,7 @@ export component PanelWindow inherits Window {
                         }
 
                         cfield-fs := FocusScope {
+                            focus-on-click: false;
                             key-pressed(e) => {
                                 if (e.text == " " || e.text == "\n") {
                                     root.field-clicked();
@@ -6332,6 +6365,7 @@ export component PanelWindow inherits Window {
             }
 
             link-fs := FocusScope {
+                focus-on-click: false;
                 key-pressed(e) => {
                     if (e.text == " " || e.text == "\n") {
                         root.update-clicked();
