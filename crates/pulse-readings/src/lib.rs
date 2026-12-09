@@ -19,6 +19,8 @@ mod adlx;
 #[cfg(windows)]
 mod cards;
 #[cfg_attr(not(windows), allow(dead_code))]
+mod cpu;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod drives;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod gpu;
@@ -88,6 +90,8 @@ pub struct Snapshot {
     pub battery: Option<Battery>,
     /// Memory beyond in use and total, for the Memory card (see [`MemDetail`]).
     pub mem: MemDetail,
+    /// The processor beyond its use, for the Processor card (see [`CpuDetail`]).
+    pub cpu: CpuDetail,
     /// Temperatures and more for the Graphics card, one per card of `gpus`
     /// (see [`GpuDetail`]). Empty while the panel is hidden.
     pub gpu_detail: Vec<GpuDetail>,
@@ -96,6 +100,27 @@ pub struct Snapshot {
     pub drive_detail: DriveDetail,
     /// Each network adapter, for the Network card (see [`NetDetail`]).
     pub net_detail: NetDetail,
+}
+
+/// Processor figures for the Processor card, all of them readable without
+/// administrator rights, and all read only with `with_apps` (only the open
+/// panel shows them). A figure the system did not give is empty or `None`,
+/// and the card leaves it out instead of guessing. The temperature is not
+/// here: Windows gives it only through a kernel driver.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct CpuDetail {
+    /// Each logical processor's use, 0 to 100, in Windows' order. Empty
+    /// before two readings of the open panel, and when Windows gives fewer
+    /// than [`Snapshot::cores`] (more than one processor group).
+    pub per_core: Vec<f32>,
+    /// The model, as Windows names it without the trademark signs.
+    pub name: Option<String>,
+    /// Physical cores (logical processors are [`Snapshot::cores`]).
+    pub physical: Option<u32>,
+    /// The speed now and the base speed, MHz (Task Manager's "Speed" and
+    /// "Base speed").
+    pub speed_mhz: Option<u32>,
+    pub base_mhz: Option<u32>,
 }
 
 /// Memory figures for the Memory card, all of them readable without
@@ -790,6 +815,9 @@ impl Source for Sample {
             ..Snapshot::default()
         };
         snap.mem = sample_mem(snap.mem_used, snap.mem_total, with_apps);
+        if with_apps {
+            snap.cpu = sample_cpu(snap.cores, t, busy);
+        }
         snap.set_drives(vec![c]);
         if with_apps {
             snap.gpu_detail = sample_gpu_detail(&snap.gpus, busy);
@@ -951,9 +979,44 @@ fn sample_mem(used: u64, total: u64, with_apps: bool) -> MemDetail {
     }
 }
 
+/// The sample's processor figures: every logical processor busy to its own
+/// degree (the same on every run), and a speed that follows the activity.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss
+)]
+fn sample_cpu(cores: u32, t: f64, busy: f64) -> CpuDetail {
+    let per_core = (0..cores)
+        .map(|i| {
+            let i = f64::from(i);
+            let base = 8.0 + 62.0 * ((i * 2.399).sin() * 0.5 + 0.5);
+            (base * (0.6 + 0.6 * busy) + 6.0 * ((t + i) / 3.0).sin()).clamp(1.0, 100.0) as f32
+        })
+        .collect();
+    CpuDetail {
+        per_core,
+        name: Some("AMD Ryzen 7 5800X 8-Core Processor".into()),
+        physical: Some(cores / 2),
+        speed_mhz: Some((3_800.0 + 800.0 * busy) as u32),
+        base_mhz: Some(3_800),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sample_processor_figures_come_with_the_apps_only() {
+        let mut s = Sample::default();
+        let open = s.read(true);
+        assert_eq!(open.cpu.per_core.len(), open.cores as usize);
+        assert!(open.cpu.per_core.iter().all(|c| (1.0..=100.0).contains(c)));
+        assert_eq!(open.cpu.physical, Some(8));
+        assert!(open.cpu.speed_mhz.is_some() && open.cpu.base_mhz == Some(3_800));
+        assert_eq!(s.read(false).cpu, CpuDetail::default());
+    }
 
     #[test]
     fn sample_is_deterministic_and_sorted() {

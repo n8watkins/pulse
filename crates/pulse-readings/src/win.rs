@@ -4,14 +4,17 @@
 //! uptime from `GetTickCount64`, and the apps from one
 //! `NtQuerySystemInformation(SystemProcessInformation)` call per read.
 
+use crate::cpu::{self, CoreTimes};
 use crate::known::{Known, Probe};
-use crate::{AppRow, Snapshot, Source, Wanted, group, icon, perf, wsl};
+use crate::{AppRow, CpuDetail, Snapshot, Source, Wanted, group, icon, perf, wsl};
 use std::collections::HashMap;
 use std::time::Instant;
 use windows_sys::Win32::Foundation::FILETIME;
 use windows_sys::Win32::System::ProcessStatus::{K32GetPerformanceInfo, PERFORMANCE_INFORMATION};
+use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
 use windows_sys::Win32::System::SystemInformation::{
-    GetTickCount64, GlobalMemoryStatusEx, MEMORYSTATUSEX,
+    GetLogicalProcessorInformationEx, GetTickCount64, GlobalMemoryStatusEx, MEMORYSTATUSEX,
+    RelationProcessorCore,
 };
 use windows_sys::Win32::System::Threading::{GetActiveProcessorCount, GetSystemTimes};
 
@@ -128,6 +131,16 @@ pub struct Windows {
     /// The free page list counter, opened the first time the open panel asks
     /// (`None` before that, or when the counter cannot be opened).
     free_query: Option<Option<perf::Query>>,
+    /// The Processor card's: each processor's times at the last read of the
+    /// open panel and when, and the figures from them (repeated by a read
+    /// that follows too soon). Dropped while the panel is hidden.
+    core_base: Option<(Instant, Vec<CoreTimes>)>,
+    last_cores: Vec<f32>,
+    /// The speed counters, opened like `free_query`.
+    speed_query: Option<Option<perf::Query>>,
+    /// The model's name and the physical cores, read once, the first time
+    /// the open panel asks.
+    model: Option<(Option<String>, Option<u32>)>,
 }
 
 /// The image name of the Memory Compression store's process.
@@ -136,6 +149,118 @@ const MEM_COMPRESSION: &str = "Memory Compression";
 /// The counter behind [`crate::MemDetail::free`]: the free and zeroed page
 /// lists, what Task Manager's memory composition calls "Free".
 const FREE_COUNTER: &str = r"\Memory\Free & Zero Page List Bytes";
+
+/// The counters behind the Processor card's speed: how fast the processors
+/// run as a share of their base speed (above 100 with boost), and the base
+/// speed in MHz. Task Manager's "Speed" is the one times the other.
+const SPEED_COUNTERS: [&str; 2] = [
+    r"\Processor Information(_Total)\% Processor Performance",
+    r"\Processor Information(_Total)\Processor Frequency",
+];
+
+const SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION: u32 = 8;
+/// One SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION: idle, kernel, user, DPC
+/// and interrupt times (i64 each), an interrupt count (u32) and padding.
+const CORE_ENTRY: usize = 48;
+
+/// Each logical processor's idle and whole time, as Windows lists them for
+/// the calling thread's processor group. `None` when the call fails.
+fn core_times() -> Option<Vec<CoreTimes>> {
+    // At most 64 processors in a group; u64 storage keeps it aligned.
+    let mut buf = vec![0u64; 64 * CORE_ENTRY / 8];
+    let mut returned = 0u32;
+    let len = u32::try_from(buf.len() * 8).ok()?;
+    // SAFETY: a buffer of `len` bytes and a valid out pointer.
+    let status = unsafe {
+        NtQuerySystemInformation(
+            SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION,
+            buf.as_mut_ptr().cast(),
+            len,
+            &mut returned,
+        )
+    };
+    if status < 0 {
+        return None;
+    }
+    let n = (returned as usize / CORE_ENTRY).min(64);
+    Some(
+        (0..n)
+            .map(|i| {
+                let at = i * CORE_ENTRY / 8;
+                // Kernel time includes idle time.
+                CoreTimes {
+                    idle: buf[at],
+                    total: buf[at + 1].saturating_add(buf[at + 2]),
+                }
+            })
+            .collect(),
+    )
+}
+
+/// The model's name from the registry, where Windows keeps what the
+/// processor reports about itself.
+fn processor_name() -> Option<String> {
+    let key: Vec<u16> = r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    let value: Vec<u16> = "ProcessorNameString"
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    let mut buf = [0u16; 128];
+    let mut size = u32::try_from(size_of_val(&buf)).ok()?;
+    // SAFETY: null-terminated names, a buffer of `size` bytes.
+    let r = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            key.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_SZ,
+            core::ptr::null_mut(),
+            buf.as_mut_ptr().cast(),
+            &mut size,
+        )
+    };
+    if r != 0 {
+        return None;
+    }
+    let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    cpu::tidy_name(&String::from_utf16_lossy(&buf[..n]))
+}
+
+/// Physical cores: one record per core from
+/// `GetLogicalProcessorInformationEx(RelationProcessorCore)`.
+fn physical_cores() -> Option<u32> {
+    let mut len = 0u32;
+    // SAFETY: asks for the size only.
+    unsafe {
+        GetLogicalProcessorInformationEx(RelationProcessorCore, core::ptr::null_mut(), &mut len);
+    }
+    if len == 0 {
+        return None;
+    }
+    let mut buf = vec![0u64; (len as usize).div_ceil(8)];
+    // SAFETY: a buffer of at least `len` bytes.
+    let ok = unsafe {
+        GetLogicalProcessorInformationEx(RelationProcessorCore, buf.as_mut_ptr().cast(), &mut len)
+    };
+    if ok == 0 {
+        return None;
+    }
+    // SAFETY: the bytes of the u64 buffer, `len` of them written.
+    let bytes = unsafe { core::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), len as usize) };
+    // Each record starts with its relationship and its size (u32 each).
+    let (mut at, mut n) = (0usize, 0u32);
+    while let Some(size) = u32_at(bytes, at + 4) {
+        if size == 0 {
+            break;
+        }
+        n += 1;
+        at += size as usize;
+    }
+    (n > 0).then_some(n)
+}
 
 /// Processes and threads from `GetPerformanceInfo`, `None` when it fails.
 fn counts() -> Option<(u32, u32)> {
@@ -164,6 +289,10 @@ impl Windows {
             wsl: wsl::Query::default(),
             wanted: Wanted::default(),
             free_query: None,
+            core_base: None,
+            last_cores: Vec::new(),
+            speed_query: None,
+            model: None,
         };
         w.cpu_pct();
         w
@@ -200,6 +329,56 @@ impl Windows {
         self.last = Some((idle, total));
         self.pct = pct;
         pct
+    }
+
+    /// Each processor's use since the previous read of the open panel; empty
+    /// on the first one, after a long gap, and when Windows lists fewer
+    /// processors than there are (more than one processor group).
+    fn per_core(&mut self, now: Instant) -> Vec<f32> {
+        let Some(times) = core_times().filter(|t| t.len() == self.cores as usize) else {
+            self.core_base = None;
+            return Vec::new();
+        };
+        match &self.core_base {
+            Some((at, _)) if now.duration_since(*at).as_nanos() < PROC_MIN_SPAN_NS => {
+                return self.last_cores.clone();
+            }
+            Some((at, base)) if now.duration_since(*at).as_nanos() <= BASELINE_MAX_AGE_NS => {
+                self.last_cores = cpu::core_use(base, &times);
+            }
+            _ => self.last_cores = Vec::new(),
+        }
+        self.core_base = Some((now, times));
+        self.last_cores.clone()
+    }
+
+    /// The Processor card's figures (the open panel only).
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn cpu_detail(&mut self) -> CpuDetail {
+        let per_core = self.per_core(Instant::now());
+        let (name, physical) = self
+            .model
+            .get_or_insert_with(|| (processor_name(), physical_cores()))
+            .clone();
+        let q = self
+            .speed_query
+            .get_or_insert_with(|| perf::Query::new(&SPEED_COUNTERS));
+        let (perf_pct, base) = q
+            .as_ref()
+            .filter(|q| q.collect())
+            .map_or((None, None), |q| (q.value(0), q.value(1)));
+        let base_mhz = base.filter(|b| b.is_finite() && *b >= 1.0);
+        let speed_mhz = perf_pct
+            .zip(base_mhz)
+            .map(|(p, b)| p / 100.0 * b)
+            .filter(|s| s.is_finite() && *s >= 1.0);
+        CpuDetail {
+            per_core,
+            name,
+            physical,
+            speed_mhz: speed_mhz.map(|s| s.round() as u32),
+            base_mhz: base_mhz.map(|b| b.round() as u32),
+        }
     }
 
     /// Adds the path of one process and the file's own description as the name
@@ -400,7 +579,18 @@ impl Source for Windows {
             if let Some((p, t)) = counts() {
                 (mem.processes, mem.threads) = (Some(p), Some(t));
             }
+        } else {
+            // A hidden Pulse keeps no per-processor baseline and no speed
+            // query (opened again the next time the panel opens).
+            self.core_base = None;
+            self.last_cores = Vec::new();
+            self.speed_query = None;
         }
+        let cpu = if with_apps {
+            self.cpu_detail()
+        } else {
+            CpuDetail::default()
+        };
         let cores = self.cores;
         // SAFETY: no arguments.
         let uptime_s = unsafe { GetTickCount64() } / 1000;
@@ -461,6 +651,7 @@ impl Source for Windows {
             net_up_bps: x.net_up_bps,
             battery: x.battery,
             mem,
+            cpu,
             gpu_detail: x.gpu_detail,
             drive_detail: x.drive_detail,
             net_detail: x.net_detail,
@@ -525,6 +716,35 @@ mod tests {
         let t = w.app_totals();
         assert!(!t.is_empty() && t.len() <= crate::APP_TOTALS);
         assert!(t.windows(2).all(|p| p[0].mem_bytes >= p[1].mem_bytes));
+    }
+
+    /// The Processor card's figures: none while hidden, each processor from
+    /// the second open read, the model and the cores once. The speed counter
+    /// is missing on some virtual machines, so it is printed, not required.
+    #[test]
+    fn processor_detail_reads_without_admin() {
+        let mut w = Windows::new();
+        assert_eq!(w.read(false).cpu, CpuDetail::default());
+        let first = w.read(true);
+        assert!(first.cpu.per_core.is_empty(), "{:?}", first.cpu);
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        let s = w.read(true);
+        let c = &s.cpu;
+        if s.cores <= 64 {
+            assert_eq!(c.per_core.len(), s.cores as usize, "{c:?}");
+        }
+        assert!(c.per_core.iter().all(|p| (0.0..=100.0).contains(p)));
+        assert!(c.name.as_ref().is_some_and(|n| !n.is_empty()), "{c:?}");
+        assert!(c.physical.is_some_and(|p| p >= 1 && p <= s.cores), "{c:?}");
+        println!(
+            "processor: {:?}, {:?} cores, {} logical, speed {:?} of base {:?} MHz",
+            c.name, c.physical, s.cores, c.speed_mhz, c.base_mhz
+        );
+        assert!(w.speed_query.is_some());
+        // Hidden again: the baseline and the speed query go.
+        assert_eq!(w.read(false).cpu, CpuDetail::default());
+        assert!(w.core_base.is_none() && w.last_cores.is_empty());
+        assert!(w.speed_query.is_none());
     }
 
     /// Any Windows (CI too, which has no AMD card): the Graphics, Drives and

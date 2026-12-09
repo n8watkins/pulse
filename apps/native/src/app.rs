@@ -48,8 +48,9 @@ struct Config {
     show: bool,
     theme: i32,
     selftest_report: Option<String>,
-    /// PULSE_OPEN=settings|drives|cards|memory|memory-more: start with the
-    /// Settings screen, the list of drives or of cards, or the Memory card open.
+    /// PULSE_OPEN=settings|drives|cards|memory|memory-more|processor|processor-more:
+    /// start with the Settings screen, the list of drives or of cards, or a
+    /// detail card open.
     open: Option<OpenHook>,
     /// PULSE_RANGE=3m|1h|24h: the range a card opens on (1 hour otherwise).
     range: Option<Range>,
@@ -304,6 +305,16 @@ struct Panel {
     first_range: Range,
     /// The Memory card's programs under More.
     mem_apps: Rc<VecModel<AppItem>>,
+    /// The Processor card's bars and its programs under More.
+    cpu_cores: Rc<VecModel<f32>>,
+    cpu_apps: Rc<VecModel<AppItem>>,
+}
+
+/// The open card's figures, built while the newest reading is locked and
+/// handed to the panel after.
+enum CardView {
+    Memory(MemCardData, Vec<AppView>),
+    Processor(CpuCardData, Vec<f32>, Vec<AppView>),
 }
 
 /// A second start or `--quit` that arrived before the window existed.
@@ -420,10 +431,19 @@ impl Panel {
         self.reading_at.set(l.at);
         let card = self.card_view(&l.snap, mode.view == PanelView::Compact);
         drop(guard);
-        if let Some((data, apps)) = card {
-            self.ui.set_mem_card(data);
-            let items: Vec<AppItem> = apps.into_iter().map(|a| self.app_item(a)).collect();
-            fill(&self.mem_apps, items.into_iter());
+        match card {
+            Some(CardView::Memory(data, apps)) => {
+                self.ui.set_mem_card(data);
+                let items: Vec<AppItem> = apps.into_iter().map(|a| self.app_item(a)).collect();
+                fill(&self.mem_apps, items.into_iter());
+            }
+            Some(CardView::Processor(data, cores, apps)) => {
+                self.ui.set_cpu_card(data);
+                fill(&self.cpu_cores, cores.into_iter());
+                let items: Vec<AppItem> = apps.into_iter().map(|a| self.app_item(a)).collect();
+                fill(&self.cpu_apps, items.into_iter());
+            }
+            None => {}
         }
         let ui = &self.ui;
         // The view, the Linux list and the tiles that are shown set the
@@ -552,8 +572,44 @@ impl Panel {
 
     /// The open card's figures from the newest reading and the store; `None`
     /// with no card open (nothing is built for a closed card).
-    fn card_view(&self, snap: &Snapshot, dense: bool) -> Option<(MemCardData, Vec<AppView>)> {
-        let Card::Memory = self.card.get()?;
+    fn card_view(&self, snap: &Snapshot, dense: bool) -> Option<CardView> {
+        match self.card.get()? {
+            Card::Memory => Some(self.memory_view(snap, dense)),
+            Card::Processor => Some(self.processor_view(snap, dense)),
+        }
+    }
+
+    fn processor_view(&self, snap: &Snapshot, dense: bool) -> CardView {
+        let ask = detail::ProcessorAsk {
+            range: self.range.get(),
+            dense,
+        };
+        let c = {
+            let store = self
+                .store
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            detail::processor(snap, &store, Instant::now(), ask)
+        };
+        let data = CpuCardData {
+            line: c.chart.line.into(),
+            fill: c.chart.fill.into(),
+            empty: c.chart.empty,
+            started: c.chart.started.into(),
+            started2: c.chart.started2.into(),
+            scale: c.scale.into(),
+            ago: c.ago.into(),
+            cores_label: c.cores_label.into(),
+            counts: c.counts.into(),
+            more_label: c.more_label.into(),
+            model: c.model.into(),
+            layout: c.layout.into(),
+            speed: c.speed.into(),
+        };
+        CardView::Processor(data, c.cores, c.apps)
+    }
+
+    fn memory_view(&self, snap: &Snapshot, dense: bool) -> CardView {
         let alert_level = {
             let s = self.settings.borrow();
             s.low_mem_alert.then_some(s.low_mem_level)
@@ -596,7 +652,7 @@ impl Panel {
             more_label: m.more_label.into(),
             counts: m.counts.into(),
         };
-        Some((data, m.apps))
+        CardView::Memory(data, m.apps)
     }
 
     /// A tile asked for its card (`which`, see [`Card`]): open it on the
@@ -643,7 +699,7 @@ impl Panel {
     /// A card's link into Windows. Task Manager takes the focus, so a panel
     /// that hides on blur goes away by itself.
     fn card_link(&self, which: i32) {
-        if let Some(Card::Memory) = Card::from_index(which) {
+        if let Some(Card::Memory | Card::Processor) = Card::from_index(which) {
             win::open_program(detail::TASK_MANAGER);
         }
     }
@@ -1621,6 +1677,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     }));
     let mem_apps = Rc::new(VecModel::<AppItem>::default());
     ui.set_mem_apps(ModelRc::from(mem_apps.clone()));
+    let cpu_cores = Rc::new(VecModel::<f32>::default());
+    ui.set_cpu_cores(ModelRc::from(cpu_cores.clone()));
+    let cpu_apps = Rc::new(VecModel::<AppItem>::default());
+    ui.set_cpu_apps(ModelRc::from(cpu_apps.clone()));
     let shown = Arc::new(AtomicBool::new(false));
     let knobs = Knobs {
         refresh: Arc::new(AtomicU8::new(settings.hidden_refresh_s)),
@@ -1699,6 +1759,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         more: Cell::new(false),
         first_range: cfg.range.unwrap_or(Range::DEFAULT),
         mem_apps,
+        cpu_cores,
+        cpu_apps,
     });
     PANEL.with(|p| *p.borrow_mut() = Some(panel.clone()));
     panel.sync_settings_ui();
@@ -1980,8 +2042,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     Some(OpenHook::Drives) => p.ui.set_list_open(1),
                     Some(OpenHook::Cards) => p.ui.set_list_open(2),
-                    Some(OpenHook::Memory { more }) => {
-                        p.toggle_card(Card::Memory as i32);
+                    Some(OpenHook::Card { card, more }) => {
+                        p.toggle_card(card as i32);
                         if more {
                             // As a person would: once the card has opened.
                             slint::Timer::single_shot(Duration::from_millis(400), || {

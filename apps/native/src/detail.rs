@@ -18,12 +18,17 @@ const GB: f64 = 1_073_741_824.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Card {
     Memory = 1,
+    Processor = 2,
 }
 
 impl Card {
+    /// Every card, for what must hold for all of them.
+    pub const ALL: [Card; 2] = [Card::Memory, Card::Processor];
+
     pub fn from_index(i: i32) -> Option<Self> {
         match i {
             1 => Some(Card::Memory),
+            2 => Some(Card::Processor),
             _ => None,
         }
     }
@@ -53,7 +58,15 @@ pub fn dense_height(card: Card) -> f32 {
         // padding 8, range row 24, strip 6 + 34, bar and legend 8 + 8 + 4 +
         // 18, growth 8 + 20, More row 6 + 26, padding 8, joiner 8.
         Card::Memory => 186.0,
+        // padding 8, range row 24, strip 6 + 34, cores 8 + 18, counts
+        // 8 + 20, More row 6 + 26, padding 8, joiner 8.
+        Card::Processor => 174.0,
     }
+}
+
+/// The tallest closed card in the compact panel (see [`dense_height`]).
+pub fn dense_height_max() -> f32 {
+    Card::ALL.into_iter().map(dense_height).fold(0.0, f32::max)
 }
 
 /// A chart: the line and the area under it as path commands in plot px,
@@ -404,8 +417,140 @@ pub fn memory(snap: &Snapshot, store: &Store, now: Instant, ask: MemoryAsk) -> M
     }
 }
 
-/// Task Manager, the Memory card's link. Windows cannot open it on a chosen
-/// page; Ctrl+Shift+Esc is its own shortcut.
+/// The Processor card, ready to draw.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ProcessorCard {
+    pub chart: Chart,
+    /// The top of the scale ("100%") and the chart's left end ("1 hour ago").
+    pub scale: String,
+    pub ago: String,
+    /// Each logical processor's use, 0 to 1, for the bars. Empty when
+    /// Windows did not give it: the bars are left out.
+    pub cores: Vec<f32>,
+    /// The bars' label, read to assistive technology: "Each core: 16
+    /// logical processors, the busiest at 71%".
+    pub cores_label: String,
+    /// "312 · 4,870" beside "Processes and threads" (full card), or "312
+    /// processes · 4,870 threads" (compact). Empty when unknown.
+    pub counts: String,
+    /// The More row's muted words.
+    pub more_label: String,
+    /// Under More: the model ("AMD Ryzen 7 5800X 8-Core Processor"), its
+    /// cores ("8 cores · 16 logical processors") and its speed ("Speed 4.2
+    /// GHz · base 3.8 GHz"); each empty when unknown.
+    pub model: String,
+    pub layout: String,
+    pub speed: String,
+    /// Under More: the top programs by processor.
+    pub apps: Vec<AppView>,
+}
+
+/// What the Processor card needs besides the snapshot and the store.
+#[derive(Clone, Copy, Debug)]
+pub struct ProcessorAsk {
+    pub range: Range,
+    /// The compact panel's card (a strip chart, shorter labels).
+    pub dense: bool,
+}
+
+/// The most logical processors the reader lists (one processor group).
+pub const MAX_BARS: usize = 64;
+
+/// "3.8 GHz" from MHz (one decimal, as Task Manager shows it).
+fn ghz(mhz: u32) -> String {
+    format!("{:.1} GHz", f64::from(mhz) / 1000.0)
+}
+
+/// Builds the Processor card from the newest reading and the store.
+pub fn processor(snap: &Snapshot, store: &Store, now: Instant, ask: ProcessorAsk) -> ProcessorCard {
+    let plot = if ask.dense { PLOT_STRIP } else { PLOT_FULL };
+    let chart = chart(&store.cpu, ask.range, store.t(now), 100.0, None, plot);
+    let c = &snap.cpu;
+    // Right after the panel opens the reader has one reading of each
+    // processor, not yet two: the bars keep their place, empty, so the card
+    // does not grow a moment later. Past 64 logical processors Windows lists
+    // only one group, and the bars are left out.
+    let n = snap.cores as usize;
+    let (cores, cores_label): (Vec<f32>, String) = if c.per_core.is_empty() {
+        if (1..=MAX_BARS).contains(&n) {
+            (vec![0.0; n], "Each core: reading".to_owned())
+        } else {
+            (Vec::new(), String::new())
+        }
+    } else {
+        let top = c.per_core.iter().copied().fold(0.0, f32::max).min(100.0);
+        (
+            c.per_core
+                .iter()
+                .map(|p| (p / 100.0).clamp(0.0, 1.0))
+                .collect(),
+            format!(
+                "Each core: {} logical processors, the busiest at {}%",
+                c.per_core.len(),
+                top.round()
+            ),
+        )
+    };
+    let m = &snap.mem;
+    let counts = match (m.processes, m.threads) {
+        (Some(p), Some(t)) => {
+            let (p, t) = (thousands(u64::from(p)), thousands(u64::from(t)));
+            if ask.dense {
+                format!("{p} processes \u{b7} {t} threads")
+            } else {
+                format!("{p} \u{b7} {t}")
+            }
+        }
+        _ => String::new(),
+    };
+    let logical = match snap.cores {
+        0 => String::new(),
+        1 => "1 logical processor".to_owned(),
+        n => format!("{n} logical processors"),
+    };
+    let layout = match c.physical {
+        Some(1) => format!("1 core \u{b7} {logical}"),
+        Some(p) => format!("{p} cores \u{b7} {logical}"),
+        None => logical,
+    }
+    .trim_end_matches([' ', '\u{b7}'])
+    .to_owned();
+    let speed = match (c.speed_mhz, c.base_mhz) {
+        (Some(s), Some(b)) => format!("Speed {} \u{b7} base {}", ghz(s), ghz(b)),
+        (Some(s), None) => format!("Speed {}", ghz(s)),
+        (None, Some(b)) => format!("Base speed {}", ghz(b)),
+        (None, None) => String::new(),
+    };
+    let max = snap
+        .apps_by_cpu
+        .first()
+        .map_or(1.0, |a| f64::from(a.cpu_pct).max(0.1));
+    let apps: Vec<AppView> = snap
+        .apps_by_cpu
+        .iter()
+        .map(|a| view::app_view(a, Sort::Processor, snap.wsl.as_ref(), max))
+        .collect();
+    ProcessorCard {
+        chart,
+        scale: "100%".to_owned(),
+        ago: ask.range.ago().to_owned(),
+        cores,
+        cores_label,
+        counts,
+        more_label: if ask.dense {
+            "apps by processor, speed".to_owned()
+        } else {
+            "apps by processor, model and speed".to_owned()
+        },
+        model: c.name.clone().unwrap_or_default(),
+        layout,
+        speed,
+        apps,
+    }
+}
+
+/// Task Manager, the Memory and Processor cards' link. Windows cannot open
+/// it on a chosen page; Ctrl+Shift+Esc is its own shortcut.
 pub const TASK_MANAGER: &str = "taskmgr.exe";
 
 #[cfg(test)]
@@ -611,6 +756,148 @@ mod tests {
         assert_eq!(c.apps[0].value, "3.0 GB");
     }
 
+    fn cpu_snap(pct: f32) -> Snapshot {
+        let mut s = snap(20);
+        s.cpu_pct = pct;
+        s.cores = 4;
+        s.cpu = pulse_readings::CpuDetail {
+            per_core: vec![10.0, 71.4, 0.0, 120.0],
+            name: Some("AMD Ryzen 7 5800X 8-Core Processor".into()),
+            physical: Some(2),
+            speed_mhz: Some(4_215),
+            base_mhz: Some(3_800),
+        };
+        s
+    }
+
+    const CPU_ASK: ProcessorAsk = ProcessorAsk {
+        range: Range::Hour1,
+        dense: false,
+    };
+
+    #[test]
+    fn the_processor_chart_is_scaled_to_100_percent_with_no_alert_line() {
+        let start = Instant::now();
+        let mut store = Store::new(start);
+        for i in 0..=1_800u64 {
+            store.push(&cpu_snap(50.0), start + Duration::from_secs(i * 2));
+        }
+        let now = start + Duration::from_secs(3_600);
+        let c = processor(&cpu_snap(50.0), &store, now, CPU_ASK);
+        assert_eq!(c.chart.empty, 0.0);
+        assert!(c.chart.dash.is_empty());
+        let ys: Vec<f32> = c
+            .chart
+            .line
+            .split(['M', 'L', ' '])
+            .filter_map(|s| s.parse().ok())
+            .skip(1)
+            .step_by(2)
+            .collect();
+        // 50%: 62 - 2 - 0.5 * 57 = 31.5 px from the top.
+        assert!(ys.iter().all(|&y| (y - 31.5).abs() < 0.11), "{ys:?}");
+        assert_eq!((c.scale.as_str(), c.ago.as_str()), ("100%", "1 hour ago"));
+        // The compact strip: the whole width, 34 px tall.
+        let d = processor(
+            &cpu_snap(50.0),
+            &store,
+            now,
+            ProcessorAsk {
+                dense: true,
+                ..CPU_ASK
+            },
+        );
+        assert!(d.chart.line.contains(&format!("{:.1}", PLOT_STRIP.w)));
+    }
+
+    #[test]
+    fn the_processor_figures_and_words() {
+        let c = processor(
+            &cpu_snap(30.0),
+            &Store::new(Instant::now()),
+            Instant::now(),
+            CPU_ASK,
+        );
+        assert_eq!(c.cores, vec![0.1, 0.714, 0.0, 1.0]);
+        assert_eq!(
+            c.cores_label,
+            "Each core: 4 logical processors, the busiest at 100%"
+        );
+        assert_eq!(c.counts, "312 \u{b7} 4,870");
+        assert_eq!(c.model, "AMD Ryzen 7 5800X 8-Core Processor");
+        assert_eq!(c.layout, "2 cores \u{b7} 4 logical processors");
+        assert_eq!(c.speed, "Speed 4.2 GHz \u{b7} base 3.8 GHz");
+        assert_eq!(c.more_label, "apps by processor, model and speed");
+        let d = processor(
+            &cpu_snap(30.0),
+            &Store::new(Instant::now()),
+            Instant::now(),
+            ProcessorAsk {
+                dense: true,
+                ..CPU_ASK
+            },
+        );
+        assert_eq!(d.counts, "312 processes \u{b7} 4,870 threads");
+        assert_eq!(d.more_label, "apps by processor, speed");
+    }
+
+    #[test]
+    fn what_windows_did_not_give_is_left_out_of_the_processor_card() {
+        let mut s = cpu_snap(30.0);
+        s.cpu = pulse_readings::CpuDetail::default();
+        s.mem.processes = None;
+        let c = processor(&s, &Store::new(Instant::now()), Instant::now(), CPU_ASK);
+        assert!(c.model.is_empty() && c.speed.is_empty() && c.counts.is_empty());
+        assert_eq!(c.layout, "4 logical processors");
+        // Before the second reading: the bars keep their place, empty.
+        assert_eq!(c.cores, vec![0.0; 4]);
+        assert_eq!(c.cores_label, "Each core: reading");
+        // Past one processor group: no bars at all.
+        s.cores = 128;
+        let big = processor(&s, &Store::new(Instant::now()), Instant::now(), CPU_ASK);
+        assert!(big.cores.is_empty() && big.cores_label.is_empty());
+        // Only the base speed, or only the speed now.
+        s.cpu.base_mhz = Some(3_800);
+        assert_eq!(
+            processor(&s, &Store::new(Instant::now()), Instant::now(), CPU_ASK).speed,
+            "Base speed 3.8 GHz"
+        );
+        s.cpu = pulse_readings::CpuDetail {
+            speed_mhz: Some(980),
+            physical: Some(1),
+            ..Default::default()
+        };
+        s.cores = 1;
+        let one = processor(&s, &Store::new(Instant::now()), Instant::now(), CPU_ASK);
+        assert_eq!(one.speed, "Speed 1.0 GHz");
+        assert_eq!(one.layout, "1 core \u{b7} 1 logical processor");
+    }
+
+    #[test]
+    fn the_processor_apps_are_ranked_by_processor() {
+        let mut s = cpu_snap(30.0);
+        let row = |name: &str, cpu: f32| pulse_readings::AppRow {
+            name: name.into(),
+            exe: format!("{name}.exe"),
+            cpu_pct: cpu,
+            processes: 1,
+            ..Default::default()
+        };
+        s.apps_by_cpu = vec![row("obs", 12.5), row("chrome", 3.0)];
+        let c = processor(&s, &Store::new(Instant::now()), Instant::now(), CPU_ASK);
+        assert_eq!(c.apps.len(), 2);
+        assert_eq!(c.apps[0].name, "obs");
+        assert!((c.apps[0].frac - 1.0).abs() < 1e-6);
+        assert!(c.apps[1].frac < c.apps[0].frac);
+        assert!(c.apps[0].value.ends_with('%'), "{}", c.apps[0].value);
+    }
+
+    #[test]
+    fn the_compact_panel_keeps_room_for_the_tallest_card() {
+        assert_eq!(dense_height_max(), dense_height(Card::Memory));
+        assert!(dense_height(Card::Processor) <= dense_height_max());
+    }
+
     #[test]
     fn words() {
         assert_eq!(since(30.0), "just now");
@@ -623,6 +910,9 @@ mod tests {
         assert_eq!(thousands(312), "312");
         assert_eq!(thousands(1_234_567), "1,234,567");
         assert_eq!(Card::from_index(1), Some(Card::Memory));
+        assert_eq!(Card::from_index(2), Some(Card::Processor));
         assert_eq!(Card::from_index(0), None);
+        assert_eq!(Card::from_index(3), None);
+        assert_eq!(ghz(3_800), "3.8 GHz");
     }
 }

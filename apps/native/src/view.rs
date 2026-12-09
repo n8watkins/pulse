@@ -144,9 +144,9 @@ const CARD_MARGIN: f32 = 12.0;
 
 /// How far down the compact panel keeps room, so that any card opens whole
 /// under its tile with no scrollbar: the tiles' bottom, the tallest card
-/// (More closed) and a margin. Later cards join the `max`.
+/// (More closed) and a margin.
 fn compact_card_room() -> f32 {
-    COMPACT_TILES_BOTTOM + detail::dense_height(detail::Card::Memory) + CARD_MARGIN
+    COMPACT_TILES_BOTTOM + detail::dense_height_max() + CARD_MARGIN
 }
 
 /// The height the compact list fills with whole rows when nothing is open,
@@ -522,6 +522,20 @@ pub fn stress_snapshot(snap: &mut Snapshot) {
         path: None,
     };
     snap.cpu_pct = 92.0;
+    // The most bars the Processor card draws, a long model name, wide counts.
+    snap.cores = 64;
+    snap.cpu = pulse_readings::CpuDetail {
+        per_core: (0..64u8).map(|i| f32::from(i % 11) * 10.0).collect(),
+        name: Some(
+            "Intel Xeon Platinum 8490H 60-Core Processor with a very long model name @ 1.90GHz"
+                .into(),
+        ),
+        physical: Some(32),
+        speed_mhz: Some(5_999),
+        base_mhz: Some(1_900),
+    };
+    snap.mem.processes = Some(12_345);
+    snap.mem.threads = Some(234_567);
     snap.apps = vec![
         long(
             "Microsoft Visual Studio Code Insiders Extension Host (Preview)",
@@ -1319,7 +1333,13 @@ pub fn build(
         cpu_sub: if snap.uptime_s >= RESTART_AFTER_S {
             format!("up {}", uptime(snap.uptime_s))
         } else {
-            format!("{} cores \u{b7} up {}", snap.cores, uptime(snap.uptime_s))
+            // Physical cores, as the Processor card counts them; the logical
+            // processors only when the open panel has not read them.
+            format!(
+                "{} cores \u{b7} up {}",
+                snap.cpu.physical.unwrap_or(snap.cores),
+                uptime(snap.uptime_s)
+            )
         },
         cpu_restart: snap.uptime_s >= RESTART_AFTER_S,
         cpu_line,
@@ -1821,7 +1841,8 @@ mod tests {
         assert!(chrome.frac < 1.0);
         assert!(v.apps.iter().any(|a| a.detail == "obs64.exe"));
         assert_eq!(v.mem_sub, "of 32 GB \u{b7} 43%");
-        assert_eq!(v.cpu_sub, "16 cores \u{b7} up 3d 4h");
+        // 8 cores, 16 logical processors: the tile counts cores.
+        assert_eq!(v.cpu_sub, "8 cores \u{b7} up 3d 4h");
         assert!(!v.cpu_restart);
         assert_eq!(v.tiles.drive_big, "296 GB");
         assert!(
