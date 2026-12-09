@@ -94,7 +94,7 @@ The processor's temperature is not shown: Windows gives it only through a kernel
 
 The Network card opens from the Network tile (expanded) or the network figure in the footer (compact), above the bottom row.
 It shows download speed (an area) and upload speed (a muted line) over the range on one scale, which steps through 100, 200, 500 KB/s, 1, 2, 5, 10 MB/s and on to fit the busier of the two, and under it each Ethernet and Wi-Fi adapter on one line: an icon (a small monitor with a plug for Ethernet, a Wi-Fi fan whose lit arcs show the signal), its name in Windows, its model after the name (full card only, cut with an ellipsis first) and what it moves now, or "Not connected".
-A connected Wi-Fi adapter adds its signal after the model ("strong signal, 84%"): Windows' 0 to 100 signal quality from the received strength in dBm, strong from 67, fair from 34, weak below, with three, two or one arcs lit.
+A connected Wi-Fi adapter shows its signal before the model ("strong signal, 84%", so a long model is cut, never the signal): Windows' 0 to 100 signal quality from the received strength in dBm, strong from 67, fair from 34, weak below, with three, two or one arcs lit.
 When Windows gives no signal, nothing is said and all three arcs are drawn: the icon claims only that it is connected.
 Its link is "Network settings", Windows' Network & internet page (`ms-settings:network`).
 The card has no More: the one thing past what it shows, the programs using the network, needs a network event trace that only an administrator can start, and Pulse never asks for administrator rights.

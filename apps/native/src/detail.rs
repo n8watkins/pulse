@@ -581,8 +581,8 @@ pub struct NetworkCard {
 pub struct AdapterRow {
     /// The connection's name in Windows ("Ethernet", "Wi-Fi").
     pub name: String,
-    /// After the name, muted (full card only): the model, with the signal for
-    /// Wi-Fi ("Intel Wi-Fi 6E AX211 160MHz · strong signal, 84%"). May be
+    /// After the name, muted (full card only): the model, after the signal
+    /// for Wi-Fi ("strong signal, 84% · Intel Wi-Fi 6E AX211 160MHz"). May be
     /// empty.
     pub model: String,
     pub wifi: bool,
@@ -678,11 +678,12 @@ fn adapter_row(a: &pulse_readings::NetAdapter) -> AdapterRow {
             signal = format!("{words}, {pct}%");
         }
     }
+    // The signal first: the line cuts the end of a long model, never it.
     if !signal.is_empty() {
         if !model.is_empty() {
-            model.push_str(" \u{b7} ");
+            signal.push_str(" \u{b7} ");
         }
-        model.push_str(&signal);
+        model.insert_str(0, &signal);
     }
     let (down, up) = if a.connected {
         (
@@ -1221,7 +1222,7 @@ mod tests {
         assert!(w.wifi);
         assert_eq!(
             w.model,
-            "Intel Wi-Fi 6E AX211 160MHz \u{b7} strong signal, 84%"
+            "strong signal, 84% \u{b7} Intel Wi-Fi 6E AX211 160MHz"
         );
         assert_eq!(w.bars, 3);
     }
@@ -1238,7 +1239,7 @@ mod tests {
         ] {
             a.signal_dbm = Some(dbm);
             let r = adapter_row(&a);
-            assert!(r.model.ends_with(words), "{dbm}: {}", r.model);
+            assert!(r.model.starts_with(words), "{dbm}: {}", r.model);
             assert_eq!(r.bars, bars, "{dbm}");
         }
         // Connected, no signal from Windows: no words, the icon claims only
