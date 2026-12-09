@@ -77,7 +77,7 @@ Every card opens on 1 hour with More closed, and opens whole with no scrollbar i
 The open card, the "Top apps" heading and the list scroll as one area under the Processor and Memory tiles, which stay in place; the thumb sits in the side margin.
 A card opened from the bottom row (Graphics, Drives, Network) opens above that row instead, standing on its tile with the joiner under it; in the compact panel it stands on its footer figure, which is a button for it.
 It takes its room from the list above and never grows past the room left under the Processor and Memory tiles; past that its own content scrolls inside it, and when less than the "Top apps" line would be left of the list, the card takes the whole room.
-Built so far: Memory, Processor and Graphics.
+Built so far: Memory, Processor, Graphics and Drives.
 
 The Graphics card shows one chart with a line per graphics card (the first in the Graphics color with its area, the others dashed in a darker or paler shade), scaled to 25%, 50% or 100% (the smallest that holds every line over the range), with a legend naming the cards ("RX 7800 XT", "Built-in") when there are several.
 Under it each card has a row: its name, "built in" when it is part of the processor, its use and the kind of work leading (as on the tile, and "3D" for drawing), a bar, its video memory (for a built-in card, the system memory it shares) and its temperature and hotspot.
@@ -106,6 +106,25 @@ Every figure is one Windows gives without administrator rights, and all of them 
 - Processes and threads: `GetPerformanceInfo`, as on the Memory card.
 
 The processor's temperature is not shown: Windows gives it only through a kernel driver.
+
+The Drives card opens from the Drive tile (in the compact panel, from the drive's footer figure).
+It charts one drive's read speed (the line with the area) and write speed (the muted line) over the range, on a scale of 1, 2 or 5 times a power of ten in MB/s, and in whole GB/s from 1 GB/s.
+The legend under the chart names the charted drive and its speeds now; when the speeds were not measured it says "Speed not measured" instead of showing 0 as if the drive were idle.
+Under it is one line per drive: its letter and label, a bar of the space used and the space free (sizes of 1,000 GB or more in TB with one decimal, in the warning color when under 8 percent is free).
+With more than one drive each line has two controls side by side: a star that puts the drive on the Drive tile (a filled star is the tile's drive; clicking it goes back to Automatic), and the line itself, a button that charts that drive and marks its line.
+The card opens charting the tile's drive.
+Five lines show before the list scrolls inside the card.
+More lists each drive's kind and model and its size.
+Its two links are icons at the top right that name themselves in a tip, as on the Graphics card: "Open This PC" (`shell:MyComputerFolder`) and "Disks & volumes" in Settings (`ms-settings:disks-and-volumes`).
+Past five lines the list's edges fade in the card's color while it scrolls; it has no thumb of its own beside the card's.
+Where the figures come from (no administrator rights; `crates/pulse-readings/src/drives.rs` and `health.rs`, read only while the panel is open, except the speeds and free space):
+
+- Speeds: the drive's `\LogicalDisk(<letter>:)` counters, as on the tile, kept in the history while they are measured (only while the Drive tile is shown).
+- Kind and model: `IOCTL_STORAGE_QUERY_PROPERTY` (the bus and the model) and the seek penalty (solid state or a spinning disk) of the disk under the drive.
+  Kinds: NVMe SSD, SATA SSD, hard disk, USB drive, memory card, Storage Spaces or RAID, virtual disk.
+- Health, NVMe drives only: the drive's own health log, read on a handle that asks for no access.
+  The line under the label shows life used as a small bar and in percent (it can pass 100), the drive's temperature, and "Good" or what the drive warns about (read-only, reliability degraded, spare blocks low, backup failed, media errors, temperature).
+  An NVMe drive that does not answer (for example behind a RAID controller) says "Health not available"; any other kind of drive gets no health line, since it reports nothing without administrator rights.
 
 The Memory card shows memory in use over the range (scaled to the RAM, with the low memory alert's level as a dashed line when the alert is on), a bar of in use, cache and free with their figures, the commit charge against its limit and what the compression store holds, the program whose memory grew the most in the last hour, and under More the top apps by memory and the process and thread counts.
 Its link, "Open Task Manager", starts Task Manager through the shell (Windows cannot open it on a chosen page; its own shortcut is Ctrl+Shift+Esc).
@@ -136,6 +155,7 @@ A push is a few additions; the chart paths are only built while a card is open.
 3. The view: a component in `ui/panel.slint` like `MemoryCard` or `ProcessorCard`, built from `CardFrame`, `CardHead`, `HistoryChart`, `LegendItem`, `GrowLine`, `CoreBars`, `MoreRow`, `CardTable` and `CardCaption`; its data struct; an instance in the panel's scrolling area next to `mem` and `cpu`, with its `join-x` and `join-w` under its tile; and `card-target` and `card-more-top` taking its height and its More row.
    A card of the bottom row (Graphics 3, Drives 4, Network 5) is built like `GraphicsCard` instead: its `CardFrame` has `join: 0px` (the panel draws its joiner), it goes in `low-scroll` under its own comment, and it sets the three lines of its block (`gpu-low-full`, `-more-top`, `-prev-top`, positions from its own top, gated by its number); its compact height counts the joiner too.
    Its `full-h` is its own height (`body.preferred-height`), and it takes `extra-h: root.low-extra`, the room beyond that height which keeps the list above on whole rows: its body is `body.preferred-height + root.extra-h` tall with `alignment: stretch`, and only its chart stretches (`preferred-height`/`min-height` its own height, `max-height` twice that, `HistoryChart.view-h` its own plot height), so the room is never a blank band.
+   A low card with More should also give its rows: a `public pure function row-stop(limit: length) -> length` returning the top of its last whole row at or before `limit` (see `DrivesCard`), and the fourth line of its block (`drive-low-row-stop: root.card == 4 ? drv.row-stop(root.low-need) : -1px`); More's reveal then stops on that row with the card's end at its bottom edge and no empty room under it. A card without it keeps the older stop, with room added under its end.
    Two links show as icons through `CardHead`'s `icon1`/`name1` and `icon2`/`name2`, with a `CardTip` under the head; the second link is `card-link-alt`.
 4. The tile: `tappable`, `open` and `clicked => { root.card-toggled(N) }` (a bottom tile and its compact footer place, `gpu-tap`, `drive-tap` or `net-tap`, both); in `app.rs`, `card_view` (a `CardView` of its own) and `card_link` (and `card_link_alt`) handle the new `Card`.
 5. Pictures: add cases to `scripts/shots-cards.json` and a `PULSE_OPEN` word in `logic::parse_open`.
@@ -150,10 +170,10 @@ The speed of each drive comes from its own `\LogicalDisk(<letter>:)\Disk Read By
 
 The Drive tile shows the favorite drive with its own free space and speed, titled with its letter, for example "Drive D: free".
 The favorite is Automatic by default: the drive Windows runs from (the `SystemDrive` variable, normally C:).
-With more than one drive, Settings has a "Drive" row that steps through Automatic and each drive, and the tile opens a list over the bottom tiles (see "Tile choices").
+With more than one drive, Settings has a "Drive" row that steps through Automatic and each drive, and the stars in the Drives card choose too (see "Detail cards").
 The choice is saved by the drive's name (`favorite_drive`, for example `"D:"`); a favorite that is not there (the drive was removed) acts as Automatic and stays saved, so it comes back with the drive.
 The tile always shows the favorite, also when another drive is nearly full: the header line is what reports that, and the tile takes the warning color only when the drive it shows is itself under 8 percent free.
-On a PC with one drive the tile reads as before and nothing on it is clickable.
+The tile opens the Drives card on every PC, also with one drive.
 "Drive D: is nearly full" (the header line and the warning color of the tray icon) shows when one drive is under 8 percent free; with several it counts them ("2 drives are nearly full").
 With every drive above the line the header says "Running smoothly" and the compact header says nothing.
 The warning does not depend on the Drive tile: it still shows when that tile is hidden.
@@ -192,12 +212,8 @@ In the expanded view the tiles that are shown share the row's width evenly (114 
 In the compact footer a hidden tile's figure is left out, and with nothing shown the footer row is gone and the panel is that much shorter.
 
 The Graphics tile opens the Graphics card (see "Detail cards"); the favorite card is chosen in Settings.
-With more than one drive, the Drive tile is a button (a small chevron at its right says so; Tab, then Space or Enter, work too).
-It opens a small list over the bottom tiles with one line per drive (name and label, free space, a thin bar, speed), a star on each line and a close button.
-(The same list for graphics cards, `PULSE_OPEN=cards`, is no longer opened by the tile.)
-A filled star is the favorite; clicking another star makes it the favorite, clicking the filled one goes back to Automatic.
-Esc, the close button, a click anywhere else or hiding the panel closes it.
-The compact view has no list: the footer shows the favorite and the choice is made in Settings.
+The Drive tile opens the Drives card, whose lines have a star each: a filled star is the favorite; clicking another star makes it the favorite, clicking the filled one goes back to Automatic.
+With more than one drive, Settings chooses too.
 
 A hidden tile's reading is skipped where that is cheap and safe (`pulse_readings::Wanted`): with Graphics hidden the card counters (both PDH queries, which expand over every process) are not read; with Drive hidden the drives' speed counters are closed.
 The drives' free space is always read (the header warns about a nearly full drive whether or not the tile is shown), and the network and battery readings are one cheap call each, kept, so the tray tooltip and the Settings row for a battery stay right.
@@ -336,12 +352,12 @@ Environment hooks, for tests and screenshots:
 - `PULSE_SCALE=<factor>` (1.0 to 4.0) forces the display scale: Slint draws at that factor, the window is sized and placed (12 logical px from the work-area corner) at that factor, the app icons are asked for at the scaled pixel size (36 px at 1.5) and the tray icon size follows it.
   It simulates scaling on a 100% monitor for screenshots; it is not a real scaled monitor, and per-monitor DPI changes when dragging between monitors are untested.
 - `PULSE_DRIVES=<count>` adds made-up drives after the real ones (or the sample's C:) until there are that many (taking the free letters from D: to Z:), to see several drives on a PC with one: the first one added, D: "Games", is nearly full, so the header warns "Drive D: is nearly full" while the Drive tile stays on the favorite.
-  With `PULSE_STRESS=1` the Drive tile instead gets that many drives with the widest figures ("Drive W: free", "999 GB", "999 MB/s").
+  With `PULSE_STRESS=1` the Drive tile instead gets that many drives with the widest figures ("Drive W: free", "999 GB", "999 MB/s"), and the Drives card long labels and models and every kind of health line (a drive warning about everything, one with "Health not available").
 - `PULSE_GPUS=0|1|2` replaces the graphics readings with that many made-up cards: none (the tile says "Not reported"), one, or two (the second one, with more video memory, is the card shown when nothing is chosen, named in the title).
   It works with `PULSE_SAMPLE=1`, with the real reader, and with `PULSE_STRESS=1`, whose cards carry the widest figures (100% on compute, a very long name, "95.9 of 96 GB"); without it the sample and the stress data have one card.
 - `PULSE_BATTERY=<percent>,<plugged 0|1>` replaces the battery reading (for example `12,0` or `80,1`), to see the Battery tile on a desktop PC.
 - `PULSE_WORK_H=<logical px>` pretends the work area is that tall, to check the panel on a short display.
-- `PULSE_OPEN=settings|settings-end|drives|cards|memory|memory-more|processor|processor-more|graphics` starts with the Settings screen, Settings scrolled to its end, the list of drives or the list of cards open (for screenshots; the lists need more than one drive or card, see `PULSE_DRIVES` and `PULSE_GPUS`, and the expanded view), the Memory or Processor card open with More closed or open, or the Graphics card open (it has no More).
+- `PULSE_OPEN=settings|settings-end|memory|memory-more|processor|processor-more|graphics|drives|drives-more` starts with the Settings screen, Settings scrolled to its end, the Memory, Processor or Drives card open with More closed or open, or the Graphics card open (it has no More).
   With `PULSE_STRESS=1` the Graphics card's cards carry the widest rows: 100 °C with a 110 °C hotspot, and a built-in card sharing 15.9 GB.
 - `PULSE_RANGE=3m|1h|24h` is the range a detail card opens on (1 hour otherwise).
   With `PULSE_SAMPLE=1` the history starts with a made-up day, the same on every run, so every range is drawn whole.
@@ -350,7 +366,7 @@ Environment hooks, for tests and screenshots:
   It registers nothing.
   The off state needs no hook: a `settings.json` with `"hotkey": ""` and `"hotkey_last": "Ctrl+Shift+F20"` shows the switch off with the combination dimmed.
   Screenshots of a test copy should use F20 to F24 shortcuts, never the owner's real one.
-- `PULSE_WARN=1` makes the reader report 92% processor and 9 days of uptime, to see the warning colors and "restart?".
+- `PULSE_WARN=1` makes the reader report 92% processor and 9 days of uptime, to see the warning colors and "restart?", and makes the first NVMe drive that reports its health report 8 media errors (the Drives card's warning).
 - `PULSE_NOAPPS=1` makes the reader report no apps, to see the "Reading apps..." row.
 - `PULSE_MEM_PCT=<0 to 100>` replaces the memory percent the low memory alert sees and shortens its waits (3 s of holding, nothing in the first 4 s, 20 s between notifications), so the alert can be triggered on purpose.
   The alert still has to be on in Settings (it is by default) and the level at or below the forced percent.

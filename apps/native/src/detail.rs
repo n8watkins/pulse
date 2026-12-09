@@ -20,17 +20,19 @@ pub enum Card {
     Memory = 1,
     Processor = 2,
     Graphics = 3,
+    Drives = 4,
 }
 
 impl Card {
     /// Every card, for what must hold for all of them.
-    pub const ALL: [Card; 3] = [Card::Memory, Card::Processor, Card::Graphics];
+    pub const ALL: [Card; 4] = [Card::Memory, Card::Processor, Card::Graphics, Card::Drives];
 
     pub fn from_index(i: i32) -> Option<Self> {
         match i {
             1 => Some(Card::Memory),
             2 => Some(Card::Processor),
             3 => Some(Card::Graphics),
+            4 => Some(Card::Drives),
             _ => None,
         }
     }
@@ -63,6 +65,10 @@ pub fn dense_height(card: Card) -> f32 {
         // padding 8, range row 24, strip 6 + 34, cores 8 + 18, counts
         // 8 + 20, More row 6 + 26, padding 8, joiner 8.
         Card::Processor => 174.0,
+        // A card from the bottom row opens above it and takes its room from
+        // the list there (see `low` in `panel.slint`), so it needs none
+        // kept under the top tiles.
+        Card::Drives => 0.0,
         // With two graphics cards: padding 8, range row 24, strip 6 + 34,
         // legend 4 + 18, rows 8 + 2 x 24, padding 8, joiner 8 (under the
         // card: it opens above its footer figure). More cards scroll inside.
@@ -564,6 +570,421 @@ pub fn processor(snap: &Snapshot, store: &Store, now: Instant, ask: ProcessorAsk
         speed,
         apps,
     }
+}
+
+/// The Drives card, ready to draw.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DrivesCard {
+    /// The charted drive's read speed (the line with the area under it) and
+    /// its write speed (`write_line`, a second line without an area), both
+    /// against the same scale.
+    pub chart: Chart,
+    pub write_line: String,
+    /// The top of the scale ("10 MB/s") and the chart's left end.
+    pub scale: String,
+    pub ago: String,
+    /// The charted drive ("C:"): the one last picked in the list, else the
+    /// drive the tile shows. Empty with no drive at all.
+    pub chart_name: String,
+    /// The charted drive's speeds now ("3.2 MB/s"); both empty when the
+    /// speeds were not measured, and `speed_note` says so instead of a 0
+    /// that would read as idle.
+    pub read: String,
+    pub write: String,
+    pub speed_note: String,
+    /// The list's heading ("2 drives") and whether the lines have stars
+    /// (only with more than one drive: one drive is always the tile's).
+    pub count: String,
+    pub stars: bool,
+    pub rows: Vec<DriveRow>,
+    /// The list's most height, logical px, before it scrolls inside the
+    /// card: its first [`DRIVE_LINES_SHOWN`] lines, so it never ends on half
+    /// a line.
+    pub list_max: f32,
+    /// The More row's muted words; under More, `rows` again with their kind,
+    /// model and size.
+    pub more_label: String,
+}
+
+/// What a drive's health line says. Only NVMe drives have one: every other
+/// kind of drive reports nothing without administrator rights.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HealthLine {
+    /// Not NVMe: no line at all.
+    #[default]
+    None,
+    /// The drive reports nothing wrong.
+    Good,
+    /// The drive warns (`DriveRow::status` names what).
+    Warn,
+    /// NVMe, but it did not answer: "Health not available".
+    Missing,
+}
+
+/// One drive of the Drives card.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DriveRow {
+    /// "C:" and the volume label ("Windows", empty without one).
+    pub name: String,
+    pub label: String,
+    /// The share used (the bar), free space ("296 GB") and whether it is
+    /// under the nearly full line.
+    pub used_frac: f32,
+    pub free: String,
+    pub low: bool,
+    /// The drive the tile shows (a filled star) and the charted one.
+    pub star: bool,
+    pub charted: bool,
+    pub health: HealthLine,
+    /// Life used as a share for the small bar (0 to 1) and in words ("6%"),
+    /// the temperature ("38 °C", empty without a sensor) and the status
+    /// ("Good", or the warnings: "8 media errors").
+    pub life_frac: f32,
+    pub life: String,
+    pub temp: String,
+    pub status: String,
+    /// Under More: "NVMe SSD · Samsung SSD 990 PRO 1TB" and "of 931 GB".
+    pub detail: String,
+    pub size: String,
+    /// The whole line in words, for assistive technology.
+    pub said: String,
+    /// Where the line starts in the list, logical px from the list's top
+    /// (the lines above it with their health lines), so More's reveal can
+    /// stop on a whole line.
+    pub top: f32,
+}
+
+/// A drive's line and its health line, logical px (`DrivesCard` in
+/// `panel.slint`), and how many lines show before the list scrolls.
+pub const DRIVE_ROW_H: f32 = 25.0;
+pub const HEALTH_ROW_H: f32 = 16.0;
+pub const DRIVE_LINES_SHOWN: usize = 5;
+
+impl DriveRow {
+    /// The line's height in the list, its health line included.
+    pub fn height(&self) -> f32 {
+        if self.health == HealthLine::None {
+            DRIVE_ROW_H
+        } else {
+            DRIVE_ROW_H + HEALTH_ROW_H
+        }
+    }
+}
+
+/// What the Drives card needs besides the snapshot and the store.
+#[derive(Clone, Copy, Debug)]
+pub struct DrivesAsk<'a> {
+    pub range: Range,
+    pub dense: bool,
+    /// The drive picked for the chart, by name; `None` (or a drive that is
+    /// gone) charts the tile's drive.
+    pub charted: Option<&'a str>,
+    /// The saved favorite drive and the system drive, as the tile reads them.
+    pub favorite: Option<&'a str>,
+    pub system: Option<&'a str>,
+}
+
+/// The full Drives chart's plot: the card's 338 px less a wider scale
+/// ("500 MB/s"), 50 px tall less the time labels. The compact card uses
+/// [`PLOT_STRIP`].
+pub const PLOT_DRIVES: Plot = Plot { w: 290.0, h: 34.0 };
+
+/// The top of the speed scale, MB/s: the smallest of 1, 2 and 5 times a power
+/// of ten that holds `peak`, at least 1 MB/s; from 1000 MB/s on, whole GB/s
+/// steps of 1, 2 and 5 (1024 MB each), so the label stays short.
+fn speed_top(peak: f32) -> (f32, String) {
+    let mut step = 1.0_f32;
+    loop {
+        for m in [1.0, 2.0, 5.0] {
+            let top = step * m;
+            if top >= 1000.0 {
+                let mut g = 1.0_f32;
+                loop {
+                    for gm in [1.0, 2.0, 5.0] {
+                        let t = g * gm * 1024.0;
+                        if t >= peak {
+                            return (t, format!("{} GB/s", g * gm));
+                        }
+                    }
+                    g *= 10.0;
+                }
+            }
+            if top >= peak {
+                return (top, format!("{top} MB/s"));
+            }
+        }
+        step *= 10.0;
+    }
+}
+
+/// Bytes per second as the tile writes them ("3.2 MB/s").
+fn rate(bps: u64) -> String {
+    format!("{}/s", view::format_bytes(bps))
+}
+
+/// A drive's size: as the panel writes bytes under 1,000 GB, and in TB with
+/// one decimal from there ("1.8 TB").
+fn size(bytes: u64) -> String {
+    #[allow(clippy::cast_precision_loss)]
+    let gib = bytes as f64 / GB;
+    if gib >= 999.95 {
+        format!("{:.1} TB", gib / 1024.0)
+    } else {
+        view::format_bytes(bytes)
+    }
+}
+
+/// What kind of drive it is, in words: "NVMe SSD", "SATA SSD", "Hard disk",
+/// "USB drive"... Empty when nothing is known.
+pub fn drive_kind(d: &pulse_readings::DiskInfo) -> String {
+    use pulse_readings::DriveBus;
+    let by_ssd = |ssd: &str, hdd: &str, unknown: &str| match d.ssd {
+        Some(true) => ssd.to_owned(),
+        Some(false) => hdd.to_owned(),
+        None => unknown.to_owned(),
+    };
+    match d.bus {
+        Some(DriveBus::Nvme) => "NVMe SSD".to_owned(),
+        Some(DriveBus::Sata) => by_ssd("SATA SSD", "Hard disk", "SATA drive"),
+        Some(DriveBus::Usb) => "USB drive".to_owned(),
+        Some(DriveBus::Card) => "Memory card".to_owned(),
+        Some(DriveBus::Raid) => "Storage Spaces or RAID".to_owned(),
+        Some(DriveBus::Virtual) => "Virtual disk".to_owned(),
+        Some(DriveBus::Other) | None => by_ssd("SSD", "Hard disk", ""),
+    }
+}
+
+/// What an NVMe drive warns about, in words, most serious first.
+pub fn health_words(h: &pulse_readings::NvmeHealth) -> String {
+    use pulse_readings::NvmeWarning;
+    h.warnings()
+        .into_iter()
+        .map(|w| match w {
+            NvmeWarning::ReadOnly => "Read-only".to_owned(),
+            NvmeWarning::Degraded => "Reliability degraded".to_owned(),
+            NvmeWarning::SpareLow => "Spare blocks low".to_owned(),
+            NvmeWarning::BackupFailed => "Backup failed".to_owned(),
+            NvmeWarning::MediaErrors(1) => "1 media error".to_owned(),
+            NvmeWarning::MediaErrors(n) => format!("{} media errors", thousands(n)),
+            NvmeWarning::Temperature => "Temperature warning".to_owned(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// One drive's line.
+fn drive_row(
+    d: &pulse_readings::Drive,
+    info: Option<&pulse_readings::DiskInfo>,
+    star: bool,
+    charted: bool,
+) -> DriveRow {
+    use pulse_readings::DriveBus;
+    let label = d.label.clone().unwrap_or_default();
+    let kind = info.map(drive_kind).unwrap_or_default();
+    let model = info.and_then(|i| i.model.clone()).unwrap_or_default();
+    let detail = match (kind.is_empty(), model.is_empty()) {
+        (false, false) => format!("{kind} \u{b7} {model}"),
+        (false, true) => kind.clone(),
+        (true, false) => model.clone(),
+        (true, true) => "Kind not reported".to_owned(),
+    };
+    let nvme = info.is_some_and(|i| i.bus == Some(DriveBus::Nvme));
+    let report = info.and_then(|i| i.health.as_ref()).filter(|_| nvme);
+    let (health, life_frac, life, temp, status) = match report {
+        Some(h) => {
+            let words = health_words(h);
+            (
+                if words.is_empty() {
+                    HealthLine::Good
+                } else {
+                    HealthLine::Warn
+                },
+                (f32::from(h.life_used_pct) / 100.0).min(1.0),
+                format!("{}%", h.life_used_pct),
+                h.temp_c
+                    .map_or_else(String::new, |t| format!("{t} \u{b0}C")),
+                if words.is_empty() {
+                    "Good".to_owned()
+                } else {
+                    words
+                },
+            )
+        }
+        None if nvme => (
+            HealthLine::Missing,
+            0.0,
+            String::new(),
+            String::new(),
+            "Health not available".to_owned(),
+        ),
+        None => (
+            HealthLine::None,
+            0.0,
+            String::new(),
+            String::new(),
+            String::new(),
+        ),
+    };
+    let free = size(d.free);
+    let total = size(d.total);
+    let mut said = d.name.clone();
+    if !label.is_empty() {
+        let _ = write!(said, " {label}");
+    }
+    let _ = write!(said, ", {detail}. {free} free of {total}.");
+    match health {
+        HealthLine::Good | HealthLine::Warn => {
+            let _ = write!(said, " {life} of its life used");
+            if !temp.is_empty() {
+                let _ = write!(said, ", {temp}");
+            }
+            let _ = write!(said, ", {status}.");
+        }
+        HealthLine::Missing => said.push_str(" Health not available."),
+        HealthLine::None => {}
+    }
+    if star {
+        said.push_str(" Shown on the Drive tile.");
+    }
+    DriveRow {
+        name: d.name.clone(),
+        label,
+        used_frac: d.used_share().clamp(0.0, 1.0),
+        free,
+        low: d.free_under(view::DISK_LOW),
+        star,
+        charted,
+        health,
+        life_frac,
+        life,
+        temp,
+        status,
+        detail,
+        size: format!("of {total}"),
+        said,
+        top: 0.0,
+    }
+}
+
+/// Builds the Drives card: `drives` as the tile lists them, their disks from
+/// the snapshot's `drive_detail`, and the speed history from the store.
+pub fn drives(
+    drives: &[pulse_readings::Drive],
+    detail: &pulse_readings::DriveDetail,
+    store: &Store,
+    now: Instant,
+    ask: DrivesAsk<'_>,
+) -> DrivesCard {
+    let shown = pulse_readings::favorite_drive(drives, ask.favorite, ask.system);
+    let charted = ask
+        .charted
+        .and_then(|n| drives.iter().find(|d| d.name.eq_ignore_ascii_case(n)))
+        .or(shown);
+    let plot = if ask.dense { PLOT_STRIP } else { PLOT_DRIVES };
+    let t = store.t(now);
+    let empty = Series::default();
+    let name = charted.map_or("", |d| d.name.as_str());
+    let read_s = store.drive_read.get(name).unwrap_or(&empty);
+    let write_s = store.drive_write.get(name).unwrap_or(&empty);
+    let (rp, wp) = (read_s.points(ask.range, t), write_s.points(ask.range, t));
+    let peak = rp.iter().chain(&wp).map(|p| p.mean).fold(0.0, f32::max);
+    let (top, scale) = speed_top(peak);
+    let chart = chart_of(&rp, ask.range, t, top, None, plot);
+    let write_line = chart_of(&wp, ask.range, t, top, None, plot).line;
+    let (read, write, speed_note) = match charted {
+        Some(d) if detail.speeds => (rate(d.read_bps), rate(d.write_bps), String::new()),
+        Some(_) => (
+            String::new(),
+            String::new(),
+            "Speed not measured".to_owned(),
+        ),
+        None => (String::new(), String::new(), String::new()),
+    };
+    let mut top = 0.0;
+    let rows: Vec<DriveRow> = drives
+        .iter()
+        .map(|d| {
+            let mut r = drive_row(
+                d,
+                detail.of(&d.name),
+                drives.len() > 1 && shown.is_some_and(|s| std::ptr::eq(s, d)),
+                drives.len() > 1 && charted.is_some_and(|c| std::ptr::eq(c, d)),
+            );
+            r.top = top;
+            top += r.height();
+            r
+        })
+        .collect();
+    DrivesCard {
+        chart,
+        write_line,
+        scale,
+        ago: ask.range.ago().to_owned(),
+        chart_name: name.to_owned(),
+        read,
+        write,
+        speed_note,
+        count: match drives.len() {
+            0 => "No drives".to_owned(),
+            1 => "1 drive".to_owned(),
+            n => format!("{n} drives"),
+        },
+        stars: drives.len() > 1,
+        list_max: rows
+            .iter()
+            .take(DRIVE_LINES_SHOWN)
+            .map(DriveRow::height)
+            .sum::<f32>()
+            .max(DRIVE_ROW_H),
+        rows,
+        more_label: if ask.dense {
+            "kind, model and size".to_owned()
+        } else {
+            "kind, model and size of each drive".to_owned()
+        },
+    }
+}
+
+/// The Drives card's links: This PC in Explorer, and the Settings page with
+/// the disks and volumes.
+pub const THIS_PC: &str = "shell:MyComputerFolder";
+pub const DISKS_AND_VOLUMES: &str = "ms-settings:disks-and-volumes";
+
+/// The stress run's disks (`PULSE_STRESS=1`): the longest model names and
+/// every kind of health line, so nothing in the Drives card is cut.
+pub fn stress_disks(drives: &[pulse_readings::Drive]) -> Vec<pulse_readings::DiskInfo> {
+    use pulse_readings::{DiskInfo, DriveBus, NvmeHealth};
+    drives
+        .iter()
+        .enumerate()
+        .map(|(i, d)| {
+            let warn = NvmeHealth {
+                life_used_pct: 255,
+                temp_c: Some(-12 + 100 * i16::from(i % 2 == 0)),
+                spare_pct: 3,
+                spare_threshold_pct: 10,
+                critical_warning: 0x1f,
+                media_errors: 123_456_789,
+            };
+            let (bus, ssd, health) = match i % 5 {
+                0 => (Some(DriveBus::Nvme), Some(true), Some(warn)),
+                1 => (Some(DriveBus::Nvme), Some(true), None),
+                2 => (Some(DriveBus::Sata), Some(false), None),
+                3 => (Some(DriveBus::Raid), None, None),
+                _ => (None, None, None),
+            };
+            DiskInfo {
+                name: d.name.clone(),
+                model: (i % 5 != 4).then(|| {
+                    "Samsung SSD 990 PRO with Heatsink 4TB NVMe M.2 2280 PCIe 4.0 x4 Rev B".into()
+                }),
+                bus,
+                ssd,
+                health,
+            }
+        })
+        .collect()
 }
 
 /// The Graphics card's plot: the card's inside width less 48 px for the
@@ -1132,10 +1553,318 @@ mod tests {
         assert!(c.apps[0].value.ends_with('%'), "{}", c.apps[0].value);
     }
 
+    fn drive(
+        name: &str,
+        label: Option<&str>,
+        free_gb: u64,
+        total_gb: u64,
+    ) -> pulse_readings::Drive {
+        pulse_readings::Drive {
+            name: name.into(),
+            label: label.map(Into::into),
+            free: free_gb << 30,
+            total: total_gb << 30,
+            read_bps: 3 << 20,
+            write_bps: 1 << 20,
+        }
+    }
+
+    fn disk(
+        name: &str,
+        bus: pulse_readings::DriveBus,
+        ssd: Option<bool>,
+    ) -> pulse_readings::DiskInfo {
+        pulse_readings::DiskInfo {
+            name: name.into(),
+            model: Some(format!("Model {name}")),
+            bus: Some(bus),
+            ssd,
+            health: None,
+        }
+    }
+
+    fn health(life: u8, temp: Option<i16>) -> pulse_readings::NvmeHealth {
+        pulse_readings::NvmeHealth {
+            life_used_pct: life,
+            temp_c: temp,
+            spare_pct: 100,
+            spare_threshold_pct: 10,
+            critical_warning: 0,
+            media_errors: 0,
+        }
+    }
+
+    const DRV_ASK: DrivesAsk<'static> = DrivesAsk {
+        range: Range::Hour1,
+        dense: false,
+        charted: None,
+        favorite: None,
+        system: Some("C:"),
+    };
+
+    fn two_drives() -> (Vec<pulse_readings::Drive>, pulse_readings::DriveDetail) {
+        use pulse_readings::DriveBus;
+        let list = vec![
+            drive("C:", Some("Windows"), 296, 931),
+            drive("D:", None, 38, 931),
+        ];
+        let mut c = disk("C:", DriveBus::Nvme, Some(true));
+        c.health = Some(health(6, Some(38)));
+        let detail = pulse_readings::DriveDetail {
+            speeds: true,
+            drives: vec![c, disk("D:", DriveBus::Sata, Some(true))],
+        };
+        (list, detail)
+    }
+
+    #[test]
+    fn the_drives_card_lists_every_drive_with_what_it_is() {
+        let (list, detail) = two_drives();
+        let c = drives(
+            &list,
+            &detail,
+            &Store::new(Instant::now()),
+            Instant::now(),
+            DRV_ASK,
+        );
+        assert_eq!(c.count, "2 drives");
+        assert!(c.stars);
+        assert_eq!(c.chart_name, "C:");
+        assert_eq!(
+            (c.read.as_str(), c.write.as_str()),
+            ("3.0 MB/s", "1.0 MB/s")
+        );
+        assert!(c.speed_note.is_empty());
+        let (a, b) = (&c.rows[0], &c.rows[1]);
+        assert_eq!((a.name.as_str(), a.label.as_str()), ("C:", "Windows"));
+        assert!(a.star && a.charted && !b.star && !b.charted);
+        assert_eq!(a.free, "296 GB");
+        assert!((a.used_frac - 635.0 / 931.0).abs() < 1e-4);
+        assert!(!a.low && b.low, "38 of 931 GB is under 8% free");
+        assert_eq!(a.health, HealthLine::Good);
+        assert_eq!(
+            (a.life.as_str(), a.temp.as_str(), a.status.as_str()),
+            ("6%", "38 \u{b0}C", "Good")
+        );
+        assert!((a.life_frac - 0.06).abs() < 1e-6);
+        assert_eq!(a.detail, "NVMe SSD \u{b7} Model C:");
+        assert_eq!(a.size, "of 931 GB");
+        assert_eq!(
+            a.said,
+            "C: Windows, NVMe SSD \u{b7} Model C:. 296 GB free of 931 GB. 6% of its life used, \
+             38 \u{b0}C, Good. Shown on the Drive tile."
+        );
+        // SATA: no health line at all.
+        assert_eq!(b.health, HealthLine::None);
+        assert!(b.status.is_empty() && b.life.is_empty());
+        assert_eq!(b.detail, "SATA SSD \u{b7} Model D:");
+    }
+
+    #[test]
+    fn nvme_health_says_good_warns_or_is_not_available() {
+        use pulse_readings::DriveBus;
+        let (list, mut detail) = two_drives();
+        let h = detail.drives[0].health.as_mut().unwrap();
+        h.media_errors = 8;
+        h.critical_warning = 0x01;
+        h.temp_c = None;
+        h.life_used_pct = 130;
+        let store = Store::new(Instant::now());
+        let c = drives(&list, &detail, &store, Instant::now(), DRV_ASK);
+        let a = &c.rows[0];
+        assert_eq!(a.health, HealthLine::Warn);
+        assert_eq!(a.status, "Spare blocks low, 8 media errors");
+        assert_eq!(a.life, "130%");
+        assert_eq!(a.life_frac, 1.0);
+        assert!(a.temp.is_empty());
+        // NVMe that did not answer.
+        detail.drives[0].health = None;
+        let c = drives(&list, &detail, &store, Instant::now(), DRV_ASK);
+        assert_eq!(c.rows[0].health, HealthLine::Missing);
+        assert_eq!(c.rows[0].status, "Health not available");
+        // A health report on a drive that is not NVMe is never shown.
+        detail.drives[1].health = Some(health(10, Some(30)));
+        let c = drives(&list, &detail, &store, Instant::now(), DRV_ASK);
+        assert_eq!(c.rows[1].health, HealthLine::None);
+        // No detail yet (right after the panel opens): no line, no kind.
+        detail.drives.clear();
+        let c = drives(&list, &detail, &store, Instant::now(), DRV_ASK);
+        assert!(c.rows.iter().all(|r| r.health == HealthLine::None));
+        assert_eq!(c.rows[0].detail, "Kind not reported");
+        let one = health(1, None);
+        assert_eq!(health_words(&one), "");
+        let all = pulse_readings::NvmeHealth {
+            critical_warning: 0x1f,
+            media_errors: 1,
+            ..one
+        };
+        assert_eq!(
+            health_words(&all),
+            "Read-only, Reliability degraded, Spare blocks low, Backup failed, 1 media error, \
+             Temperature warning"
+        );
+        let kind = |bus, ssd| drive_kind(&disk("X:", bus, ssd));
+        assert_eq!(kind(DriveBus::Sata, Some(false)), "Hard disk");
+        assert_eq!(kind(DriveBus::Sata, None), "SATA drive");
+        assert_eq!(kind(DriveBus::Usb, Some(true)), "USB drive");
+        assert_eq!(kind(DriveBus::Card, None), "Memory card");
+        assert_eq!(kind(DriveBus::Raid, None), "Storage Spaces or RAID");
+        assert_eq!(kind(DriveBus::Virtual, None), "Virtual disk");
+        assert_eq!(kind(DriveBus::Other, Some(true)), "SSD");
+        assert_eq!(kind(DriveBus::Other, None), "");
+    }
+
+    #[test]
+    fn unmeasured_speeds_are_not_shown_as_idle() {
+        let (list, mut detail) = two_drives();
+        detail.speeds = false;
+        let c = drives(
+            &list,
+            &detail,
+            &Store::new(Instant::now()),
+            Instant::now(),
+            DRV_ASK,
+        );
+        assert!(c.read.is_empty() && c.write.is_empty());
+        assert_eq!(c.speed_note, "Speed not measured");
+    }
+
+    #[test]
+    fn the_chart_follows_the_picked_drive_and_the_tile_otherwise() {
+        let (list, detail) = two_drives();
+        let start = Instant::now();
+        let mut store = Store::new(start);
+        let mut s = Snapshot::default();
+        s.drive_detail.speeds = true;
+        s.drives = list.clone();
+        s.drives[1].read_bps = 300 << 20;
+        s.drives[1].write_bps = 0;
+        for i in 0..=1_800u64 {
+            store.push(&s, start + Duration::from_secs(i * 2));
+        }
+        let now = start + Duration::from_secs(3_600);
+        let c = drives(&list, &detail, &store, now, DRV_ASK);
+        // C: reads 3 MB/s: the scale's top is 5 MB/s.
+        assert_eq!(c.scale, "5 MB/s");
+        assert!(!c.chart.line.is_empty() && !c.write_line.is_empty());
+        // The favorite is D:: the tile and the chart show it.
+        let fav = DrivesAsk {
+            favorite: Some("d:"),
+            ..DRV_ASK
+        };
+        let c = drives(&list, &detail, &store, now, fav);
+        assert_eq!(c.chart_name, "D:");
+        assert!(c.rows[1].star && c.rows[1].charted);
+        assert_eq!(c.scale, "500 MB/s");
+        // A picked drive wins for the chart; the star stays on the tile's.
+        let picked = DrivesAsk {
+            charted: Some("C:"),
+            ..fav
+        };
+        let c = drives(&list, &detail, &store, now, picked);
+        assert_eq!(c.chart_name, "C:");
+        assert!(c.rows[0].charted && !c.rows[0].star && c.rows[1].star);
+        // A picked drive that is gone falls back to the tile's.
+        let gone = DrivesAsk {
+            charted: Some("Q:"),
+            ..DRV_ASK
+        };
+        assert_eq!(drives(&list, &detail, &store, now, gone).chart_name, "C:");
+        // A drive with no history yet: no line, the smallest scale.
+        let mut more = list.clone();
+        more.push(drive("E:", None, 10, 20));
+        let new = DrivesAsk {
+            charted: Some("E:"),
+            ..DRV_ASK
+        };
+        let c = drives(&more, &detail, &store, now, new);
+        assert!(c.chart.line.is_empty() && c.write_line.is_empty());
+        assert_eq!(c.scale, "1 MB/s");
+    }
+
+    #[test]
+    fn one_drive_has_no_stars_and_none_says_so() {
+        let (mut list, detail) = two_drives();
+        list.truncate(1);
+        let store = Store::new(Instant::now());
+        let c = drives(&list, &detail, &store, Instant::now(), DRV_ASK);
+        assert!(!c.stars && !c.rows[0].star && !c.rows[0].charted);
+        assert_eq!(c.count, "1 drive");
+        assert!(!c.rows[0].said.contains("tile"));
+        let none = drives(&[], &detail, &store, Instant::now(), DRV_ASK);
+        assert_eq!(none.count, "No drives");
+        assert!(none.rows.is_empty() && none.chart_name.is_empty() && none.read.is_empty());
+    }
+
+    #[test]
+    fn speed_scale_and_sizes() {
+        assert_eq!(speed_top(0.0), (1.0, "1 MB/s".to_owned()));
+        assert_eq!(speed_top(1.2).1, "2 MB/s");
+        assert_eq!(speed_top(4.9).1, "5 MB/s");
+        assert_eq!(speed_top(5.1).1, "10 MB/s");
+        assert_eq!(speed_top(480.0).1, "500 MB/s");
+        assert_eq!(speed_top(501.0), (1024.0, "1 GB/s".to_owned()));
+        assert_eq!(speed_top(1500.0), (2048.0, "2 GB/s".to_owned()));
+        assert_eq!(speed_top(6800.0).1, "10 GB/s");
+        assert_eq!(size(296 << 30), "296 GB");
+        assert_eq!(size(1863 << 30), "1.8 TB");
+        assert_eq!(size(1000 << 30), "1.0 TB");
+        assert_eq!(size(999 << 30), "999 GB");
+        assert_eq!(rate(0), "0 B/s");
+    }
+
+    #[test]
+    fn the_stress_disks_cover_every_line() {
+        let list: Vec<_> = (0..5)
+            .map(|i| drive(&format!("{}:", char::from(b'D' + i)), None, 1, 2))
+            .collect();
+        let d = pulse_readings::DriveDetail {
+            speeds: true,
+            drives: stress_disks(&list),
+        };
+        let c = drives(
+            &list,
+            &d,
+            &Store::new(Instant::now()),
+            Instant::now(),
+            DRV_ASK,
+        );
+        let kinds: Vec<_> = c.rows.iter().map(|r| r.health).collect();
+        assert_eq!(
+            kinds,
+            [
+                HealthLine::Warn,
+                HealthLine::Missing,
+                HealthLine::None,
+                HealthLine::None,
+                HealthLine::None
+            ]
+        );
+        assert_eq!(c.rows[0].life, "255%");
+        // Five lines, two with a health line: the list's room before it scrolls.
+        assert_eq!(c.list_max, 5.0 * 25.0 + 2.0 * 16.0);
+        // Each line knows where it starts: after a warning, a missing health
+        // line, then plain lines.
+        let tops: Vec<f32> = c.rows.iter().map(|r| r.top).collect();
+        assert_eq!(tops, [0.0, 41.0, 82.0, 107.0, 132.0]);
+        let mut six = list.clone();
+        six.push(drive("J:", None, 1, 2));
+        let c6 = drives(
+            &six,
+            &d,
+            &Store::new(Instant::now()),
+            Instant::now(),
+            DRV_ASK,
+        );
+        assert_eq!(c6.list_max, c.list_max);
+        assert_eq!(c.rows[4].detail, "Kind not reported");
+    }
+
     #[test]
     fn the_compact_panel_keeps_room_for_the_tallest_card() {
         assert_eq!(dense_height_max(), dense_height(Card::Memory));
         assert!(dense_height(Card::Processor) <= dense_height_max());
+        assert_eq!(dense_height(Card::Drives), 0.0);
         assert!(dense_height(Card::Graphics) <= dense_height_max());
     }
 
@@ -1313,6 +2042,7 @@ mod tests {
         assert_eq!(Card::from_index(2), Some(Card::Processor));
         assert_eq!(Card::from_index(0), None);
         assert_eq!(Card::from_index(3), Some(Card::Graphics));
+        assert_eq!(Card::from_index(4), Some(Card::Drives));
         assert_eq!(Card::from_index(6), None);
         assert_eq!(ghz(3_800), "3.8 GHz");
     }
