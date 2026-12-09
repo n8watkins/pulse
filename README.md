@@ -85,7 +85,7 @@ Every figure is one Windows gives without administrator rights, and all of them 
   Right after the panel opens there is one reading, not two, so the bars keep their place empty until the next one.
   Windows lists one processor group (at most 64 logical processors) this way; on a PC with more, the bars are left out.
 - The model: `ProcessorNameString` under `HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0`, without "(R)" and "(TM)", read once.
-  Physical cores: `GetLogicalProcessorInformationEx(RelationProcessorCore)`, read once.
+  Physical cores: `GetLogicalProcessorInformationEx(RelationProcessorCore)`, read once; the Processor tile's "8 cores" counts these too (the logical processors only before the open panel has read them).
 - Speed: the `\Processor Information(_Total)\% Processor Performance` counter times `\Processor Information(_Total)\Processor Frequency` (the base speed), as Task Manager works it out.
   Some virtual machines have no such counter; the line then says what is known or is left out.
 - Processes and threads: `GetPerformanceInfo`, as on the Memory card.

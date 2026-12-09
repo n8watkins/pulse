@@ -20,5 +20,6 @@
   { "name": "processor-24h-expanded-light", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "light", "PULSE_VIEW": "expanded", "PULSE_OPEN": "processor", "PULSE_RANGE": "24h" } },
   { "name": "processor-3m-compact-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "compact", "PULSE_OPEN": "processor", "PULSE_RANGE": "3m" } },
   { "name": "processor-stress-expanded-light", "env": { "PULSE_SAMPLE": "1", "PULSE_STRESS": "1", "PULSE_THEME": "light", "PULSE_VIEW": "expanded", "PULSE_OPEN": "processor-more" } },
-  { "name": "processor-real-expanded-dark", "env": { "PULSE_THEME": "dark", "PULSE_VIEW": "expanded", "PULSE_OPEN": "processor-more" } }
+  { "name": "processor-real-expanded-dark", "env": { "PULSE_THEME": "dark", "PULSE_VIEW": "expanded", "PULSE_OPEN": "processor" } },
+  { "name": "processor-real-more-compact-light", "env": { "PULSE_THEME": "light", "PULSE_VIEW": "compact", "PULSE_OPEN": "processor-more" } }
 ]

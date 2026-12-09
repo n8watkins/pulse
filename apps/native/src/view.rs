@@ -1333,7 +1333,13 @@ pub fn build(
         cpu_sub: if snap.uptime_s >= RESTART_AFTER_S {
             format!("up {}", uptime(snap.uptime_s))
         } else {
-            format!("{} cores \u{b7} up {}", snap.cores, uptime(snap.uptime_s))
+            // Physical cores, as the Processor card counts them; the logical
+            // processors only when the open panel has not read them.
+            format!(
+                "{} cores \u{b7} up {}",
+                snap.cpu.physical.unwrap_or(snap.cores),
+                uptime(snap.uptime_s)
+            )
         },
         cpu_restart: snap.uptime_s >= RESTART_AFTER_S,
         cpu_line,
@@ -1835,7 +1841,8 @@ mod tests {
         assert!(chrome.frac < 1.0);
         assert!(v.apps.iter().any(|a| a.detail == "obs64.exe"));
         assert_eq!(v.mem_sub, "of 32 GB \u{b7} 43%");
-        assert_eq!(v.cpu_sub, "16 cores \u{b7} up 3d 4h");
+        // 8 cores, 16 logical processors: the tile counts cores.
+        assert_eq!(v.cpu_sub, "8 cores \u{b7} up 3d 4h");
         assert!(!v.cpu_restart);
         assert_eq!(v.tiles.drive_big, "296 GB");
         assert!(
