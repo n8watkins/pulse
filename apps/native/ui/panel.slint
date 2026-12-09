@@ -351,9 +351,12 @@ component Scroll inherits Rectangle {
     public function to-top() {
         fl.content-y = 0px;
     }
-    // Scrolls so that `bottom` (content px) is in view, but never past `top`.
-    public function reveal(top: length, bottom: length) {
-        fl.content-y = -max(0px, min(top, bottom - root.height));
+    // Scrolls so that `bottom` (content px) is in view, stopping only at a
+    // clean place: not at all, at `prev` (the top of the row above, with its
+    // gap) or at `top` (never past it), so no row is left half cut at the
+    // top edge.
+    public function reveal(prev: length, top: length, bottom: length) {
+        fl.content-y = -max(0px, min(bottom - root.height <= 0px ? 0px : (bottom - root.height <= prev ? prev : top), root.content-h - root.height));
     }
     // A short fade over each edge that has more content beyond it, so text
     // cut by an edge reads as "more this way", never as a half-cut line.
@@ -2600,6 +2603,12 @@ component MemoryCard inherits Rectangle {
     out property <length> full-h: frame.height;
     // Where the More row starts, from the card's top (the joiner included).
     out property <length> more-top: 8px + more-row.y;
+    // Where the row above More starts (the growth line, with its heading
+    // when it has one), from the card's top: a clean place for More's
+    // reveal to stop.
+    out property <length> prev-top: 8px + grow.y - (!root.dense && root.d.grew-note == "" ? 18px : 0px);
+    // The body's top padding: the gap left over More when it is revealed.
+    out property <length> pad: root.dense ? 8px : 10px;
     property <color> cache-c: Theme.c-mem.mix(Theme.bg, 0.35);
     height: frame.height;
     frame := CardFrame {
@@ -2715,7 +2724,7 @@ component MemoryCard inherits Rectangle {
                 text: root.d.grew-head;
             }
 
-            GrowLine {
+            grow := GrowLine {
                 name: root.d.grew-name;
                 val: root.d.grew-val;
                 when: root.d.grew-when;
@@ -2803,9 +2812,11 @@ component ProcessorCard inherits Rectangle {
     callback range-picked(int);
     callback link-clicked;
     callback more-toggled;
-    // As in `MemoryCard`.
+    // As in `MemoryCard`; the row above More is the counts row.
     out property <length> full-h: frame.height;
     out property <length> more-top: 8px + more-row.y;
+    out property <length> prev-top: root.d.counts != "" ? 8px + counts-row.y : root.more-top;
+    out property <length> pad: root.dense ? 8px : 10px;
     height: frame.height;
     frame := CardFrame {
         join-x: root.join-x;
@@ -2867,8 +2878,10 @@ component ProcessorCard inherits Rectangle {
                 height: 8px;
             }
 
-            if root.d.counts != "": Rectangle {
-                height: 20px;
+            // Always there (0 px tall without counts) so `prev-top` can find it.
+            counts-row := Rectangle {
+                height: root.d.counts != "" ? 20px : 0px;
+                visible: root.d.counts != "";
                 HorizontalLayout {
                     spacing: 8px;
                     Text {
@@ -3120,7 +3133,8 @@ export component PanelWindow inherits Window {
         }
     }
     // More opened: bring what it adds into view, never scrolling the More
-    // row itself out at the top.
+    // row itself out at the top, and stopping only where no row is cut:
+    // with the row above More whole, or with More at the top (see `reveal`).
     // It scrolls once the card has grown: the area cannot scroll past
     // content that is not there yet.
     changed card-more => {
@@ -3134,12 +3148,14 @@ export component PanelWindow inherits Window {
         triggered => {
             self.running = false;
             if (root.card-more && root.card != 0) {
-                main.reveal(root.card-more-top - 4px, root.card-target + 6px);
+                main.reveal(root.card-prev-top - 8px, root.card-more-top - root.card-pad, root.card-target + 6px);
             }
         }
     }
     property <length> card-target: root.card == 1 ? mem.full-h : (root.card == 2 ? cpu.full-h : 0px);
     property <length> card-more-top: root.card == 1 ? mem.more-top : cpu.more-top;
+    property <length> card-prev-top: root.card == 1 ? mem.prev-top : cpu.prev-top;
+    property <length> card-pad: root.card == 1 ? mem.pad : cpu.pad;
     // The card's height as drawn: it grows from its tile and the list below
     // moves with it (and with its More).
     property <length> card-h: root.card-target;

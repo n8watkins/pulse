@@ -580,9 +580,11 @@ impl Source for Windows {
                 (mem.processes, mem.threads) = (Some(p), Some(t));
             }
         } else {
-            // A hidden Pulse keeps no per-processor baseline.
+            // A hidden Pulse keeps no per-processor baseline and no speed
+            // query (opened again the next time the panel opens).
             self.core_base = None;
             self.last_cores = Vec::new();
+            self.speed_query = None;
         }
         let cpu = if with_apps {
             self.cpu_detail()
@@ -738,9 +740,11 @@ mod tests {
             "processor: {:?}, {:?} cores, {} logical, speed {:?} of base {:?} MHz",
             c.name, c.physical, s.cores, c.speed_mhz, c.base_mhz
         );
-        // Hidden again: the baseline goes.
+        assert!(w.speed_query.is_some());
+        // Hidden again: the baseline and the speed query go.
         assert_eq!(w.read(false).cpu, CpuDetail::default());
-        assert!(w.core_base.is_none());
+        assert!(w.core_base.is_none() && w.last_cores.is_empty());
+        assert!(w.speed_query.is_none());
     }
 
     /// Any Windows (CI too, which has no AMD card): the Graphics, Drives and
