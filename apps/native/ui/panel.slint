@@ -5216,7 +5216,7 @@ export component PanelWindow inherits Window {
             vertical-alignment: center;
         }
 
-        Text {
+        bat-v := Text {
             x: 62px;
             y: 6.5px;
             height: 19px;
@@ -5228,10 +5228,11 @@ export component PanelWindow inherits Window {
             vertical-alignment: center;
         }
 
+        // At 104 px as round 11, or later when "100%" reaches it.
         Text {
-            x: 104px;
+            x: max(104px, bat-v.x + bat-v.preferred-width + 8px);
             y: 6.5px;
-            width: 140px;
+            width: 244px - self.x;
             height: 19px;
             text: root.bat-sub;
             font-family: "Inter";
@@ -5520,10 +5521,19 @@ export component PanelWindow inherits Window {
         }
     }
 
+    // The age's width, measured apart: a text sized by its own preferred
+    // width kept the width of its first, empty text in the app.
+    ago-measure := Text {
+        visible: false;
+        text: root.ago;
+        font-family: "Inter";
+        font-size: 13px;
+    }
+
     ago-t := Text {
         x: root.width - 15px - self.width;
         y: root.foot-y + 8.5px;
-        width: self.preferred-width;
+        width: ago-measure.preferred-width + 1px;
         height: 19px;
         visible: !root.compact;
         text: root.ago;

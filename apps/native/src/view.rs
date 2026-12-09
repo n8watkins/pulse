@@ -845,12 +845,15 @@ pub fn updated_ago(secs: u64) -> String {
     format!("Updated {secs}s ago")
 }
 
-/// A tip's text as it wraps: a unit stays with its figure ("38 °C") and a
-/// speed in one piece ("MB/s"), where the line breaker would otherwise cut
-/// after the slash or before the degree sign.
+/// A tip's text as it wraps: a unit stays with its figure ("38 °C",
+/// "1.9 MB/s") and a speed in one piece ("MB/s"), where the line breaker
+/// would otherwise cut after the slash or between the figure and its unit.
 pub fn glue_units(text: &str) -> String {
-    text.replace(" \u{b0}C", "\u{a0}\u{b0}C")
-        .replace("/s", "/\u{2060}s")
+    let mut out = text.replace("/s", "/\u{2060}s");
+    for unit in ["\u{b0}C", "B/", "KB/", "MB/", "GB/", "GB ", "GB.", "TB"] {
+        out = out.replace(&format!(" {unit}"), &format!("\u{a0}{unit}"));
+    }
+    out
 }
 
 /// Share of the machine the processor bar is scaled against at least.
@@ -2509,7 +2512,11 @@ mod tests {
         assert_eq!(shortcut_keys("  "), Vec::<String>::new());
         assert_eq!(
             glue_units("Read 3.0 MB/s, 38 \u{b0}C."),
-            "Read 3.0 MB/\u{2060}s, 38\u{a0}\u{b0}C."
+            "Read 3.0\u{a0}MB/\u{2060}s, 38\u{a0}\u{b0}C."
+        );
+        assert_eq!(
+            glue_units("296 GB free of 1.8 TB. Read 0 B/s."),
+            "296\u{a0}GB free of 1.8\u{a0}TB. Read 0\u{a0}B/\u{2060}s."
         );
         assert_eq!(updated_ago(0), "Updated 0s ago");
         assert_eq!(updated_ago(7), "Updated 7s ago");
