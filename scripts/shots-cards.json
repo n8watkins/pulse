@@ -84,5 +84,19 @@
   { "name": "cards-off-memory-expanded-light", "settings": { "detail_cards": false }, "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "light", "PULSE_VIEW": "expanded", "PULSE_OPEN": "memory" } },
   { "name": "cards-off-graphics-compact-dark", "settings": { "detail_cards": false }, "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "compact", "PULSE_OPEN": "graphics" } },
   { "name": "history-24h-setting-memory-compact-dark", "settings": { "history_range": "24h" }, "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "compact", "PULSE_OPEN": "memory" } },
-  { "name": "history-3m-setting-network-expanded-light", "settings": { "history_range": "3m" }, "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "light", "PULSE_VIEW": "expanded", "PULSE_OPEN": "network" } }
+  { "name": "history-3m-setting-network-expanded-light", "settings": { "history_range": "3m" }, "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "light", "PULSE_VIEW": "expanded", "PULSE_OPEN": "network" } },
+  { "name": "alert-none-expanded-light", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "light", "PULSE_VIEW": "expanded" } },
+  { "name": "alert-none-compact-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "compact" } },
+  { "name": "alert-one-expanded-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_DRIVES": "2", "PULSE_THEME": "dark", "PULSE_VIEW": "expanded" } },
+  { "name": "alert-one-compact-light", "env": { "PULSE_SAMPLE": "1", "PULSE_DRIVES": "2", "PULSE_THEME": "light", "PULSE_VIEW": "compact" } },
+  { "name": "alert-one-list-expanded-light", "env": { "PULSE_SAMPLE": "1", "PULSE_DRIVES": "2", "PULSE_THEME": "light", "PULSE_VIEW": "expanded", "PULSE_OPEN": "alerts" } },
+  { "name": "alert-one-list-compact-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_DRIVES": "2", "PULSE_THEME": "dark", "PULSE_VIEW": "compact", "PULSE_OPEN": "alerts" } },
+  { "name": "alert-several-expanded-light", "env": { "PULSE_SAMPLE": "1", "PULSE_DRIVES": "2", "PULSE_WARN": "1", "PULSE_THEME": "light", "PULSE_VIEW": "expanded" } },
+  { "name": "alert-several-compact-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_DRIVES": "2", "PULSE_WARN": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "compact" } },
+  { "name": "alert-several-list-expanded-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_DRIVES": "2", "PULSE_WARN": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "expanded", "PULSE_OPEN": "alerts" } },
+  { "name": "alert-several-list-compact-light", "env": { "PULSE_SAMPLE": "1", "PULSE_DRIVES": "2", "PULSE_WARN": "1", "PULSE_THEME": "light", "PULSE_VIEW": "compact", "PULSE_OPEN": "alerts" } },
+  { "name": "alert-several-cards-off-list-expanded-light", "settings": { "detail_cards": false }, "env": { "PULSE_SAMPLE": "1", "PULSE_DRIVES": "2", "PULSE_WARN": "1", "PULSE_THEME": "light", "PULSE_VIEW": "expanded", "PULSE_OPEN": "alerts" } },
+  { "name": "alert-several-stress-list-compact-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_STRESS": "1", "PULSE_DRIVES": "7", "PULSE_WARN": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "compact", "PULSE_OPEN": "alerts" } },
+  { "name": "alert-real-expanded-dark", "env": { "PULSE_THEME": "dark", "PULSE_VIEW": "expanded" } },
+  { "name": "alert-real-compact-light", "env": { "PULSE_THEME": "light", "PULSE_VIEW": "compact" } }
 ]

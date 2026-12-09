@@ -4,5 +4,7 @@
   { "name": "update-settings-compact-light", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "light", "PULSE_VIEW": "compact", "PULSE_OPEN": "settings" } },
   { "name": "update-settings-compact-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "compact", "PULSE_OPEN": "settings" } },
   { "name": "update-panel-expanded-light", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "light", "PULSE_VIEW": "expanded" } },
-  { "name": "update-panel-compact-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "compact" } }
+  { "name": "update-panel-compact-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "compact" } },
+  { "name": "update-alert-panel-expanded-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_DRIVES": "2", "PULSE_THEME": "dark", "PULSE_VIEW": "expanded" } },
+  { "name": "update-alert-panel-compact-light", "env": { "PULSE_SAMPLE": "1", "PULSE_DRIVES": "2", "PULSE_THEME": "light", "PULSE_VIEW": "compact" } }
 ]

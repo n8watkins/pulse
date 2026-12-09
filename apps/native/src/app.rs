@@ -50,9 +50,9 @@ struct Config {
     show: bool,
     theme: i32,
     selftest_report: Option<String>,
-    /// PULSE_OPEN=settings|drives|cards|memory|memory-more|processor|processor-more|network:
-    /// start with the Settings screen, the list of drives or of cards, or a
-    /// detail card open.
+    /// PULSE_OPEN=settings|alerts|drives|cards|memory|memory-more|processor|processor-more|network:
+    /// start with the Settings screen, the alert list, the list of drives or
+    /// of cards, or a detail card open.
     open: Option<OpenHook>,
     /// PULSE_RANGE=3m|1h|24h: the range a card opens on (1 hour otherwise).
     range: Option<Range>,
@@ -125,8 +125,6 @@ struct Latest {
     extra: view::Extra,
     hist: History,
     at: Instant,
-    /// When the app rows in `snap` were scanned.
-    apps_at: Instant,
     /// Whether this reading listed the network adapters (a shown panel's
     /// reading does; a hidden one leaves them out).
     listed: bool,
@@ -254,6 +252,8 @@ struct Knobs {
 struct Panel {
     ui: PanelWindow,
     model: Rc<VecModel<AppItem>>,
+    /// The current problems, for the alert line on the title row.
+    alerts: Rc<VecModel<AlertItem>>,
     /// The Settings pickers' choices ("Automatic", then each).
     drive_choices: Rc<VecModel<SharedString>>,
     gpu_choices: Rc<VecModel<SharedString>>,
@@ -264,7 +264,6 @@ struct Panel {
     last_blur_hide: Cell<Option<Instant>>,
     /// Hide when the panel loses focus (off for PULSE_SHOW and PULSE_SELFTEST).
     base_blur: bool,
-    sample: bool,
     latest: Arc<Mutex<Option<Latest>>>,
     shown: Arc<AtomicBool>,
     reader: Sender<ReaderCmd>,
@@ -420,15 +419,7 @@ impl Panel {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(l) = guard.as_ref() else { return };
         let mode = self.mode();
-        let v = view::build(
-            &l.snap,
-            &l.extra,
-            &l.hist,
-            self.sample,
-            &mode,
-            Instant::now(),
-            l.apps_at,
-        );
+        let v = view::build(&l.snap, &l.extra, &l.hist, &mode, Instant::now());
         let has_battery = l.extra.battery.is_some();
         let bottom = Bottom::new(mode.shown, has_battery);
         self.reading_at.set(l.at);
@@ -516,8 +507,15 @@ impl Panel {
             self.avail_h.get(),
         ));
         self.set_height();
-        ui.set_status(v.status.text.into());
-        ui.set_status_warn(v.status.warn);
+        fill(
+            &self.alerts,
+            v.alerts.into_iter().map(|a| AlertItem {
+                title: a.title.into(),
+                detail: a.detail.into(),
+                link: a.link.into(),
+                card: a.card,
+            }),
+        );
         ui.set_cpu_big(v.cpu_big.into());
         ui.set_cpu_sub(v.cpu_sub.into());
         ui.set_cpu_restart(v.cpu_restart);
@@ -1458,7 +1456,10 @@ impl Panel {
             return true;
         }
         if ev.logical_key == Key::Named(NamedKey::Escape) {
-            if self.ui.get_settings_open() {
+            // The alert list first, then Settings, then an open card.
+            if self.ui.get_alert_open() {
+                self.ui.set_alert_open(false);
+            } else if self.ui.get_settings_open() {
                 self.close_settings();
             } else if self.card.get().is_some() {
                 // Then an open card.
@@ -1500,6 +1501,7 @@ impl Panel {
         let t0 = Instant::now();
         self.visible.set(true);
         self.shown.store(true, Ordering::Relaxed);
+        self.ui.set_live(true);
         self.avail_h.set(win::avail_height(h));
         self.apply_latest();
         update_ui::sync(self);
@@ -1549,6 +1551,8 @@ impl Panel {
         self.visible.set(false);
         self.shown.store(false, Ordering::Relaxed);
         self.ago.stop();
+        self.ui.set_live(false);
+        self.ui.set_alert_open(false);
         self.close_settings();
         // The panel opens again as it was before any card.
         self.close_card();
@@ -1651,8 +1655,6 @@ fn spawn_reader(
         // Rows from the last scan, kept for readings taken while hidden.
         let mut rows: CachedRows = Default::default();
         let mut force_apps = false;
-        // When the rows were scanned (they are kept while hidden between scans).
-        let mut apps_at = Instant::now();
         // The tray picture last sent to the UI thread.
         let mut tray_key: Option<tray::Key> = None;
         if sample {
@@ -1679,7 +1681,6 @@ fn spawn_reader(
                     snap.apps_by_cpu.clone(),
                     snap.wsl.clone(),
                 );
-                apps_at = Instant::now();
             }
             let pct = forced_pct.unwrap_or_else(|| alert::percent(snap.mem_used, snap.mem_total));
             if low_mem.observe(
@@ -1729,6 +1730,8 @@ fn spawn_reader(
                 // A development knob: shows the warning colors.
                 snap.cpu_pct = 92.0;
                 snap.uptime_s = 9 * 86_400;
+                // Memory nearly full (the alert line; no notice is sent).
+                snap.mem_used = snap.mem_total / 100 * 93;
                 // And the first NVMe drive that reports its health warns.
                 if let Some(h) = snap
                     .drive_detail
@@ -1793,7 +1796,6 @@ fn spawn_reader(
                 extra,
                 hist: hist.clone(),
                 at: now,
-                apps_at,
                 listed,
             });
             // Shown: the UI thread hears of every reading. Hidden: only of a
@@ -1907,6 +1909,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     ui.set_version(env!("CARGO_PKG_VERSION").into());
     let model = Rc::new(VecModel::<AppItem>::default());
     ui.set_apps(model.clone().into());
+    let alerts = Rc::new(VecModel::<AlertItem>::default());
+    ui.set_alerts(alerts.clone().into());
     // Until the first reading: the panel as high as the view is with no rows.
     let first_h = view::view_height(
         settings.view,
@@ -1984,6 +1988,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let panel = Rc::new(Panel {
         ui,
         model,
+        alerts,
         drive_choices,
         gpu_choices,
         system_drive: pulse_readings::system_drive(),
@@ -1991,7 +1996,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         visible: Cell::new(false),
         last_blur_hide: Cell::new(None),
         base_blur: !cfg.show && cfg.selftest_report.is_none(),
-        sample: cfg.sample,
         latest,
         shown,
         reader: tx.clone(),
@@ -2113,6 +2117,14 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     panel
         .ui
         .on_card_toggled(|i| with_panel(|p| p.toggle_card(i)));
+    // A problem's link in the alert list: its card, unless it is open already.
+    panel.ui.on_alert_go(|i| {
+        with_panel(|p| {
+            if p.card.get() != Card::from_index(i) {
+                p.toggle_card(i);
+            }
+        });
+    });
     panel
         .ui
         .on_card_range_picked(|i| with_panel(|p| p.pick_range(i)));
@@ -2330,6 +2342,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             });
                         }
                     }
+                    Some(OpenHook::Alerts) => p.ui.set_alert_open(true),
                     None => {}
                 }
                 if let Some(report) = selftest.clone() {

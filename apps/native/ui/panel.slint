@@ -43,6 +43,16 @@ export global Theme {
     out property <duration> motion: animate ? 400ms : 0ms;
 }
 
+// One current problem (`view::Alert` in src/view.rs): the alert line's words,
+// also its list row's title, the row's line of detail, its link ("Open
+// Memory ›") and the card the link opens (1 Memory, 4 Drives).
+export struct AlertItem {
+    title: string,
+    detail: string,
+    link: string,
+    card: int,
+}
+
 export struct AppItem {
     // 0 app, 1 head of a group (WSL), 2 sub item of a group (Linux program),
     // 3 "Reading apps..." placeholder.
@@ -77,6 +87,10 @@ export struct AppItem {
 }
 
 // A keyboard-focus ring, drawn over a control while it has focus.
+// The keyboard focus ring. Only Tab moves the focus: every FocusScope has
+// `focus-on-click: false`, so a mouse click never leaves a ring, and a
+// FocusScope drawn over its TouchArea (the Processor and Memory tiles) never
+// takes a click for itself (one that did made the first click only focus).
 component Ring inherits Rectangle {
     in property <bool> active;
     in property <length> radius: 8px;
@@ -125,6 +139,7 @@ component IconBtn inherits Rectangle {
     }
 
     fs := FocusScope {
+        focus-on-click: false;
         enabled: root.on;
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n") {
@@ -169,6 +184,7 @@ component PButton inherits Rectangle {
     }
 
     fs := FocusScope {
+        focus-on-click: false;
         enabled: root.on;
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n") {
@@ -212,6 +228,7 @@ component PSwitch inherits Rectangle {
     }
 
     fs := FocusScope {
+        focus-on-click: false;
         enabled: root.on;
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n") {
@@ -301,6 +318,7 @@ component Seg inherits Rectangle {
             }
 
             fs := FocusScope {
+                focus-on-click: false;
                 enabled: root.on;
                 key-pressed(e) => {
                     if (e.text == " " || e.text == "\n") {
@@ -420,6 +438,296 @@ component Scroll inherits Rectangle {
     }
 }
 
+// The alert line on the title row (preview round 11, both panels): the
+// current problem's dot and words in the warning color, "2/3" with several,
+// and a small chevron. It ends in "..." before it would reach `max-w`.
+// A click (or Enter / Space) opens or closes the list of every problem;
+// pointing at it only pauses its turns (`hover`).
+component AlertLine inherits Rectangle {
+    in property <[AlertItem]> items;
+    in property <int> at;
+    in property <bool> open;
+    // The compact panel's smaller type.
+    in property <bool> dense;
+    // The words fade out and back in when the next problem comes.
+    in property <bool> fading;
+    in property <length> max-w;
+    in property <bool> on: true;
+    callback toggled;
+    callback hover(bool);
+    property <int> n: root.items.length;
+    property <AlertItem> cur: root.items[root.at];
+    property <length> dot: root.dense ? 7px : 8px;
+    property <length> fixed: 5px + root.dot + 4px + (root.n > 1 ? cnt.preferred-width + 4px : 0px) + 4px + 10px + 4px;
+    property <bool> pointed: ta.has-hover;
+    changed pointed => {
+        root.hover(root.pointed);
+    }
+    width: min(root.max-w, root.fixed + txt.preferred-width);
+    height: 26px;
+    border-radius: 6px;
+    background: (ta.has-hover || root.open) && root.on ? Theme.soft : transparent;
+    accessible-role: button;
+    accessible-label: (root.n > 1 ? root.n + " problems, showing " + (root.at + 1) + ": " : "") + root.cur.title + ". Show " + (root.n > 1 ? "all problems" : "details");
+    accessible-expanded: root.open;
+    accessible-action-default => {
+        root.toggled();
+    }
+    Rectangle {
+        x: 5px;
+        y: (parent.height - self.height) / 2;
+        width: root.dot;
+        height: root.dot;
+        border-radius: root.dot / 2;
+        background: Theme.warn;
+    }
+
+    txt := Text {
+        x: 5px + root.dot + 4px;
+        width: max(0px, root.width - root.fixed);
+        height: parent.height;
+        text: root.cur.title;
+        font-family: "Inter";
+        font-size: root.dense ? 12px : 12.5px;
+        font-weight: 500;
+        color: Theme.warn;
+        vertical-alignment: center;
+        overflow: elide;
+        opacity: root.fading ? 0 : 1;
+        animate opacity {
+            duration: Theme.animate ? 250ms : 0ms;
+        }
+    }
+
+    cnt := Text {
+        visible: root.n > 1;
+        x: txt.x + txt.width + 4px;
+        height: parent.height;
+        text: (root.at + 1) + "/" + root.n;
+        font-family: "Inter";
+        font-size: root.dense ? 11px : 11.5px;
+        font-weight: 500;
+        color: Theme.mute;
+        vertical-alignment: center;
+    }
+
+    Path {
+        x: root.width - 4px - 10px;
+        y: (parent.height - 10px) / 2;
+        width: 10px;
+        height: 10px;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.open ? "M6 15 L12 9 L18 15" : "M6 9 L12 15 L18 9";
+        stroke: Theme.mute;
+        stroke-width: 1px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+
+    fs := FocusScope {
+        focus-on-click: false;
+        enabled: root.on;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") {
+                root.toggled();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    ta := TouchArea {
+        enabled: root.on;
+        clicked => {
+            root.toggled();
+        }
+    }
+
+    Ring {
+        active: fs.has-focus;
+        radius: 6px;
+    }
+}
+
+// A link in the alert list: "Open Memory ›".
+component AlertGo inherits Rectangle {
+    in property <string> text;
+    callback clicked;
+    width: lbl.preferred-width + 10px;
+    height: 20px;
+    border-radius: 5px;
+    background: ta.has-hover ? Theme.sel : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => {
+        root.clicked();
+    }
+    lbl := Text {
+        x: 5px;
+        height: parent.height;
+        text: root.text;
+        font-family: "Inter";
+        font-size: 12px;
+        font-weight: 600;
+        color: Theme.ink;
+        vertical-alignment: center;
+    }
+
+    fs := FocusScope {
+        focus-on-click: false;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    ta := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    Ring {
+        active: fs.has-focus;
+        radius: 5px;
+    }
+}
+
+// The list under the alert line: every current problem, one compact row
+// each (the problem, one line of detail and a link to its card), the one
+// the line shows marked. `links`: the cards can open; `drive-link`: the
+// Drives tile is shown (its card stands on it).
+component AlertList inherits Rectangle {
+    in property <[AlertItem]> items;
+    in property <int> at;
+    in property <bool> links;
+    in property <bool> drive-link;
+    callback go(int);
+    height: col.preferred-height + 2px;
+    background: Theme.bg;
+    border-width: 1px;
+    border-color: Theme.line;
+    border-radius: 10px;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 8px;
+    drop-shadow-color: #0000002e;
+    accessible-role: list;
+    accessible-label: "Current problems";
+    // The border stays clear of the rows.
+    TouchArea { }
+
+    col := VerticalLayout {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        padding: 3px;
+        spacing: 1px;
+        for a[i] in root.items: Rectangle {
+            property <bool> linked: root.links && (a.card != 4 || root.drive-link);
+            height: 45px;
+            border-radius: 7px;
+            background: i == root.at ? Theme.soft : transparent;
+            // The line between two rows, in the 1 px gap above this one.
+            if i > 0: Rectangle {
+                x: 7px;
+                y: -1px;
+                width: parent.width - 14px;
+                height: 1px;
+                background: Theme.line;
+            }
+            Rectangle {
+                x: 8px;
+                y: 4px + (20px - 7px) / 2;
+                width: 7px;
+                height: 7px;
+                border-radius: 3.5px;
+                background: Theme.warn;
+            }
+
+            Text {
+                x: 23px;
+                y: 5px;
+                width: max(0px, (parent.linked ? go.x - 7px : parent.width - 6px) - self.x);
+                height: 18px;
+                text: a.title;
+                font-family: "Inter";
+                font-size: 12.5px;
+                font-weight: 600;
+                color: Theme.ink;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            go := AlertGo {
+                visible: parent.linked;
+                x: parent.width - 6px - self.width;
+                y: 4px;
+                text: a.link;
+                clicked => {
+                    root.go(a.card);
+                }
+            }
+
+            Text {
+                x: 23px;
+                y: 24px;
+                width: max(0px, parent.width - 6px - self.x);
+                height: 16px;
+                text: a.detail;
+                font-family: "Inter";
+                font-size: 12px;
+                color: Theme.mute;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+// The alert list as a layer over the whole panel: it fades in 4 px above
+// its place and settles (0.15 s), and while it is open a click anywhere
+// else only closes it.
+component AlertDrop inherits Rectangle {
+    in property <length> list-y;
+    in property <[AlertItem]> items;
+    in property <int> at;
+    in property <bool> open;
+    in property <bool> links;
+    in property <bool> drive-link;
+    callback closed;
+    callback go(int);
+    property <float> shown: root.open ? 1 : 0;
+    animate shown {
+        duration: Theme.animate ? 150ms : 0ms;
+    }
+    visible: root.shown > 0.01;
+    if root.open: TouchArea {
+        clicked => {
+            root.closed();
+        }
+    }
+
+    AlertList {
+        x: 9px;
+        y: root.list-y - 4px * (1 - root.shown);
+        width: parent.width - 18px;
+        opacity: root.shown;
+        items: root.items;
+        at: root.at;
+        links: root.links;
+        drive-link: root.drive-link;
+        go(c) => {
+            root.go(c);
+        }
+    }
+}
+
 // A small chevron: down when closed, up (and in the ink color) when open.
 component Chevron inherits Rectangle {
     in property <bool> open;
@@ -500,6 +808,7 @@ component Hero inherits Rectangle {
     }
 
     tap-fs := FocusScope {
+        focus-on-click: false;
         enabled: root.tappable;
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n") {
@@ -659,6 +968,7 @@ component MiniTile inherits Rectangle {
     }
 
     tap-fs := FocusScope {
+        focus-on-click: false;
         enabled: root.tappable;
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n") {
@@ -890,6 +1200,7 @@ component Tile inherits Rectangle {
     }
 
     fs := FocusScope {
+        focus-on-click: false;
         enabled: root.button;
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n") {
@@ -1000,6 +1311,7 @@ component FootTap inherits Rectangle {
     @children
 
     fs := FocusScope {
+        focus-on-click: false;
         enabled: root.tappable && root.visible;
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n") {
@@ -1480,6 +1792,7 @@ component AppRow inherits Rectangle {
     // Enter while it has the keyboard focus, opens or closes the list. Nothing
     // else on a row is clickable, so the whole row can be the target.
     fs := FocusScope {
+        focus-on-click: false;
         enabled: root.foldable;
         accessible-role: button;
         accessible-label: (root.is-open ? "Collapse " : "Expand ") + root.item.name;
@@ -1672,6 +1985,7 @@ component Pill inherits Rectangle {
     }
 
     fs := FocusScope {
+        focus-on-click: false;
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n") {
                 root.toggled(!root.on);
@@ -1723,6 +2037,7 @@ component IconToggle inherits Rectangle {
     }
 
     fs := FocusScope {
+        focus-on-click: false;
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n") {
                 root.toggled(!root.on);
@@ -1793,6 +2108,7 @@ component Cycle inherits Rectangle {
     }
 
     fs := FocusScope {
+        focus-on-click: false;
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n") {
                 root.picked(root.next);
@@ -2012,6 +2328,7 @@ component RangeSeg inherits Rectangle {
             }
 
             fs := FocusScope {
+                focus-on-click: false;
                 key-pressed(e) => {
                     if (e.text == " " || e.text == "\n") {
                         root.picked(i);
@@ -2062,6 +2379,7 @@ component CardLink inherits Rectangle {
     }
 
     fs := FocusScope {
+        focus-on-click: false;
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n") {
                 root.clicked();
@@ -2109,6 +2427,7 @@ component CardIconLink inherits Rectangle {
     }
 
     fs := FocusScope {
+        focus-on-click: false;
         enabled: root.visible;
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n") {
@@ -2511,6 +2830,7 @@ component MoreRow inherits Rectangle {
     }
 
     fs := FocusScope {
+        focus-on-click: false;
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n") {
                 root.toggled();
@@ -3376,6 +3696,7 @@ component DriveStar inherits Rectangle {
     }
 
     fs := FocusScope {
+        focus-on-click: false;
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n") {
                 root.clicked();
@@ -3818,6 +4139,7 @@ component DrivesCard inherits Rectangle {
                                 root.drive-picked(i);
                             }
                             pick-fs := FocusScope {
+                                focus-on-click: false;
                                 key-pressed(e) => {
                                     if (e.text == " " || e.text == "\n") {
                                         root.drive-picked(i);
@@ -4228,8 +4550,15 @@ component NetworkCard inherits Rectangle {
 }
 
 export component PanelWindow inherits Window {
-    in property <string> status: "";
-    in property <bool> status-warn: false;
+    // The current problems, for the alert line on the title row (empty: no
+    // line, the title row has only "Pulse" and its buttons).
+    in property <[AlertItem]> alerts;
+    // The alert list is open (Esc and hiding the panel close it).
+    in-out property <bool> alert-open: false;
+    // A problem's link in the list was clicked: open that card.
+    callback alert-go(int);
+    // The panel is shown: the alert line takes turns only then.
+    in property <bool> live: false;
     in property <string> cpu-big: "0%";
     in property <string> cpu-sub: "";
     in property <bool> cpu-restart: false;
@@ -4425,9 +4754,53 @@ export component PanelWindow inherits Window {
     property <length> close-x: root.width - (root.compact ? 7px : 9px) - root.ib;
     // Under the Processor and Memory tiles, one area scrolls: the open card,
     // the "Top apps" heading and the list. With no card open, the heading
-    // sits `head-gap` under the tiles (y 191, or 100 compact) and the list
-    // 34 px lower (225, or 134), as `LIST_Y` in src/view.rs.
-    property <length> tiles-bottom: root.compact ? 92px : 182px;
+    // sits `head-gap` under the tiles (y 175, or 100 compact) and the list
+    // 34 px lower (209, or 134), as `LIST_Y` in src/view.rs. The expanded
+    // header is one row (48 px, the alert shares the title row), so its
+    // tiles start at y 48 (43 compact).
+    property <length> tiles-y-top: root.compact ? 43px : 48px;
+    property <length> tiles-bottom: root.compact ? 92px : 166px;
+    // The alert line: the problem it shows (`alert-i`, kept in range), held
+    // while pointed at, fading to the next one every 5 s (as the preview's
+    // `cycle`), only while the panel is shown, Settings closed and the list
+    // closed.
+    property <int> alert-i: 0;
+    property <int> alert-at: root.alert-i < root.alerts.length ? root.alert-i : 0;
+    property <bool> alert-hold: false;
+    property <bool> alert-fading: false;
+    property <length> alert-x: root.compact ? 87px : 95px;
+    property <length> alert-y: root.compact ? 9px : 11px;
+    property <length> alert-max: root.width - (root.compact ? 100px : 108px) - root.alert-x;
+    property <length> alert-list-y: root.compact ? 37px : 43px;
+    alert-turn := Timer {
+        interval: 5s;
+        running: root.live && root.alerts.length > 1 && !root.alert-hold && !root.alert-open && !root.settings-open;
+        triggered => {
+            if (Theme.animate) {
+                root.alert-fading = true;
+                alert-swap.running = true;
+            } else {
+                root.alert-i = Math.mod(root.alert-at + 1, max(1, root.alerts.length));
+            }
+        }
+    }
+    alert-swap := Timer {
+        interval: 250ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.alert-i = Math.mod(root.alert-at + 1, max(1, root.alerts.length));
+            root.alert-fading = false;
+        }
+    }
+    changed settings-open => {
+        if (root.settings-open) {
+            root.alert-open = false;
+        }
+    }
+    changed compact => {
+        root.alert-open = false;
+    }
     property <length> head-gap: root.compact ? 8px : 9px;
     // The card being shown: the open one, and while one closes, that one.
     property <int> shown-card: 0;
@@ -4450,9 +4823,18 @@ export component PanelWindow inherits Window {
     // with the row above More whole, or with More at the top (see `reveal`).
     // It scrolls once the card has grown: the area cannot scroll past
     // content that is not there yet.
+    // More closed: back to the card's top. The reveal above may have scrolled
+    // the card up to its More row; left there, the shrunken card showed only
+    // that row under the tiles, with the list right after it.
     changed card-more => {
         if (root.card-more && root.card != 0) {
             reveal-timer.running = true;
+        } else if (!root.card-more) {
+            reveal-timer.running = false;
+            if (root.low-open) {
+                low-scroll.to-top();
+            }
+            main.to-top();
         }
     }
     reveal-timer := Timer {
@@ -4583,7 +4965,7 @@ export component PanelWindow inherits Window {
         border-color: Theme.line;
     }
 
-    // top: logo, name, buttons, status
+    // top: logo, name, buttons, the alert line
     Image {
         x: root.compact ? 13px : 15px;
         y: 13px;
@@ -4602,6 +4984,46 @@ export component PanelWindow inherits Window {
         font-weight: 700;
         color: Theme.ink;
         vertical-alignment: center;
+    }
+
+    // The alert line and its list. They come after the title in the compact
+    // panel and after the buttons in the expanded one, as in the preview, so
+    // Tab reaches them in the same order; the list follows its line.
+    if root.compact && root.alerts.length > 0: AlertLine {
+        x: root.alert-x;
+        y: root.alert-y;
+        max-w: root.alert-max;
+        items: root.alerts;
+        at: root.alert-at;
+        open: root.alert-open;
+        dense: true;
+        fading: root.alert-fading;
+        on: !root.settings-open;
+        toggled => {
+            root.alert-open = !root.alert-open;
+        }
+        hover(h) => {
+            root.alert-hold = h;
+        }
+    }
+
+    if root.compact && root.alerts.length > 0: AlertDrop {
+        z: 10;
+        width: root.width;
+        height: root.height;
+        list-y: root.alert-list-y;
+        items: root.alerts;
+        at: root.alert-at;
+        open: root.alert-open;
+        links: root.cards-tappable;
+        drive-link: root.show-drive;
+        closed => {
+            root.alert-open = false;
+        }
+        go(c) => {
+            root.alert-open = false;
+            root.alert-go(c);
+        }
     }
 
     IconBtn {
@@ -4650,49 +5072,47 @@ export component PanelWindow inherits Window {
         }
     }
 
-    // The status line (expanded view). The compact header has no room for it:
-    // it names a warning in the warning color, after the title, and says
-    // nothing when all is well.
-    if !root.compact: Rectangle {
-        x: 15px;
-        y: 46px;
-        width: 8px;
-        height: 8px;
-        border-radius: 4px;
-        background: root.status-warn ? Theme.warn : Theme.dot;
+    if !root.compact && root.alerts.length > 0: AlertLine {
+        x: root.alert-x;
+        y: root.alert-y;
+        max-w: root.alert-max;
+        items: root.alerts;
+        at: root.alert-at;
+        open: root.alert-open;
+        dense: false;
+        fading: root.alert-fading;
+        on: !root.settings-open;
+        toggled => {
+            root.alert-open = !root.alert-open;
+        }
+        hover(h) => {
+            root.alert-hold = h;
+        }
     }
 
-    if !root.compact: Text {
-        x: 30px;
-        y: 41px;
-        width: root.width - 30px - 14px;
-        height: 19px;
-        text: root.status;
-        font-family: "Inter";
-        font-size: 13px;
-        color: Theme.mute;
-        vertical-alignment: center;
-        overflow: elide;
-    }
-
-    if root.compact && root.status-warn: Text {
-        x: title-t.x + title-t.preferred-width + 10px;
-        y: 14px;
-        width: max(0px, root.close-x - 4px - 2 * root.ib - 8px - self.x);
-        height: 18px;
-        text: root.status;
-        font-family: "Inter";
-        font-size: 12.5px;
-        font-weight: 500;
-        color: Theme.warn;
-        vertical-alignment: center;
-        overflow: elide;
+    if !root.compact && root.alerts.length > 0: AlertDrop {
+        z: 10;
+        width: root.width;
+        height: root.height;
+        list-y: root.alert-list-y;
+        items: root.alerts;
+        at: root.alert-at;
+        open: root.alert-open;
+        links: root.cards-tappable;
+        drive-link: root.show-drive;
+        closed => {
+            root.alert-open = false;
+        }
+        go(c) => {
+            root.alert-open = false;
+            root.alert-go(c);
+        }
     }
 
     // tiles, expanded: B Tighter
     if !root.compact: Hero {
         x: 11px;
-        y: 64px;
+        y: root.tiles-y-top;
         label: "Processor";
         big: root.cpu-big;
         sub: root.cpu-sub;
@@ -4713,7 +5133,7 @@ export component PanelWindow inherits Window {
 
     if !root.compact: Hero {
         x: 194px;
-        y: 64px;
+        y: root.tiles-y-top;
         label: "Memory";
         big: root.mem-big;
         sub: root.mem-sub;
@@ -5444,6 +5864,7 @@ export component PanelWindow inherits Window {
                         }
 
                         field-fs := FocusScope {
+                            focus-on-click: false;
                             key-pressed(e) => {
                                 if (e.text == " " || e.text == "\n") {
                                     root.field-clicked();
@@ -6024,6 +6445,7 @@ export component PanelWindow inherits Window {
                         }
 
                         cfield-fs := FocusScope {
+                            focus-on-click: false;
                             key-pressed(e) => {
                                 if (e.text == " " || e.text == "\n") {
                                     root.field-clicked();
@@ -6332,6 +6754,7 @@ export component PanelWindow inherits Window {
             }
 
             link-fs := FocusScope {
+                focus-on-click: false;
                 key-pressed(e) => {
                     if (e.text == " " || e.text == "\n") {
                         root.update-clicked();
