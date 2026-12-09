@@ -2414,6 +2414,9 @@ component HistoryChart inherits Rectangle {
     in property <string> alert;
     in property <string> ago;
     in property <color> accent;
+    // The height the paths were drawn for (src/detail.rs); a taller plot
+    // stretches them (a low card's chart takes the room it is given).
+    in property <length> view-h: root.plot-h;
     property <length> x0: root.plot-w * root.empty;
     height: root.strip ? root.plot-h : root.plot-h + 16px;
 
@@ -2450,7 +2453,7 @@ component HistoryChart inherits Rectangle {
         viewbox-x: 0;
         viewbox-y: 0;
         viewbox-width: root.plot-w / 1px;
-        viewbox-height: root.plot-h / 1px;
+        viewbox-height: root.view-h / 1px;
         commands: root.fill;
         fill: root.accent.with-alpha(0.16);
     }
@@ -2463,7 +2466,7 @@ component HistoryChart inherits Rectangle {
         viewbox-x: 0;
         viewbox-y: 0;
         viewbox-width: root.plot-w / 1px;
-        viewbox-height: root.plot-h / 1px;
+        viewbox-height: root.view-h / 1px;
         commands: root.line;
         stroke: root.accent;
         stroke-width: 2px;
@@ -2478,7 +2481,7 @@ component HistoryChart inherits Rectangle {
         viewbox-x: 0;
         viewbox-y: 0;
         viewbox-width: root.plot-w / 1px;
-        viewbox-height: root.plot-h / 1px;
+        viewbox-height: root.view-h / 1px;
         commands: root.dash;
         stroke: Theme.mute;
         stroke-width: 1px;
@@ -2486,7 +2489,7 @@ component HistoryChart inherits Rectangle {
 
     if !root.strip && root.alert != "": Text {
         x: root.plot-w + 6px;
-        y: root.alert-y * 1px + 3px;
+        y: root.alert-y * root.plot-h / root.view-h * 1px + 3px;
         height: 14px;
         text: root.alert;
         font-family: "Inter";
@@ -3195,20 +3198,27 @@ component GraphicsCard inherits Rectangle {
     callback range-picked(int);
     callback link-clicked;
     callback link2-clicked;
-    out property <length> full-h: frame.height;
+    // Room the panel gives beyond the card's own height (`low-extra`): the
+    // chart grows into it, to twice its height at most.
+    in property <length> extra-h: 0px;
+    // The card's own height, without `extra-h`.
+    out property <length> full-h: body.preferred-height;
     property <length> plot-w: root.dense ? 342px : 290px;
     property <length> plot-h: root.dense ? 34px : 40px;
+    // The chart's own height: the plot, and the time labels in the full card.
+    property <length> chart-h: root.dense ? root.plot-h : root.plot-h + 16px;
     height: frame.height;
     frame := CardFrame {
         join: 0px;
         dense: root.dense;
-        body-h: body.preferred-height;
+        body-h: body.preferred-height + root.extra-h;
+        // Only the chart stretches (everything else has a fixed height).
         body := VerticalLayout {
             padding-left: 10px;
             padding-right: 10px;
             padding-top: root.dense ? 8px : 10px;
             padding-bottom: root.dense ? 8px : 10px;
-            alignment: start;
+            alignment: stretch;
             head := CardHead {
                 dense: root.dense;
                 range: root.range;
@@ -3232,14 +3242,18 @@ component GraphicsCard inherits Rectangle {
                 height: 6px;
             }
 
-            Rectangle {
-                height: chart.height;
+            chart-box := Rectangle {
+                preferred-height: root.chart-h;
+                min-height: root.chart-h;
+                max-height: 2 * root.chart-h;
+                vertical-stretch: 1;
                 chart := HistoryChart {
                     x: 0;
                     y: 0;
                     strip: root.dense;
                     plot-w: root.plot-w;
-                    plot-h: root.plot-h;
+                    plot-h: chart-box.height - (root.chart-h - root.plot-h);
+                    view-h: root.plot-h;
                     line: root.d.line;
                     fill: root.d.fill;
                     empty: root.d.empty;
@@ -3255,7 +3269,7 @@ component GraphicsCard inherits Rectangle {
                     x: 0;
                     y: 0;
                     width: root.plot-w;
-                    height: root.plot-h;
+                    height: chart.plot-h;
                     viewbox-x: 0;
                     viewbox-y: 0;
                     viewbox-width: root.plot-w / 1px;
@@ -3274,7 +3288,10 @@ component GraphicsCard inherits Rectangle {
                 height: 18px;
                 spacing: 12px;
                 alignment: start;
+                // Each name gets an even share at most, so a long one cannot
+                // squeeze the next to nothing.
                 for name[i] in root.legend: HorizontalLayout {
+                    max-width: (root.width - 20px - (root.legend.length - 1) * 12px) / root.legend.length;
                     spacing: 5px;
                     Rectangle {
                         width: i == 0 ? 8px : 18px;
@@ -3308,6 +3325,10 @@ component GraphicsCard inherits Rectangle {
 
             Rectangle {
                 height: 8px;
+            }
+
+            if root.rows.length == 0: CardCaption {
+                text: "No graphics card reported.";
             }
 
             // The compact card: one line per card.
@@ -3654,32 +3675,32 @@ component NetworkCard inherits Rectangle {
     in property <[NetAdapterItem]> adapters;
     in property <bool> dense;
     in property <int> range;
-    in property <length> join-x;
-    in property <length> join-w;
-    in property <length> join: 8px;
     callback range-picked(int);
     callback link-clicked;
-    // As in `MemoryCard`. No More row: `more-top` and `prev-top` are its
-    // whole height, so More's reveal is never asked of it.
-    out property <length> full-h: frame.height;
-    out property <length> more-top: frame.height;
-    out property <length> prev-top: frame.height;
-    out property <length> pad: root.dense ? 8px : 10px;
+    // Room the panel gives beyond the card's own height (`low-extra`): the
+    // chart grows into it, to twice its height at most.
+    in property <length> extra-h: 0px;
+    // The card's own height, without `extra-h`. No More row: `more-top` and
+    // `prev-top` are that height, so More's reveal is never asked of it.
+    out property <length> full-h: body.preferred-height;
+    out property <length> more-top: root.full-h;
+    out property <length> prev-top: root.full-h;
     property <length> plot-w: root.dense ? 342px : 280px;
     property <length> plot-h: root.dense ? 34px : 54px;
+    // The chart's own height: the plot, and the time labels in the full card.
+    property <length> chart-h: root.dense ? root.plot-h : root.plot-h + 16px;
     height: frame.height;
     frame := CardFrame {
-        join-x: root.join-x;
-        join-w: root.join-w;
-        join: root.join;
+        join: 0px;
         dense: root.dense;
-        body-h: body.preferred-height;
+        body-h: body.preferred-height + root.extra-h;
+        // Only the chart stretches (everything else has a fixed height).
         body := VerticalLayout {
             padding-left: 10px;
             padding-right: 10px;
             padding-top: root.dense ? 8px : 10px;
             padding-bottom: root.dense ? 8px : 10px;
-            alignment: start;
+            alignment: stretch;
             CardHead {
                 dense: root.dense;
                 range: root.range;
@@ -3697,15 +3718,19 @@ component NetworkCard inherits Rectangle {
                 height: 6px;
             }
 
-            Rectangle {
-                height: chart.height;
+            chart-box := Rectangle {
+                preferred-height: root.chart-h;
+                min-height: root.chart-h;
+                max-height: 2 * root.chart-h;
+                vertical-stretch: 1;
                 chart := HistoryChart {
                     x: 0;
                     y: 0;
                     width: parent.width;
                     strip: root.dense;
                     plot-w: root.plot-w;
-                    plot-h: root.plot-h;
+                    plot-h: chart-box.height - (root.chart-h - root.plot-h);
+                    view-h: root.plot-h;
                     line: root.d.line;
                     fill: root.d.fill;
                     empty: root.d.empty;
@@ -3723,7 +3748,7 @@ component NetworkCard inherits Rectangle {
                     x: 0.25px;
                     y: 0.25px;
                     width: root.plot-w - 0.5px;
-                    height: root.plot-h - 0.5px;
+                    height: chart.plot-h - 0.5px;
                     viewbox-x: 0;
                     viewbox-y: 0;
                     viewbox-width: root.plot-w / 1px;
@@ -3908,6 +3933,16 @@ export component PanelWindow inherits Window {
     callback low-mem-toggled(bool);
     callback low-mem-level-picked(int);
     in property <string> version: "";
+    // The updater (src/app/update_ui.rs): 0 nothing to show, 1 a newer
+    // version, 2 downloading or installing, 3 failed.
+    in property <int> update-state: 0;
+    in property <string> update-title;
+    in property <string> update-note;
+    in property <string> update-button;
+    in property <string> update-short;
+    callback update-clicked;
+    // The compact Settings line's link: Install, or Try again.
+    property <bool> update-link: root.update-state == 1 || root.update-state == 3;
     callback close-clicked;
     callback sort-picked(int);
     callback keep-toggled(bool);
@@ -4052,6 +4087,10 @@ export component PanelWindow inherits Window {
     property <length> low-list: root.low-room - root.low-full - root.head-gap - 34px;
     property <int> low-rows: root.low-list < root.low-row ? 0 : floor(root.low-list / root.low-row);
     property <length> low-target: root.low-full <= 0.5px ? 0px : (root.low-rows == 0 ? root.low-room : max(root.low-full, root.low-room - root.head-gap - 34px - min(root.low-rows * root.low-row, list.preferred-height)));
+    // Room given to the low card beyond its own height (the leftover that
+    // keeps the list on whole rows): each low card takes it as `extra-h` and
+    // grows its chart into it, so it never shows as a blank band.
+    property <length> low-extra: root.low-full <= 0.5px ? 0px : max(0px, root.low-target - root.low-full);
     // The card as drawn (without its joiner): grows up from its tile.
     property <length> low-h: root.low-target;
     animate low-h {
@@ -4128,11 +4167,21 @@ export component PanelWindow inherits Window {
         y: 9px;
         size: root.ib;
         source: @image-url("settings.svg");
-        label: "Settings";
+        label: root.update-state == 1 ? "Settings, an update is available" : "Settings";
         on: !root.settings-open;
         clicked => {
             root.settings-shown();
         }
+    }
+
+    // A newer version: a dot on the gear, whose Settings screen installs it.
+    if root.update-state == 1 && !root.settings-open: Rectangle {
+        x: root.close-x - 2px - 9px;
+        y: 9px + 5px;
+        width: 7px;
+        height: 7px;
+        border-radius: 3.5px;
+        background: Theme.c-cpu;
     }
 
     IconBtn {
@@ -4630,7 +4679,7 @@ export component PanelWindow inherits Window {
             fade-radius: low.radius;
             // Room under the card's end, only while More is open, so More's
             // reveal can stop on a whole row (see `low-stop`).
-            content-h: root.low-full + (root.card-more ? max(0px, root.low-stop + root.low-target - root.low-full) : 0px);
+            content-h: max(root.low-full + root.low-extra, root.card-more ? root.low-stop + root.low-target : 0px);
 
             // Graphics card (3).
             gpu := GraphicsCard {
@@ -4638,6 +4687,7 @@ export component PanelWindow inherits Window {
                 width: parent.width;
                 visible: root.shown-card == 3;
                 dense: root.compact;
+                extra-h: root.low-extra;
                 d: root.gpu-card;
                 lines: root.gpu-lines;
                 legend: root.gpu-legend;
@@ -4661,8 +4711,8 @@ export component PanelWindow inherits Window {
                 y: 0;
                 width: parent.width;
                 visible: root.shown-card == 5;
-                join: 0px;
                 dense: root.compact;
+                extra-h: root.low-extra;
                 d: root.net-card;
                 adapters: root.net-adapters;
                 range: root.card-range;
@@ -5211,6 +5261,22 @@ export component PanelWindow inherits Window {
                     }
                 }
 
+                // A newer version: install it, how it goes, or why it failed.
+                if root.update-state > 0: SRow {
+                    name: root.update-title;
+                    note: root.update-note;
+                    warn: root.update-state == 3;
+                    icon: @image-url("download.svg");
+                    ctl-w: 96px;
+                    if root.update-state != 2: PButton {
+                        text: root.update-button;
+                        primary: root.update-state == 1;
+                        clicked => {
+                            root.update-clicked();
+                        }
+                    }
+                }
+
                 // About: the version, and Slint's own attribution widget (its
                 // Royalty-free license asks for it on an About screen), scaled down.
                 Rectangle {
@@ -5668,17 +5734,61 @@ export component PanelWindow inherits Window {
             colorize: Theme.ink;
         }
 
+        // A newer version takes the line: what it is or how it goes, and a
+        // link that installs it (or tries again).
         Text {
             x: 36px;
             y: root.height - 28px;
-            width: root.width - 36px - 14px - 70px;
+            width: root.width - 36px - 14px - 70px - (root.update-link ? link-t.preferred-width + 10px : 0px);
             height: 27px;
-            text: "Pulse " + root.version + " · Licenses are in the install folder.";
+            text: root.update-state > 0 ? root.update-short : "Pulse " + root.version + " · Licenses are in the install folder.";
             font-family: "Inter";
             font-size: 11.5px;
-            color: Theme.mute;
+            color: root.update-state == 3 ? Theme.warn : Theme.mute;
             vertical-alignment: center;
             overflow: elide;
+        }
+
+        Rectangle {
+            visible: root.update-link;
+            x: root.width - 14px - 70px - self.width;
+            y: root.height - 28px;
+            width: root.update-link ? link-t.preferred-width + 6px : 0px;
+            height: 27px;
+            accessible-role: button;
+            accessible-label: link-t.text;
+            accessible-action-default => {
+                root.update-clicked();
+            }
+            link-t := Text {
+                text: root.update-button;
+                font-family: "Inter";
+                font-size: 11.5px;
+                font-weight: 600;
+                color: link-ta.has-hover ? Theme.ink : Theme.c-cpu;
+                vertical-alignment: center;
+            }
+
+            link-fs := FocusScope {
+                key-pressed(e) => {
+                    if (e.text == " " || e.text == "\n") {
+                        root.update-clicked();
+                        return accept;
+                    }
+                    return reject;
+                }
+            }
+
+            link-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.update-clicked();
+                }
+            }
+
+            Ring {
+                active: link-fs.has-focus;
+            }
         }
 
         Rectangle {

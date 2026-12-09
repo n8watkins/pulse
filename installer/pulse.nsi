@@ -9,6 +9,17 @@
 ;   EXE_SRC        the built pulse-native.exe
 ;   OUT_FILE       path of the installer to write
 ;   REPO_ROOT      the repository root (notices and font licences are read from there)
+;
+; Command line (the first four are what Pulse's updater passes, as Tauri's NSIS template reads them;
+; see apps/native/src/update.rs):
+;   /P        passive: a progress bar, no questions, no finish page
+;   /S        silent: no window at all (NSIS's own flag)
+;   /UPDATE   an update: Pulse starts again only when /R asks for it
+;   /R        start Pulse again when done (with /P or /S), with the arguments after /ARGS
+;   /ARGS x   the arguments for that start: everything after it on the command line
+;   /NORUN    a silent or passive install that is not an update does not start Pulse at the end
+; A passive or silent install that fails never waits for a click: it leaves with exit code 2 (and,
+; with /R, starts the Pulse that was there again). Every run appends to "%TEMP%\<product> setup.log".
 
 !ifndef PRODUCT_NAME
   !define PRODUCT_NAME "Pulse"
@@ -63,6 +74,9 @@ VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 ${PUBLISHER}"
 !include "FileFunc.nsh"
 !include "LogicLib.nsh"
 
+Var PassiveMode
+Var UpdateMode
+
 !define MUI_ICON "${ICON_FILE}"
 !define MUI_UNICON "${ICON_FILE}"
 !define MUI_ABORTWARNING
@@ -71,6 +85,7 @@ VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 ${PUBLISHER}"
 !define MUI_FINISHPAGE_RUN_FUNCTION LaunchApp
 
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
@@ -98,38 +113,203 @@ VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 ${PUBLISHER}"
   FileWrite $0 `}$\r$\n`
   FileWrite $0 `$$mine = @(Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -and ($$_.ExecutablePath -ieq $$exe) })$\r$\n`
   FileWrite $0 `foreach ($$m in $$mine) { Stop-Process -Id $$m.ProcessId -Force -ErrorAction SilentlyContinue; Wait-Process -Id $$m.ProcessId -Timeout 5 -ErrorAction SilentlyContinue }$\r$\n`
+  ; Exit code 1 when a process from that folder still runs, so the install never goes on over it.
+  FileWrite $0 `$$left = @(Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -and ($$_.ExecutablePath -ieq $$exe) })$\r$\n`
+  FileWrite $0 `if ($$left.Count -gt 0) { exit 1 }$\r$\n`
+  FileWrite $0 `exit 0$\r$\n`
   FileClose $0
   nsExec::Exec `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\close.ps1" -Dir "$INSTDIR"`
   Pop $0
+!macroend
+
+; Appends a line to "%TEMP%\<product> setup.log" (and the details list), so a silent run can be
+; looked into afterwards.
+Function SetupLog
+  Exch $0
+  Push $1
+  DetailPrint "$0"
+  ClearErrors
+  FileOpen $1 "$TEMP\${PRODUCT_NAME} setup.log" a
+  ${IfNot} ${Errors}
+    FileSeek $1 0 END
+    FileWrite $1 "$0$\r$\n"
+    FileClose $1
+  ${EndIf}
+  Pop $1
+  Pop $0
+FunctionEnd
+
+; Abort ends the install, but a passive install then stays on its "failed" page until someone
+; clicks Close, and nobody does in an update. So passive and silent runs leave at once with exit
+; code 2, and start the Pulse that was there again first when /R asked for it.
+!macro FailInstall message
+  Push "Not installed: ${message}"
+  Call SetupLog
+  ${If} $PassiveMode = 1
+  ${OrIf} ${Silent}
+    Call RestartApp
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
+  Abort "${message}"
 !macroend
 
 Function LaunchApp
   Exec '"$INSTDIR\${EXE_NAME}"'
 FunctionEnd
 
-Function .onInstSuccess
-  ; Silent installs start the app too, unless /NORUN is given.
-  ${If} ${Silent}
-    ${GetParameters} $0
-    ${GetOptions} $0 "/NORUN" $1
-    ${If} ${Errors}
-      Call LaunchApp
+; Sets $R0 to everything after "/ARGS " on the command line (the updater appends Pulse's own
+; arguments there, quoted as needed), or to "" when there is none. Uses $R1 to $R3.
+Function GetArgsTail
+  StrCpy $R0 ""
+  StrCpy $R1 0
+  StrLen $R2 $CMDLINE
+  ${While} $R1 < $R2
+    StrCpy $R3 $CMDLINE 6 $R1
+    ${If} $R3 == "/ARGS "
+      IntOp $R1 $R1 + 6
+      StrCpy $R0 $CMDLINE "" $R1
+      ${Break}
     ${EndIf}
+    IntOp $R1 $R1 + 1
+  ${EndWhile}
+FunctionEnd
+
+; A passive or silent install starts Pulse at the end (the interactive one has a finish page):
+; with /R, with the /ARGS arguments; otherwise, unless it is an update or /NORUN is given, with
+; none. Exec runs it with the installer's rights, which are the user's (RequestExecutionLevel user).
+Function RestartApp
+  ${If} $PassiveMode = 1
+  ${OrIf} ${Silent}
+    ${IfNot} ${FileExists} "$INSTDIR\${EXE_NAME}"
+      Return
+    ${EndIf}
+    ClearErrors
+    ${GetOptions} $CMDLINE "/R" $R0
+    ${IfNot} ${Errors}
+      Call GetArgsTail
+      Push "Starting ${PRODUCT_NAME} again: $\"$INSTDIR\${EXE_NAME}$\" $R0"
+      Call SetupLog
+      Exec '"$INSTDIR\${EXE_NAME}" $R0'
+      Return
+    ${EndIf}
+    ${If} $UpdateMode <> 1
+      ClearErrors
+      ${GetOptions} $CMDLINE "/NORUN" $R0
+      ${If} ${Errors}
+        Call LaunchApp
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+Function .onInit
+  StrCpy $PassiveMode 0
+  StrCpy $UpdateMode 0
+  ClearErrors
+  ${GetOptions} $CMDLINE "/P" $0
+  ${IfNot} ${Errors}
+    StrCpy $PassiveMode 1
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $CMDLINE "/UPDATE" $0
+  ${IfNot} ${Errors}
+    StrCpy $UpdateMode 1
+  ${EndIf}
+FunctionEnd
+
+Function SkipIfPassive
+  ${IfThen} $PassiveMode = 1 ${|} Abort ${|}
+FunctionEnd
+
+Function .onInstSuccess
+  Call RestartApp
+FunctionEnd
+
+; A failed install (for one that did not leave through FailInstall) must not leave an update
+; without its tray: the Pulse that was there starts again, as /R asked, and a passive run leaves
+; with exit code 2 instead of waiting on its "failed" page.
+Function .onInstFailed
+  Call RestartApp
+  ${If} $PassiveMode = 1
+    SetErrorLevel 2
+    Quit
   ${EndIf}
 FunctionEnd
 
 Section "Install" SEC_MAIN
   SetShellVarContext current
+  Push "${PRODUCT_NAME} ${VERSION} setup ($CMDLINE) into $INSTDIR"
+  Call SetupLog
+
+  ; An install that died between its two renames (below) leaves no exe but an .exe.old: put it
+  ; back first, so the Pulse that was there is never lost.
+  ${IfNot} ${FileExists} "$INSTDIR\${EXE_NAME}"
+  ${AndIf} ${FileExists} "$INSTDIR\${EXE_NAME}.old"
+    Rename "$INSTDIR\${EXE_NAME}.old" "$INSTDIR\${EXE_NAME}"
+  ${EndIf}
+
   !insertmacro WriteCloseScript
+  ${If} $0 != 0
+    ; Never go on: the exe is replaced by renaming, which works while it runs, so the install
+    ; would "succeed" and leave the old version running.
+    !insertmacro FailInstall "${PRODUCT_NAME} is running from $INSTDIR and could not be closed (close script: $0)."
+  ${EndIf}
 
   SetOutPath "$INSTDIR"
-  File "/oname=${EXE_NAME}" "${EXE_SRC}"
+  ; The uninstaller first: if it cannot be written (the error flag, no dialog), the install stops
+  ; before the exe is touched.
+  ClearErrors
+  WriteUninstaller "$INSTDIR\Uninstall.exe"
+  ${If} ${Errors}
+    !insertmacro FailInstall "could not write Uninstall.exe."
+  ${EndIf}
+
+  ; Writing over a locked exe with File would raise NSIS's Abort/Retry/Ignore box, which waits
+  ; for a click that never comes in a passive or silent install. So the exe is replaced by
+  ; renaming, in an order that never leaves the folder without an exe:
+  ;   1. leftovers of an earlier install go (.exe.old, .exe.new);
+  ;   2. the new exe is written as .exe.new (after a probe that the file can be opened);
+  ;   3. the old exe is renamed to .exe.old (if that fails, the old exe is untouched);
+  ;   4. .exe.new is renamed to the exe (if that fails, .exe.old goes back);
+  ;   5. .exe.old is deleted at the end (a failure is harmless: the next install removes it).
+  Delete "$INSTDIR\${EXE_NAME}.old"
+  Delete "$INSTDIR\${EXE_NAME}.new"
+  ClearErrors
+  FileOpen $1 "$INSTDIR\${EXE_NAME}.new" w
+  ${If} ${Errors}
+    !insertmacro FailInstall "could not write ${EXE_NAME}.new."
+  ${EndIf}
+  FileClose $1
+  File "/oname=${EXE_NAME}.new" "${EXE_SRC}"
+  ${If} ${FileExists} "$INSTDIR\${EXE_NAME}"
+    ClearErrors
+    Rename "$INSTDIR\${EXE_NAME}" "$INSTDIR\${EXE_NAME}.old"
+    ${If} ${Errors}
+      Delete "$INSTDIR\${EXE_NAME}.new"
+      !insertmacro FailInstall "could not replace ${EXE_NAME} (is it still running?)."
+    ${EndIf}
+  ${EndIf}
+  ClearErrors
+  Rename "$INSTDIR\${EXE_NAME}.new" "$INSTDIR\${EXE_NAME}"
+  ${If} ${Errors}
+    Rename "$INSTDIR\${EXE_NAME}.old" "$INSTDIR\${EXE_NAME}"
+    Delete "$INSTDIR\${EXE_NAME}.new"
+    !insertmacro FailInstall "could not put ${EXE_NAME} in place."
+  ${EndIf}
+
+  ; Text files: one held open by another program is left as it was, never a dialog.
+  SetOverwrite try
   File "${REPO_ROOT}\THIRD-PARTY-NOTICES.md"
   File "${REPO_ROOT}\apps\native\fonts\OFL-Inter.txt"
   File "${REPO_ROOT}\apps\native\fonts\OFL-SpaceGrotesk.txt"
-  WriteUninstaller "$INSTDIR\Uninstall.exe"
+  SetOverwrite on
 
-  CreateShortcut "$SMPROGRAMS\${PRODUCT_NAME}.lnk" "$INSTDIR\${EXE_NAME}" "" "$INSTDIR\${EXE_NAME}" 0
+  ; An update keeps the Start menu as it is, so a shortcut the user removed stays removed.
+  ${If} $UpdateMode <> 1
+  ${OrIf} ${FileExists} "$SMPROGRAMS\${PRODUCT_NAME}.lnk"
+    CreateShortcut "$SMPROGRAMS\${PRODUCT_NAME}.lnk" "$INSTDIR\${EXE_NAME}" "" "$INSTDIR\${EXE_NAME}" 0
+  ${EndIf}
 
   SectionGetSize ${SEC_MAIN} $0
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "${PRODUCT_NAME}"
@@ -142,6 +322,14 @@ Section "Install" SEC_MAIN
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "EstimatedSize" $0
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
+
+  ; The old exe set aside above is no longer needed (a failure to delete it is harmless).
+  Delete "$INSTDIR\${EXE_NAME}.old"
+  Push "Installed ${PRODUCT_NAME} ${VERSION}"
+  Call SetupLog
+  ${If} $PassiveMode = 1
+    SetAutoClose true
+  ${EndIf}
 SectionEnd
 
 Section "Uninstall"
@@ -149,6 +337,8 @@ Section "Uninstall"
   !insertmacro WriteCloseScript
 
   Delete "$INSTDIR\${EXE_NAME}"
+  Delete "$INSTDIR\${EXE_NAME}.old"
+  Delete "$INSTDIR\${EXE_NAME}.new"
   Delete "$INSTDIR\THIRD-PARTY-NOTICES.md"
   Delete "$INSTDIR\OFL-Inter.txt"
   Delete "$INSTDIR\OFL-SpaceGrotesk.txt"
