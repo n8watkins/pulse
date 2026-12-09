@@ -361,6 +361,13 @@ component Scroll inherits Rectangle {
     in property <bool> show-thumb: true;
     // How far the content is scrolled down (0 at the top).
     out property <length> offset: -fl.content-y;
+    // An area made with `stick-end` already set (the Settings sheet, made
+    // when it opens) has no change to react to: start at the end.
+    init => {
+        if (root.stick-end) {
+            root.scroll-to-end();
+        }
+    }
     changed stick-end => {
         if (root.stick-end) {
             root.scroll-to-end();
@@ -3021,8 +3028,8 @@ component GraphicsCard inherits Rectangle {
     callback link-clicked;
     callback link2-clicked;
     // Room the panel gives beyond the card's own height (`low-extra`): the
-    // chart grows into all of it (no cap: a capped chart left a blank band
-    // under the last row when the card takes the whole room).
+    // chart grows into all of it (a capped chart left a blank band under the
+    // last row when the card takes the whole room).
     in property <length> extra-h: 0px;
     // The card's own height, without `extra-h`.
     out property <length> full-h: body.preferred-height;
@@ -3068,6 +3075,10 @@ component GraphicsCard inherits Rectangle {
             chart-box := Rectangle {
                 preferred-height: root.chart-h;
                 min-height: root.chart-h;
+                // Any room, said outright: without it the box takes its
+                // chart's own height as its largest. A constant, since a
+                // bound from `extra-h` would loop through `full-h`.
+                max-height: 10000px;
                 vertical-stretch: 1;
                 chart := HistoryChart {
                     x: 0;
@@ -3406,8 +3417,8 @@ component DrivesCard inherits Rectangle {
     // row has no joiner of its own (the panel draws it under the card). The
     // row above More is the last line of the list.
     // Room the panel gives beyond the card's own height (`low-extra`): the
-    // chart grows into all of it (no cap: a capped chart left a blank band
-    // under the last row when the card takes the whole room).
+    // chart grows into all of it (a capped chart left a blank band under the
+    // last row when the card takes the whole room).
     in property <length> extra-h: 0px;
     // The card's own height, without `extra-h`.
     out property <length> full-h: body.preferred-height;
@@ -3495,6 +3506,10 @@ component DrivesCard inherits Rectangle {
             chart-box := Rectangle {
                 preferred-height: root.chart-h;
                 min-height: root.chart-h;
+                // Any room, said outright: without it the box takes its
+                // chart's own height as its largest. A constant, since a
+                // bound from `extra-h` would loop through `full-h`.
+                max-height: 10000px;
                 vertical-stretch: 1;
                 chart := HistoryChart {
                     x: 0;
@@ -4075,8 +4090,8 @@ component NetworkCard inherits Rectangle {
     callback range-picked(int);
     callback link-clicked;
     // Room the panel gives beyond the card's own height (`low-extra`): the
-    // chart grows into all of it (no cap: a capped chart left a blank band
-    // under the last row when the card takes the whole room).
+    // chart grows into all of it (a capped chart left a blank band under the
+    // last row when the card takes the whole room).
     in property <length> extra-h: 0px;
     // The card's own height, without `extra-h`. No More row: `more-top` and
     // `prev-top` are that height, so More's reveal is never asked of it.
@@ -4119,6 +4134,10 @@ component NetworkCard inherits Rectangle {
             chart-box := Rectangle {
                 preferred-height: root.chart-h;
                 min-height: root.chart-h;
+                // Any room, said outright: without it the box takes its
+                // chart's own height as its largest. A constant, since a
+                // bound from `extra-h` would loop through `full-h`.
+                max-height: 10000px;
                 vertical-stretch: 1;
                 chart := HistoryChart {
                     x: 0;
@@ -5309,6 +5328,8 @@ export component PanelWindow inherits Window {
 
         sc := Scroll {
             stick-end: root.scroll-end;
+            // A row cut by an edge fades out, never reads as a half row.
+            fade-edges: true;
             x: 17px;
             y: 54px;
             width: root.width - 34px;
@@ -5910,6 +5931,8 @@ export component PanelWindow inherits Window {
 
         csc := Scroll {
             stick-end: root.scroll-end;
+            // A row cut by an edge fades out, never reads as a half row.
+            fade-edges: true;
             x: 14px;
             y: 43px;
             width: root.width - 28px;
