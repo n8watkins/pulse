@@ -1,0 +1,14 @@
+[
+  { "name": "expanded-light", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "light", "PULSE_VIEW": "expanded" } },
+  { "name": "compact-light", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "light", "PULSE_VIEW": "compact" } },
+  { "name": "memory-expanded-light", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "light", "PULSE_VIEW": "expanded", "PULSE_OPEN": "memory" } },
+  { "name": "memory-expanded-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "expanded", "PULSE_OPEN": "memory" } },
+  { "name": "memory-compact-light", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "light", "PULSE_VIEW": "compact", "PULSE_OPEN": "memory" } },
+  { "name": "memory-compact-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "compact", "PULSE_OPEN": "memory" } },
+  { "name": "memory-more-expanded-light", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "light", "PULSE_VIEW": "expanded", "PULSE_OPEN": "memory-more" } },
+  { "name": "memory-more-compact-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "compact", "PULSE_OPEN": "memory-more" } },
+  { "name": "memory-24h-expanded-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "expanded", "PULSE_OPEN": "memory", "PULSE_RANGE": "24h" } },
+  { "name": "memory-3m-compact-light", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "light", "PULSE_VIEW": "compact", "PULSE_OPEN": "memory", "PULSE_RANGE": "3m" } },
+  { "name": "memory-real-expanded-light", "env": { "PULSE_THEME": "light", "PULSE_VIEW": "expanded", "PULSE_OPEN": "memory" } },
+  { "name": "memory-real-compact-dark", "env": { "PULSE_THEME": "dark", "PULSE_VIEW": "compact", "PULSE_OPEN": "memory-more" } }
+]

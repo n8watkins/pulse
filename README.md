@@ -41,7 +41,8 @@ Earlier notes and the 0.2.0 release said "about 1 MB hidden": that figure came f
 
 The webview shell is parked, not deleted: branch `spike/webview`, tag `parked/webview`.
 
-Two views: the expanded one (380 x 580, the "B Tighter" layout) and a compact one (380 wide, about 287 tall: Processor and Memory as mini tiles, three one-line apps, a collapsible Linux row with its program and agent counts, one footer row of figures).
+Two views: the expanded one (380 x 620, the "B Tighter" layout with room for a detail card) and a compact one (380 wide, about 345 tall: Processor and Memory as mini tiles, five one-line apps, a collapsible Linux row with its program and agent counts, one footer row of figures).
+The compact panel keeps room under its tiles for the tallest detail card and fills that room with app rows while no card is open.
 The Settings sheet has a one-line-per-setting form in the compact view and never changes the panel's height.
 
 Built: tray icon with live bars and a tooltip, open and close by click or a global shortcut, Processor and Memory tiles with sparklines, Top apps with real icons sorted by memory or processor, the WSL breakdown with coding agents marked, Graphics, Drive, Network and Battery tiles, Settings, a low memory alert (a notification, on at 90 percent by default), start with Windows, a light, dark or system appearance, and a per-user installer (`scripts/build-installer.ps1`).
@@ -67,6 +68,44 @@ Rules (the logic is `apps/native/src/alert.rs`, tested with an injected clock):
 The notification is the tray icon's own (`Shell_NotifyIconW`, shown by Windows 10 and 11 as a toast, silenced by Do Not Disturb), so it carries Pulse's name and icon and needs nothing from the installer.
 The alert runs on the reader that already refreshes while the panel is hidden; the per-process scan for the top app happens once, when a notification is due.
 The Windows call lives in `apps/native/src/notice.rs`, so another platform can supply its own.
+
+## Detail cards
+
+Tapping a tile opens its detail card under it: a chart over 3 minutes, 1 hour or 24 hours, rows of figures, a More row for the rest, and a link into Windows at the top right.
+The tile takes the open look (`Theme.sel`) and a joiner ties it to the card; tapping it again, Esc or hiding the panel closes the card.
+Every card opens on 1 hour with More closed, and opens whole with no scrollbar in both panels at their full height.
+The open card, the "Top apps" heading and the list scroll as one area under the Processor and Memory tiles, which stay in place; the thumb sits in the side margin.
+Built so far: Memory.
+
+The Memory card shows memory in use over the range (scaled to the RAM, with the low memory alert's level as a dashed line when the alert is on), a bar of in use, cache and free with their figures, the commit charge against its limit and what the compression store holds, the program whose memory grew the most in the last hour, and under More the top apps by memory and the process and thread counts.
+Its link, "Open Task Manager", starts Task Manager through the shell (Windows cannot open it on a chosen page; its own shortcut is Ctrl+Shift+Esc).
+Every figure is one Windows gives without administrator rights:
+
+- In use and available: `GlobalMemoryStatusEx`; the commit charge and limit come from the same call (its page file fields).
+- Free: the `\Memory\Free & Zero Page List Bytes` counter; cache is available minus free (the standby list).
+  Without the counter, the bar shows in use only and the legend says "Available".
+- Compressed: the private working set of the Memory Compression process, from the same process scan as the app list.
+- Processes and threads: `GetPerformanceInfo`.
+- "Grew most": a scan of every process's private working set once a minute (one `NtQuerySystemInformation` call, no paths, icons or Linux query), kept for an hour; the program with the biggest climb from its lowest point, when it is at least 100 MB.
+  Before Pulse has run a few minutes, or when nothing grew that much, the line says so.
+
+The free counter, the counts and the compressed figure are read only while the panel is open.
+
+### History
+
+The charts come from `apps/native/src/history.rs`, fed by the reader thread on every reading, hidden or not, and kept for as long as Pulse runs (not saved; before a range is full, the chart says how long ago Pulse started).
+Each reading goes into three rings of time buckets at once: 2 s buckets for 3 minutes (90), 30 s for an hour (120) and 10 minutes for 24 hours (144).
+A bucket holds the mean and the peak of the readings in it, 16 bytes, so a series is a fixed 5.7 KB however long Pulse runs.
+The store (memory and processor series and an hour of program scans) is at most 40 KB; a unit test proves it after two simulated days with programs coming and going.
+A push is a few additions; the chart paths are only built while a card is open.
+
+### Adding a card
+
+1. The figures: add what the reader must give to `Snapshot` in `crates/pulse-readings` (`None` when Windows does not give it; read panel-only figures only `with_apps`), and a `Series` per charted reading to `history::Store` (pushed in `Store::push`).
+2. The model: a function in `apps/native/src/detail.rs` like `memory`, returning plain strings and the chart from `detail::chart`, with unit tests; add the card to `Card`, and its closed compact height to `dense_height` (the compact panel keeps room for the tallest).
+3. The view: a component in `ui/panel.slint` like `MemoryCard`, built from `CardFrame`, `CardHead`, `HistoryChart`, `LegendItem`, `GrowLine`, `MoreRow`, `CardTable` and `CardCaption`; its data struct; an instance in the panel's scrolling area next to `mem`, with its `join-x` and `join-w` under its tile; and `card-target` taking its height.
+4. The tile: `tappable`, `open` and `clicked => { root.card-toggled(N) }`; in `app.rs`, `card_view` and `card_link` handle the new `Card`.
+5. Pictures: add cases to `scripts/shots-cards.json` and a `PULSE_OPEN` word in `logic::parse_open`.
 
 ## Drives
 
@@ -267,7 +306,9 @@ Environment hooks, for tests and screenshots:
   It works with `PULSE_SAMPLE=1`, with the real reader, and with `PULSE_STRESS=1`, whose cards carry the widest figures (100% on compute, a very long name, "95.9 of 96 GB"); without it the sample and the stress data have one card.
 - `PULSE_BATTERY=<percent>,<plugged 0|1>` replaces the battery reading (for example `12,0` or `80,1`), to see the Battery tile on a desktop PC.
 - `PULSE_WORK_H=<logical px>` pretends the work area is that tall, to check the panel on a short display.
-- `PULSE_OPEN=settings|settings-end|drives|cards` starts with the Settings screen, Settings scrolled to its end, the list of drives or the list of cards open (for screenshots; the lists need more than one drive or card, see `PULSE_DRIVES` and `PULSE_GPUS`, and the expanded view).
+- `PULSE_OPEN=settings|settings-end|drives|cards|memory|memory-more` starts with the Settings screen, Settings scrolled to its end, the list of drives or the list of cards open (for screenshots; the lists need more than one drive or card, see `PULSE_DRIVES` and `PULSE_GPUS`, and the expanded view), or the Memory card open with More closed or open.
+- `PULSE_RANGE=3m|1h|24h` is the range a detail card opens on (1 hour otherwise).
+  With `PULSE_SAMPLE=1` the history starts with a made-up day, the same on every run, so every range is drawn whole.
 - `PULSE_HIDE=graphics,drive,network,battery` (or `all`) starts with those tiles hidden, whatever `settings.json` says; it only hides.
 - `PULSE_DEMO_SHORTCUT=recording|keys|taken|failed|invalid` (with `PULSE_OPEN=settings`) shows one state of the shortcut field without any key press: `recording` (waiting for keys), `keys` (Alt and Shift held, with the "hold two" warning), `taken` (another app has it), `failed`, `invalid`.
   It registers nothing.
@@ -295,6 +336,8 @@ Its hidden figures (`hidden`, `hiddenNoTrim` in `report.json`) use the real read
 Lint and tests:
 
 - CI (`.github/workflows/ci.yml`, GitHub-hosted runners only) runs fmt, clippy with `-D warnings`, the tests and a release build on Windows, the pure-logic tests on Linux and `scripts/check-dashes.sh` (no em dash in tracked text files).
+- A pull request that changes the native app also gets `.github/workflows/pictures.yml` on a GitHub-hosted Windows runner: the pictures in `scripts/shots-cards.json` (both panels, both themes, the detail cards) taken with `scripts/shots.ps1`, and `scripts/measure.ps1` for the branch and for its base (`-Open memory`, so the shown runs have the Memory card open), side by side in the log.
+  The pictures and both reports are the run's artifact `pulse-pictures-and-memory`.
 - Tests that need this particular PC (WSL running with a "Claude Code" process, `explorer.exe` icons from the shell icon cache, the live comparison with the PDH counters) do nothing unless `PULSE_LIVE_TESTS=1`.
   Run them locally on Windows with `PULSE_LIVE_TESTS=1 cargo test -p pulse-readings -- --nocapture`.
   `compare_with_pdh_counter` samples the reader and the `Process(*)` counter over the same window (`PULSE_COMPARE_SECS`, default 10) and prints both.

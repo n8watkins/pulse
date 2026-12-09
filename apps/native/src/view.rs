@@ -1,6 +1,7 @@
 //! Turns readings into the strings, colors and sparkline paths the panel shows.
 //! No toolkit types here, so it is plain code and unit tested on any machine.
 
+use crate::detail;
 use crate::marks::{self, Mark};
 use crate::sessions::{self, Line};
 use pulse_platform::{GroupsOpen, PanelView, Sort, TilesShown};
@@ -21,10 +22,11 @@ pub const APPS_STALE: Duration = Duration::from_secs(10);
 const FIG_W: f32 = 149.0;
 const FIG_H: f32 = 34.0;
 
-/// Logical height of the expanded view when everything fits (380 x 580, the
-/// "B Tighter" layout), and the vertical pitch of one two-line "Top apps" row.
+/// Logical height of the expanded view when everything fits (380 x 620: the
+/// "B Tighter" layout made 40 px taller so a detail card opens whole under
+/// its tile), and the vertical pitch of one two-line "Top apps" row.
 /// The sizes here and in `ui/panel.slint` (`Metrics`) are the same numbers.
-pub const EXPANDED_H: f32 = 580.0;
+pub const EXPANDED_H: f32 = 620.0;
 const ROW_PITCH: f32 = 53.0;
 /// The expanded list's top edge, the tiles row (83), the battery strip (50),
 /// the gap between the list, the tiles and the strip (9), the gap under the
@@ -103,15 +105,20 @@ impl Bottom {
         usize::from(self.row()) + usize::from(self.bat)
     }
 
-    /// Whole list rows that fit above the bottom block at the full height.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    fn rows_full(self) -> usize {
-        let below = if self.block_h() > 0.0 {
+    /// What the expanded view has under its list: the bottom block and its
+    /// gaps, or the footer.
+    fn below_list(self) -> f32 {
+        if self.block_h() > 0.0 {
             BLOCK_BOTTOM + self.block_h() + BLOCK_GAP
         } else {
             FOOT_H + LIST_TO_FOOT
-        };
-        let list = EXPANDED_H - LIST_Y - below;
+        }
+    }
+
+    /// Whole list rows that fit above the bottom block at the full height.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn rows_full(self) -> usize {
+        let list = EXPANDED_H - LIST_Y - self.below_list();
         (list / ROW_PITCH).floor() as usize
     }
 }
@@ -127,8 +134,26 @@ const COMPACT_FOOT_2: f32 = 51.0;
 const COMPACT_BORDER: f32 = 1.0;
 /// The compact panel never grows beyond this, then the list scrolls.
 pub const COMPACT_MAX_H: f32 = 620.0;
-/// The compact view lists this many apps before the Linux row.
+/// The compact view lists at least this many apps before the Linux row.
 pub const COMPACT_APPS: usize = 3;
+/// The bottom of the compact view's Processor and Memory tiles (header 43,
+/// tiles 49), where an open card hangs, and the room kept under the
+/// tallest card.
+const COMPACT_TILES_BOTTOM: f32 = 92.0;
+const CARD_MARGIN: f32 = 12.0;
+
+/// How far down the compact panel keeps room, so that any card opens whole
+/// under its tile with no scrollbar: the tiles' bottom, the tallest card
+/// (More closed) and a margin. Later cards join the `max`.
+fn compact_card_room() -> f32 {
+    COMPACT_TILES_BOTTOM + detail::dense_height(detail::Card::Memory) + CARD_MARGIN
+}
+
+/// The height the compact list fills with whole rows when nothing is open,
+/// so the room kept for the cards is not an empty band.
+pub fn compact_list_band() -> f32 {
+    compact_card_room() - COMPACT_ABOVE_LIST
+}
 
 /// Height of one list row in the given view.
 pub fn row_height(kind: RowKind, compact: bool) -> f32 {
@@ -172,7 +197,12 @@ pub fn compact_height(rows: &[AppView], bottom: Bottom, avail_h: f32) -> f32 {
     };
     let chrome = COMPACT_ABOVE_LIST + COMPACT_BELOW_LIST + foot + COMPACT_BORDER;
     let least = chrome + MIN_ROWS as f32 * row_height(RowKind::App, true);
-    (chrome + list).min(COMPACT_MAX_H).min(avail_h).max(least)
+    let cards = compact_card_room() + COMPACT_BELOW_LIST + foot + COMPACT_BORDER;
+    (chrome + list)
+        .max(cards)
+        .min(COMPACT_MAX_H)
+        .min(avail_h)
+        .max(least)
 }
 
 /// The height of the view itself (no Settings sheet).
@@ -183,20 +213,27 @@ pub fn view_height(view: PanelView, rows: &[AppView], bottom: Bottom, avail_h: f
     }
 }
 
-/// The most rows that fit in `avail_h` logical px, never fewer than
+/// The full height when it fits in `avail_h` logical px; else the tallest
+/// panel that ends with a whole list row and fits, never fewer than
 /// [`MIN_ROWS`]: header, tiles and footer always stay whole, the list gives
 /// up rows instead.
 pub fn fit(avail_h: f32, bottom: Bottom) -> Layout {
     let full = bottom.rows_full();
-    let at = |rows: usize| Layout {
-        rows,
-        shrink: ((full - rows) as f32 * ROW_PITCH).round(),
-    };
-    (MIN_ROWS..=full)
+    if EXPANDED_H <= avail_h {
+        return Layout {
+            rows: full,
+            shrink: 0.0,
+        };
+    }
+    let height = |rows: usize| LIST_Y + rows as f32 * ROW_PITCH + bottom.below_list();
+    let rows = (MIN_ROWS..=full)
         .rev()
-        .map(at)
-        .find(|l| l.height() <= avail_h)
-        .unwrap_or(at(MIN_ROWS))
+        .find(|&r| height(r) <= avail_h)
+        .unwrap_or(MIN_ROWS);
+    Layout {
+        rows,
+        shrink: (EXPANDED_H - height(rows)).round().max(0.0),
+    }
 }
 
 /// Recent percentages with the time they were read, for the two sparklines.
@@ -773,7 +810,7 @@ fn wsl_icon() -> String {
     format!(r"{root}\System32\wsl.exe")
 }
 
-fn app_view(a: &AppRow, sort: Sort, wsl: Option<&Wsl>, max: f64) -> AppView {
+pub fn app_view(a: &AppRow, sort: Sort, wsl: Option<&Wsl>, max: f64) -> AppView {
     let base = a.exe.strip_suffix(".exe").unwrap_or(&a.exe);
     let wsl_row = wsl.is_some() && is_wsl(a);
     #[allow(clippy::cast_precision_loss)]
@@ -1202,11 +1239,37 @@ pub fn expanded_rows(snap: &Snapshot, sort: Sort, is_open: &dyn Fn(&str) -> bool
     fold_groups(app_rows(snap, sort), is_open, false)
 }
 
-/// The compact view's rows: the three biggest apps for the sort, then one
+/// The compact view's rows, filled: [`compact_rows`] with as many more apps
+/// as it takes for the list to reach [`compact_list_band`] (whole rows, the
+/// last may end just past it), as long as there are apps left.
+pub fn compact_rows_filled(
+    snap: &Snapshot,
+    sort: Sort,
+    is_open: &dyn Fn(&str) -> bool,
+) -> Vec<AppView> {
+    let band = compact_list_band();
+    let mut n = COMPACT_APPS;
+    loop {
+        let rows = compact_rows(snap, sort, is_open, n);
+        let h: f32 = rows.iter().map(|r| row_height(r.kind, true)).sum();
+        let apps = rows.iter().filter(|r| r.kind == RowKind::App).count();
+        if h >= band || apps < n {
+            return rows;
+        }
+        n += 1;
+    }
+}
+
+/// The compact view's rows: the `apps` biggest apps for the sort, then one
 /// Linux row (always last, with its counts and a chevron) and, when the list
 /// is open, the Linux programs under it. Built from [`app_rows`], so the
 /// values, bars and the Linux rows are the same as in the expanded view.
-pub fn compact_rows(snap: &Snapshot, sort: Sort, is_open: &dyn Fn(&str) -> bool) -> Vec<AppView> {
+pub fn compact_rows(
+    snap: &Snapshot,
+    sort: Sort,
+    is_open: &dyn Fn(&str) -> bool,
+    apps_n: usize,
+) -> Vec<AppView> {
     let mut apps = Vec::new();
     let mut head = None;
     let mut subs = Vec::new();
@@ -1217,7 +1280,7 @@ pub fn compact_rows(snap: &Snapshot, sort: Sort, is_open: &dyn Fn(&str) -> bool)
             _ => apps.push(r),
         }
     }
-    apps.truncate(COMPACT_APPS.max(1));
+    apps.truncate(apps_n.max(1));
     if let Some(mut h) = head {
         if let Some(w) = &snap.wsl {
             h.summary = wsl_summary_compact(w);
@@ -1275,7 +1338,7 @@ pub fn build(
         mem_fill,
         apps: match mode.view {
             PanelView::Expanded => expanded_rows(snap, sort, &|id| mode.is_open(id)),
-            PanelView::Compact => compact_rows(snap, sort, &|id| mode.is_open(id)),
+            PanelView::Compact => compact_rows_filled(snap, sort, &|id| mode.is_open(id)),
         },
         tiles: tiles(extra, &mode.picks),
     }
@@ -2410,21 +2473,24 @@ mod tests {
     #[test]
     fn a_tall_work_area_shows_everything() {
         let l = fit(1000.0, Bottom::all(false));
-        assert_eq!((l.rows, l.shrink, l.height()), (4, 0.0, 580.0));
-        assert_eq!(fit(580.0, Bottom::all(false)).rows, 4);
+        assert_eq!((l.rows, l.shrink, l.height()), (4, 0.0, 620.0));
+        assert_eq!(fit(620.0, Bottom::all(false)).rows, 4);
         assert_eq!(fit(1000.0, Bottom::all(true)).rows, 3);
-        assert_eq!(fit(580.0, Bottom::all(true)).height(), 580.0);
+        assert_eq!(fit(620.0, Bottom::all(true)).height(), 620.0);
     }
 
     #[test]
     fn a_short_work_area_gives_up_rows_and_keeps_the_footer() {
-        // One row less frees 53 px.
+        // Short of 620, the panel ends with the last whole row that fits:
+        // four rows are 572 px, each row less frees 53 px.
+        let l = fit(619.0, Bottom::all(false));
+        assert_eq!((l.rows, l.height()), (4, 572.0));
         let l = fit(560.0, Bottom::all(false));
-        assert_eq!((l.rows, l.height()), (3, 527.0));
+        assert_eq!((l.rows, l.height()), (3, 519.0));
         let l = fit(500.0, Bottom::all(false));
-        assert_eq!((l.rows, l.height()), (2, 474.0));
+        assert_eq!((l.rows, l.height()), (2, 466.0));
         let l = fit(400.0, Bottom::all(false));
-        assert_eq!((l.rows, l.height()), (2, 474.0), "two rows always stay");
+        assert_eq!((l.rows, l.height()), (2, 466.0), "two rows always stay");
         for h in (300..900).map(|h| h as f32) {
             let bottom = Bottom::all(h as i32 % 2 == 0);
             let l = fit(h, bottom);
@@ -2437,8 +2503,9 @@ mod tests {
     #[test]
     fn the_battery_strip_costs_a_row() {
         assert_eq!(fit(1000.0, Bottom::all(true)).rows, 3);
-        assert_eq!(fit(580.0, Bottom::all(true)).rows, 3);
-        assert_eq!(fit(579.0, Bottom::all(true)).rows, 2);
+        assert_eq!(fit(620.0, Bottom::all(true)).rows, 3);
+        assert_eq!(fit(578.0, Bottom::all(true)).rows, 3);
+        assert_eq!(fit(577.0, Bottom::all(true)).rows, 2);
         let l = fit(300.0, Bottom::all(true));
         assert_eq!(l.rows, MIN_ROWS);
     }
@@ -2459,14 +2526,14 @@ mod tests {
             (only(true, true, true, false), 83.0, 4),
             (only(true, true, true, true), 142.0, 3),
             (only(true, false, false, false), 83.0, 4),
-            (only(false, false, false, true), 50.0, 4),
-            (only(false, false, false, false), 0.0, 5),
+            (only(false, false, false, true), 50.0, 5),
+            (only(false, false, false, false), 0.0, 6),
         ];
         for (b, block, rows) in cases {
             assert_eq!(b.block_h(), block, "{b:?}");
             assert_eq!(b.rows_full(), rows, "{b:?}");
             // The full height is always the same; a short screen drops rows.
-            assert_eq!(fit(1000.0, b).height(), 580.0, "{b:?}");
+            assert_eq!(fit(1000.0, b).height(), 620.0, "{b:?}");
         }
         // Tiles in the row: three share it, one or none.
         assert_eq!(only(true, true, true, false).tiles(), 3);
@@ -2518,7 +2585,7 @@ mod tests {
     }
 
     fn compact_of(snap: &Snapshot, sort: Sort, open: bool) -> Vec<AppView> {
-        compact_rows(snap, sort, &|_| open)
+        compact_rows(snap, sort, &|_| open, COMPACT_APPS)
     }
 
     #[test]
@@ -2727,13 +2794,30 @@ mod tests {
     }
 
     #[test]
-    fn the_compact_panel_is_about_287_tall_with_the_linux_list_closed() {
+    fn the_compact_panel_keeps_room_for_a_whole_card_and_fills_it_with_rows() {
         let snap = sample();
+        // Three apps and the Linux row (116 px) would make 287 px; the panel
+        // keeps room for the Memory card under its tile: 92 + 186 + 12,
+        // then the 4 px under the list, the footer line and the border.
         let rows = compact_of(&snap, Sort::Memory, false);
         let h = compact_height(&rows, Bottom::all(false), 1000.0);
-        assert!((h - 287.0).abs() < 0.5, "{h}");
+        assert!((h - 327.0).abs() < 0.5, "{h}");
         // The battery adds a line to the footer row.
         assert!((compact_height(&rows, Bottom::all(true), 1000.0) - h - 19.0).abs() < 0.01);
+        // That room is filled with whole rows: two more apps (5 and the
+        // Linux row, 174 px, just past the 156 px band), no empty band.
+        assert!((compact_list_band() - 156.0).abs() < 0.01);
+        let filled = compact_rows_filled(&snap, Sort::Memory, &|_| false);
+        assert_eq!(filled.len(), COMPACT_APPS + 3);
+        assert_eq!(filled.last().map(|r| r.kind), Some(RowKind::Wsl));
+        let fh = compact_height(&filled, Bottom::all(false), 1000.0);
+        assert!((fh - 345.0).abs() < 0.5, "{fh}");
+        // With the Linux list open the list is long enough: no extra apps.
+        let open = compact_rows_filled(&snap, Sort::Memory, &|_| true);
+        assert_eq!(
+            open.iter().filter(|r| r.kind == RowKind::App).count(),
+            COMPACT_APPS
+        );
     }
 
     #[test]
@@ -2759,7 +2843,8 @@ mod tests {
     fn the_compact_panel_grows_with_the_linux_list_up_to_its_cap_and_the_room() {
         let snap = sample();
         let nb = Bottom::all(false);
-        let closed = compact_height(&compact_of(&snap, Sort::Memory, false), nb, 1000.0);
+        // Closed, the rows alone would make 287 px (the panel keeps 327).
+        let closed = 287.0;
         let open_rows = compact_of(&snap, Sort::Memory, true);
         let open = compact_height(&open_rows, nb, 1000.0);
         let n = snap.wsl.as_ref().unwrap().procs.len() as f32;
@@ -2780,13 +2865,13 @@ mod tests {
         let snap = sample();
         let rows = compact_of(&snap, Sort::Memory, false);
         let nb = Bottom::all(false);
-        assert_eq!(view_height(PanelView::Expanded, &[], nb, 1000.0), 580.0);
+        assert_eq!(view_height(PanelView::Expanded, &[], nb, 1000.0), 620.0);
         let c = view_height(PanelView::Compact, &rows, nb, 1000.0);
-        assert!((c - 287.0).abs() < 0.5);
+        assert!((c - 327.0).abs() < 0.5);
         // The Settings sheet has a compact form for the compact panel, so there is
         // no separate height for it: the panel keeps the height of its view.
         // A short screen limits both.
-        assert_eq!(view_height(PanelView::Expanded, &[], nb, 540.0), 527.0);
+        assert_eq!(view_height(PanelView::Expanded, &[], nb, 540.0), 519.0);
         assert_eq!(view_height(PanelView::Compact, &rows, nb, 250.0), 250.0);
     }
 

@@ -140,9 +140,59 @@ where
     Groups { by_mem, by_cpu, vm }
 }
 
+/// Adds up `(image name, private bytes)` per image name (case-insensitive),
+/// largest first, at most `limit`: the cheap scan behind
+/// [`crate::Source::app_totals`]. Ties keep a stable order by name.
+pub(crate) fn totals<I>(processes: I, limit: usize) -> Vec<crate::AppTotal>
+where
+    I: IntoIterator<Item = (String, u64)>,
+{
+    let mut sums: HashMap<String, crate::AppTotal> = HashMap::new();
+    for (image, bytes) in processes {
+        if image.is_empty() {
+            continue;
+        }
+        sums.entry(image.to_ascii_lowercase())
+            .or_insert_with(|| crate::AppTotal {
+                name: friendly(&image),
+                exe: image,
+                mem_bytes: 0,
+            })
+            .mem_bytes += bytes;
+    }
+    let mut v: Vec<crate::AppTotal> = sums.into_values().collect();
+    v.sort_by(|a, b| {
+        b.mem_bytes
+            .cmp(&a.mem_bytes)
+            .then_with(|| a.exe.cmp(&b.exe))
+    });
+    v.truncate(limit);
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn totals_add_up_per_image_largest_first() {
+        let t = totals(
+            [
+                ("chrome.exe".to_owned(), 100),
+                ("Code.exe".to_owned(), 300),
+                ("CHROME.EXE".to_owned(), 250),
+                (String::new(), 999),
+                ("vmmemWSL".to_owned(), 50),
+            ],
+            2,
+        );
+        assert_eq!(t.len(), 2);
+        assert_eq!((t[0].exe.as_str(), t[0].mem_bytes), ("chrome.exe", 350));
+        assert_eq!(t[0].name, "chrome");
+        assert_eq!((t[1].exe.as_str(), t[1].mem_bytes), ("Code.exe", 300));
+        let all = totals([("vmmemWSL".to_owned(), 50)], 32);
+        assert_eq!(all[0].name, "WSL (Linux)");
+    }
 
     #[test]
     fn friendly_names() {

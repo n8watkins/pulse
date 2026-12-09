@@ -237,6 +237,30 @@ pub fn icon_px() -> u32 {
     ((24.0 * scale).round() as u32).max(32)
 }
 
+/// Starts a program by name (`taskmgr.exe`) the way the Start menu does:
+/// `ShellExecuteW` runs it with the rights its manifest asks for, so Task
+/// Manager opens for a standard user and an administrator alike, with no
+/// prompt from Pulse. Returns whether Windows accepted it.
+pub fn open_program(exe: &str) -> bool {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let (verb, file) = (wide("open"), wide(exe));
+    // SAFETY: two valid NUL-terminated strings; the other pointers may be null.
+    let r = unsafe {
+        ShellExecuteW(
+            core::ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            core::ptr::null(),
+            core::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    // Values above 32 mean success.
+    r as isize > 32
+}
+
 /// Hands the process's idle pages back to Windows (the same trim Windows
 /// applies to a hidden webview), so a hidden panel counts for almost nothing.
 pub fn trim_working_set() {

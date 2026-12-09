@@ -7,6 +7,8 @@
 mod alert;
 #[cfg(windows)]
 mod app;
+mod detail;
+mod history;
 mod logic;
 mod marks;
 #[cfg(windows)]
