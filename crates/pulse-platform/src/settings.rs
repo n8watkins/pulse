@@ -150,6 +150,40 @@ impl TilesShown {
     }
 }
 
+/// The range a detail card's chart opens on: 3 minutes, 1 hour (the
+/// default) or 24 hours. Stored as `3m`, `1h` and `24h`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HistoryRange {
+    #[serde(rename = "3m")]
+    Min3,
+    #[serde(rename = "1h")]
+    Hour1,
+    #[serde(rename = "24h")]
+    Hour24,
+}
+
+impl HistoryRange {
+    /// The ranges in the order the Settings row shows them.
+    pub const ALL: [Self; 3] = [Self::Min3, Self::Hour1, Self::Hour24];
+
+    /// Its place in [`Self::ALL`].
+    pub fn index(self) -> usize {
+        match self {
+            Self::Min3 => 0,
+            Self::Hour1 => 1,
+            Self::Hour24 => 2,
+        }
+    }
+
+    /// The range at `i` in [`Self::ALL`]; 1 hour for anything else.
+    pub fn from_index(i: i32) -> Self {
+        usize::try_from(i)
+            .ok()
+            .and_then(|i| Self::ALL.get(i).copied())
+            .unwrap_or(Self::Hour1)
+    }
+}
+
 /// A graphics card chosen as the favorite, by what survives a restart: its
 /// name, and which of the cards with that name it is (0 for the first in the
 /// reader's order). The adapter id changes between boots, so it is not kept.
@@ -193,6 +227,10 @@ pub struct Settings {
     /// The favorite graphics card; `None` is Automatic (the card with the
     /// most video memory). Kept even while the card is away.
     pub favorite_card: Option<CardChoice>,
+    /// Whether tapping a tile opens its detail card. On by default.
+    pub detail_cards: bool,
+    /// The range every detail card opens on (1 hour by default).
+    pub history_range: HistoryRange,
 }
 
 /// The levels the low memory alert offers, and the default.
@@ -216,6 +254,8 @@ impl Default for Settings {
             tiles: TilesShown::default(),
             favorite_drive: None,
             favorite_card: None,
+            detail_cards: true,
+            history_range: HistoryRange::Hour1,
         }
     }
 }
@@ -382,6 +422,15 @@ impl Settings {
                 nth: u32::try_from(nth).unwrap_or(0),
             })
         });
+        if let Some(b) = map.get("detail_cards").and_then(Value::as_bool) {
+            out.detail_cards = b;
+        }
+        if let Some(v) = map
+            .get("history_range")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+        {
+            out.history_range = v;
+        }
         // The single field of older files is the compact view's state.
         if let Some(b) = map.get("wsl_open").and_then(Value::as_bool) {
             out.groups_open.set(PanelView::Compact, "wsl", b);
@@ -419,6 +468,32 @@ mod tests {
         assert!(s.groups_open.is_open(PanelView::Expanded, "wsl"));
         assert!(s.low_mem_alert);
         assert_eq!(s.low_mem_level, 90);
+        assert!(s.detail_cards);
+        assert_eq!(s.history_range, HistoryRange::Hour1);
+    }
+
+    #[test]
+    fn the_card_settings_round_trip_and_odd_values_keep_the_defaults() {
+        let s = Settings::from_json(r#"{"detail_cards":false,"history_range":"24h"}"#);
+        assert!(!s.detail_cards);
+        assert_eq!(s.history_range, HistoryRange::Hour24);
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(json.contains(r#""history_range":"24h""#));
+        assert_eq!(Settings::from_json(&json), s);
+        // A file from before these settings, or odd values: the defaults.
+        for old in [
+            r#"{"hotkey":"Alt+Shift+P"}"#,
+            r#"{"detail_cards":"no","history_range":"2h"}"#,
+            r#"{"history_range":3}"#,
+        ] {
+            let s = Settings::from_json(old);
+            assert!(s.detail_cards, "{old}");
+            assert_eq!(s.history_range, HistoryRange::Hour1, "{old}");
+        }
+        assert_eq!(HistoryRange::from_index(0), HistoryRange::Min3);
+        assert_eq!(HistoryRange::from_index(2), HistoryRange::Hour24);
+        assert_eq!(HistoryRange::from_index(7), HistoryRange::Hour1);
+        assert_eq!(HistoryRange::Hour24.index(), 2);
     }
 
     #[test]
@@ -552,6 +627,8 @@ mod tests {
                 name: "AMD Radeon RX 7800 XT".to_owned(),
                 nth: 1,
             }),
+            detail_cards: false,
+            history_range: HistoryRange::Min3,
         };
         s.save_to(&path).unwrap();
         assert!(!dir.join("settings.json.tmp").exists());

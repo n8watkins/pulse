@@ -63,6 +63,17 @@ impl Range {
     }
 }
 
+/// "History opens on" in Settings, as a chart range.
+impl From<pulse_platform::HistoryRange> for Range {
+    fn from(r: pulse_platform::HistoryRange) -> Self {
+        match r {
+            pulse_platform::HistoryRange::Min3 => Range::Min3,
+            pulse_platform::HistoryRange::Hour1 => Range::Hour1,
+            pulse_platform::HistoryRange::Hour24 => Range::Hour24,
+        }
+    }
+}
+
 /// One tier's shape: bucket length, bucket count, and the longest gap a
 /// chart line bridges (a hidden Pulse reads every 2 to 10 s, so a 2 s tier
 /// has empty buckets between readings; a longer gap, such as the PC
@@ -392,12 +403,15 @@ impl AppHistory {
         }
     }
 
-    /// The program whose memory grew the most from its lowest point in the
-    /// last hour to the newest scan, when that is at least [`GROWTH_FLOOR`].
+    /// The `n` programs whose memory grew the most from their lowest point
+    /// in the last hour to the newest scan, biggest climb first; only those
+    /// that grew at least [`GROWTH_FLOOR`], so it can be shorter than `n`.
     /// The time is from the last scan at that low, when the climb began.
-    pub fn grew_most(&self) -> Option<Grower> {
-        let (now, newest) = self.scans.back()?;
-        let mut best: Option<(u64, u64, usize)> = None;
+    pub fn growers(&self, n: usize) -> Vec<Grower> {
+        let Some((now, newest)) = self.scans.back() else {
+            return Vec::new();
+        };
+        let mut found: Vec<(u64, u64, usize)> = Vec::new();
         for (at, &(id, mb)) in newest.iter().enumerate() {
             let mut low = (mb, *now);
             for (t, row) in &self.scans {
@@ -413,18 +427,25 @@ impl AppHistory {
             let gained = u64::from(mb - low.0) << 20;
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let secs = (now - low.1).round() as u64;
-            if gained >= GROWTH_FLOOR && best.is_none_or(|(b, _, _)| gained > b) {
-                best = Some((gained, secs, at));
+            if gained >= GROWTH_FLOOR {
+                found.push((gained, secs, at));
             }
         }
-        let (bytes, secs, at) = best?;
-        let (exe, name) = self.names.get(at)?.clone();
-        Some(Grower {
-            exe,
-            name,
-            bytes,
-            secs,
-        })
+        // Biggest climb first; a tie keeps the scan's order (bigger first).
+        found.sort_by(|a, b| b.0.cmp(&a.0).then(a.2.cmp(&b.2)));
+        found
+            .into_iter()
+            .filter_map(|(bytes, secs, at)| {
+                let (exe, name) = self.names.get(at)?.clone();
+                Some(Grower {
+                    exe,
+                    name,
+                    bytes,
+                    secs,
+                })
+            })
+            .take(n)
+            .collect()
     }
 
     /// The bytes held now, inline and on the heap.
@@ -557,10 +578,12 @@ impl Store {
             #[allow(clippy::cast_precision_loss)]
             let at = day - 3_600.0 + m as f64 * 60.0;
             let chrome = 1_400 + if m < 20 { 0 } else { (m - 20) * 22 };
+            // Code climbs too, less: the runner-up under More.
+            let code = 1_060 + if m < 30 { 0 } else { (m - 30) * 8 };
             let list = [
                 ("vmmemWSL", "WSL (Linux)", 3_400),
                 ("chrome.exe", "chrome", chrome),
-                ("Code.exe", "Code", 1_300),
+                ("Code.exe", "Code", code),
                 ("Discord.exe", "Discord", 622),
             ]
             .map(|(exe, name, mb)| pulse_readings::AppTotal {
@@ -636,6 +659,13 @@ mod tests {
         }
     }
 
+    impl AppHistory {
+        /// The biggest grower, as the Memory card's growth line names it.
+        fn grew_most(&self) -> Option<Grower> {
+            self.growers(1).pop()
+        }
+    }
+
     #[test]
     fn a_slot_is_16_bytes_and_a_series_has_a_fixed_size() {
         assert_eq!(size_of::<Slot>(), 16);
@@ -705,6 +735,14 @@ mod tests {
         assert_eq!(Range::Hour24.span(), Duration::from_secs(86_400));
         assert_eq!(Range::Hour1.span(), Duration::from_secs(3_600));
         assert_eq!(Range::Min3.span(), Duration::from_secs(180));
+        // The Settings choice maps to the same button.
+        for h in pulse_platform::HistoryRange::ALL {
+            assert_eq!(Range::from(h).index(), h.index());
+        }
+        assert_eq!(
+            Range::from(pulse_platform::Settings::default().history_range),
+            Range::DEFAULT
+        );
     }
 
     #[test]
@@ -736,6 +774,25 @@ mod tests {
         assert_eq!(g.bytes, 1000 << 20);
         assert_eq!(g.secs, 40 * 60);
         assert!((a.covered_s() - 3_600.0).abs() < 1e-9);
+        // The runner-up: code climbed 300 MB over the hour; wsl shrank and
+        // is never named.
+        let two = a.growers(5);
+        assert_eq!(two.len(), 2);
+        assert_eq!(two[0], g);
+        assert_eq!((two[1].exe.as_str(), two[1].bytes), ("code.exe", 300 << 20));
+        assert_eq!(two[1].secs, 60 * 60);
+    }
+
+    #[test]
+    fn the_runner_up_must_pass_the_floor_too() {
+        let mut a = AppHistory::default();
+        a.push(0.0, &[total("a.exe", 500), total("b.exe", 500)]);
+        a.push(60.0, &[total("a.exe", 900), total("b.exe", 599)]);
+        assert_eq!(a.growers(2).len(), 1);
+        a.push(120.0, &[total("a.exe", 900), total("b.exe", 600)]);
+        let g = a.growers(2);
+        assert_eq!(g.len(), 2);
+        assert_eq!((g[0].exe.as_str(), g[1].exe.as_str()), ("a.exe", "b.exe"));
     }
 
     #[test]
@@ -825,6 +882,8 @@ mod tests {
         let g = s.apps.grew_most().expect("chrome grew");
         assert_eq!((g.exe.as_str(), g.secs), ("chrome.exe", 40 * 60));
         assert_eq!(g.bytes, 880 << 20);
+        let two = s.apps.growers(2);
+        assert_eq!((two[1].exe.as_str(), two[1].bytes), ("Code.exe", 240 << 20));
         // The cards, drives and network have their day too.
         let rx = s.gpus.get(&gpu_key("AMD Radeon RX 7800 XT", 0)).unwrap();
         assert_eq!(rx.points(Range::Hour24, t).len(), 143);

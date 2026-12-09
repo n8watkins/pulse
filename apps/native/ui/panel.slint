@@ -26,6 +26,9 @@ export global Theme {
     out property <color> track-off: dark ? #3a423e : #c9cfcc;
     // The open look: an open tile, the joiner under it and its detail card.
     out property <color> sel: dark ? #262d2a : #e8ebe9;
+    // The empty part of a bar in a detail card (on `sel`): `line` is nearly
+    // the card's own color, so the tracks were all but invisible.
+    out property <color> track: ink.with-alpha(0.16);
     // A tile that opens a card, under the pointer: halfway to the open look.
     out property <color> tap-hover: dark ? #1e2421 : #edf0ee;
     // The detail cards' open and close, and their More (the preview's 200 ms).
@@ -358,6 +361,13 @@ component Scroll inherits Rectangle {
     in property <bool> show-thumb: true;
     // How far the content is scrolled down (0 at the top).
     out property <length> offset: -fl.content-y;
+    // An area made with `stick-end` already set (the Settings sheet, made
+    // when it opens) has no change to react to: start at the end.
+    init => {
+        if (root.stick-end) {
+            root.scroll-to-end();
+        }
+    }
     changed stick-end => {
         if (root.stick-end) {
             root.scroll-to-end();
@@ -1836,6 +1846,9 @@ export struct MemCardData {
     grew-val: string,
     grew-when: string,
     grew-note: string,
+    grew2-name: string,
+    grew2-val: string,
+    grew2-when: string,
     more-label: string,
     counts: string,
 }
@@ -2693,7 +2706,7 @@ component MemoryCard inherits Rectangle {
             Rectangle {
                 height: root.dense ? 8px : 10px;
                 border-radius: 3px;
-                background: Theme.line;
+                background: Theme.track;
                 clip: true;
                 Rectangle {
                     x: 0;
@@ -2729,13 +2742,13 @@ component MemoryCard inherits Rectangle {
                 }
 
                 if root.d.free != "": LegendItem {
-                    swatch: Theme.line;
+                    swatch: Theme.track;
                     label: "Free";
                     value: root.d.free;
                 }
 
                 if root.d.avail != "": LegendItem {
-                    swatch: Theme.line;
+                    swatch: Theme.track;
                     label: root.d.avail;
                 }
             }
@@ -2786,6 +2799,18 @@ component MemoryCard inherits Rectangle {
                     height: 6px;
                 }
 
+                // The program that grew the second most, when it also
+                // passed the growth floor.
+                if root.d.grew2-name != "": GrowLine {
+                    name: root.d.grew2-name;
+                    val: root.d.grew2-val;
+                    when: root.d.grew2-when;
+                }
+
+                if root.d.grew2-name != "": Rectangle {
+                    height: 6px;
+                }
+
                 CardTable {
                     first: "Apps";
                     head: "In RAM";
@@ -2818,7 +2843,7 @@ component CoreBars inherits Rectangle {
         width: root.bar-w;
         height: root.height;
         border-radius: 2px;
-        background: Theme.line;
+        background: Theme.track;
         clip: true;
         Rectangle {
             y: parent.height * (1 - c);
@@ -3003,7 +3028,8 @@ component GraphicsCard inherits Rectangle {
     callback link-clicked;
     callback link2-clicked;
     // Room the panel gives beyond the card's own height (`low-extra`): the
-    // chart grows into it, to twice its height at most.
+    // chart grows into all of it (a capped chart left a blank band under the
+    // last row when the card takes the whole room).
     in property <length> extra-h: 0px;
     // The card's own height, without `extra-h`.
     out property <length> full-h: body.preferred-height;
@@ -3018,6 +3044,10 @@ component GraphicsCard inherits Rectangle {
         body-h: body.preferred-height + root.extra-h;
         // Only the chart stretches (everything else has a fixed height).
         body := VerticalLayout {
+            // As tall as the card, said outright: left alone, a layout in a
+            // plain rectangle keeps its own preferred height, and the extra
+            // room showed as a blank band under the last row.
+            height: self.preferred-height + root.extra-h;
             padding-left: 10px;
             padding-right: 10px;
             padding-top: root.dense ? 8px : 10px;
@@ -3049,7 +3079,10 @@ component GraphicsCard inherits Rectangle {
             chart-box := Rectangle {
                 preferred-height: root.chart-h;
                 min-height: root.chart-h;
-                max-height: 2 * root.chart-h;
+                // Any room, said outright: without it the box takes its
+                // chart's own height as its largest. A constant, since a
+                // bound from `extra-h` would loop through `full-h`.
+                max-height: 10000px;
                 vertical-stretch: 1;
                 chart := HistoryChart {
                     x: 0;
@@ -3243,7 +3276,7 @@ component GraphicsCard inherits Rectangle {
                     Rectangle {
                         height: 5px;
                         border-radius: 3px;
-                        background: Theme.line;
+                        background: Theme.track;
                         clip: true;
                         Rectangle {
                             x: 0;
@@ -3388,7 +3421,8 @@ component DrivesCard inherits Rectangle {
     // row has no joiner of its own (the panel draws it under the card). The
     // row above More is the last line of the list.
     // Room the panel gives beyond the card's own height (`low-extra`): the
-    // chart grows into it, to twice its height at most.
+    // chart grows into all of it (a capped chart left a blank band under the
+    // last row when the card takes the whole room).
     in property <length> extra-h: 0px;
     // The card's own height, without `extra-h`.
     out property <length> full-h: body.preferred-height;
@@ -3445,6 +3479,10 @@ component DrivesCard inherits Rectangle {
         body-h: body.preferred-height + root.extra-h;
         // Only the chart stretches (everything else has a fixed height).
         body := VerticalLayout {
+            // As tall as the card, said outright: left alone, a layout in a
+            // plain rectangle keeps its own preferred height, and the extra
+            // room showed as a blank band under the last row.
+            height: self.preferred-height + root.extra-h;
             padding-left: 10px;
             padding-right: 10px;
             padding-top: root.dense ? 8px : 10px;
@@ -3476,7 +3514,10 @@ component DrivesCard inherits Rectangle {
             chart-box := Rectangle {
                 preferred-height: root.chart-h;
                 min-height: root.chart-h;
-                max-height: 2 * root.chart-h;
+                // Any room, said outright: without it the box takes its
+                // chart's own height as its largest. A constant, since a
+                // bound from `extra-h` would loop through `full-h`.
+                max-height: 10000px;
                 vertical-stretch: 1;
                 chart := HistoryChart {
                     x: 0;
@@ -3645,7 +3686,7 @@ component DrivesCard inherits Rectangle {
                             width: root.bar-w;
                             height: 5px;
                             border-radius: 3px;
-                            background: Theme.line;
+                            background: Theme.track;
                             clip: true;
                             Rectangle {
                                 x: 0;
@@ -3683,7 +3724,7 @@ component DrivesCard inherits Rectangle {
                                     y: (parent.height - 4px) / 2;
                                     height: 4px;
                                     border-radius: 2px;
-                                    background: Theme.ink.with-alpha(0.16);
+                                    background: Theme.track;
                                     clip: true;
                                     Rectangle {
                                         x: 0;
@@ -4057,7 +4098,8 @@ component NetworkCard inherits Rectangle {
     callback range-picked(int);
     callback link-clicked;
     // Room the panel gives beyond the card's own height (`low-extra`): the
-    // chart grows into it, to twice its height at most.
+    // chart grows into all of it (a capped chart left a blank band under the
+    // last row when the card takes the whole room).
     in property <length> extra-h: 0px;
     // The card's own height, without `extra-h`. No More row: `more-top` and
     // `prev-top` are that height, so More's reveal is never asked of it.
@@ -4075,6 +4117,10 @@ component NetworkCard inherits Rectangle {
         body-h: body.preferred-height + root.extra-h;
         // Only the chart stretches (everything else has a fixed height).
         body := VerticalLayout {
+            // As tall as the card, said outright: left alone, a layout in a
+            // plain rectangle keeps its own preferred height, and the extra
+            // room showed as a blank band under the last row.
+            height: self.preferred-height + root.extra-h;
             padding-left: 10px;
             padding-right: 10px;
             padding-top: root.dense ? 8px : 10px;
@@ -4100,7 +4146,10 @@ component NetworkCard inherits Rectangle {
             chart-box := Rectangle {
                 preferred-height: root.chart-h;
                 min-height: root.chart-h;
-                max-height: 2 * root.chart-h;
+                // Any room, said outright: without it the box takes its
+                // chart's own height as its largest. A constant, since a
+                // bound from `extra-h` would loop through `full-h`.
+                max-height: 10000px;
                 vertical-stretch: 1;
                 chart := HistoryChart {
                     x: 0;
@@ -4316,6 +4365,14 @@ export component PanelWindow inherits Window {
     in property <int> low-mem-level: 2;
     callback low-mem-toggled(bool);
     callback low-mem-level-picked(int);
+    // "Detail cards": off, the tiles open no card (they are not buttons).
+    in property <bool> detail-cards: true;
+    callback detail-cards-toggled(bool);
+    // "History opens on": 0 3 minutes, 1 an hour, 2 a day.
+    in property <int> history-range: 1;
+    callback history-range-picked(int);
+    // Whether the tiles (and the compact footer figures) open their cards.
+    property <bool> cards-tappable: root.detail-cards && !root.settings-open;
     in property <string> version: "";
     // The updater (src/app/update_ui.rs): 0 nothing to show, 1 a newer
     // version, 2 downloading or installing, 3 failed.
@@ -4646,7 +4703,7 @@ export component PanelWindow inherits Window {
         tile-bg: Theme.soft;
         spark: Theme.c-cpu;
         outlined: true;
-        tappable: !root.settings-open;
+        tappable: root.cards-tappable;
         open: root.card == 2;
         joined: main.offset < 0.5px;
         clicked => {
@@ -4665,7 +4722,7 @@ export component PanelWindow inherits Window {
         ink: Theme.ink;
         tile-bg: Theme.soft;
         spark: Theme.c-mem;
-        tappable: !root.settings-open;
+        tappable: root.cards-tappable;
         open: root.card == 1;
         joined: main.offset < 0.5px;
         clicked => {
@@ -4685,7 +4742,7 @@ export component PanelWindow inherits Window {
         tile-bg: Theme.soft;
         spark: Theme.c-cpu;
         outlined: true;
-        tappable: !root.settings-open;
+        tappable: root.cards-tappable;
         open: root.card == 2;
         joined: main.offset < 0.5px;
         clicked => {
@@ -4704,7 +4761,7 @@ export component PanelWindow inherits Window {
         ink: Theme.ink;
         tile-bg: Theme.soft;
         spark: Theme.c-mem;
-        tappable: !root.settings-open;
+        tappable: root.cards-tappable;
         open: root.card == 1;
         joined: main.offset < 0.5px;
         clicked => {
@@ -4838,7 +4895,7 @@ export component PanelWindow inherits Window {
         bar: !root.gpu-missing;
         frac: root.gpu-frac;
         accent: Theme.c-gpu;
-        tappable: !root.settings-open;
+        tappable: root.cards-tappable;
         open: root.card == 3;
         label: "Graphics details";
         clicked => {
@@ -4857,7 +4914,7 @@ export component PanelWindow inherits Window {
         bar: !root.drive-missing;
         frac: root.drive-frac;
         accent: root.drive-low ? Theme.warn : Theme.c-drive;
-        tappable: !root.settings-open;
+        tappable: root.cards-tappable;
         open: root.card == 4;
         label: "Drives details";
         clicked => {
@@ -4874,7 +4931,7 @@ export component PanelWindow inherits Window {
         s: root.net-sub;
         bar: false;
         accent: Theme.c-net;
-        tappable: !root.settings-open;
+        tappable: root.cards-tappable;
         open: root.card == 5;
         label: "Network details";
         clicked => {
@@ -4985,7 +5042,7 @@ export component PanelWindow inherits Window {
         y: root.foot-y + 5px;
         width: gpu-fig.width + 8px;
         visible: root.compact && root.show-gpu;
-        tappable: !root.settings-open;
+        tappable: root.cards-tappable;
         open: root.card == 3;
         label: "Graphics details";
         clicked => {
@@ -5005,7 +5062,7 @@ export component PanelWindow inherits Window {
         y: root.foot-y + 5px;
         width: drive-fig.width + 8px;
         visible: root.compact && root.show-drive;
-        tappable: !root.settings-open;
+        tappable: root.cards-tappable;
         open: root.card == 4;
         label: "Drives details";
         clicked => {
@@ -5026,7 +5083,7 @@ export component PanelWindow inherits Window {
         y: root.foot-y + 5px;
         width: net-fig.width + 8px;
         visible: root.compact && root.show-net;
-        tappable: !root.settings-open;
+        tappable: root.cards-tappable;
         open: root.card == 5;
         label: "Network details";
         clicked => {
@@ -5283,6 +5340,8 @@ export component PanelWindow inherits Window {
 
         sc := Scroll {
             stick-end: root.scroll-end;
+            // A row cut by an edge fades out, never reads as a half row.
+            fade-edges: true;
             x: 17px;
             y: 54px;
             width: root.width - 34px;
@@ -5473,6 +5532,76 @@ export component PanelWindow inherits Window {
                         picked(i) => {
                             root.refresh-picked(i);
                         }
+                    }
+                }
+
+                SRow {
+                    name: "Detail cards";
+                    icon: @image-url("panel-top.svg");
+                    note: root.detail-cards ? "Tapping a tile opens its chart and figures." : "Tiles open nothing when tapped.";
+                    PSwitch {
+                        checked: root.detail-cards;
+                        toggled(v) => {
+                            root.detail-cards-toggled(v);
+                        }
+                    }
+                }
+
+                // History opens on: the name on one line, the ranges and a
+                // note on a second (as the low memory alert's levels).
+                Rectangle {
+                    height: 36px + 34px + 8px;
+                    Image {
+                        x: 0;
+                        y: 12px;
+                        width: 16px;
+                        height: 16px;
+                        source: @image-url("clock.svg");
+                        colorize: Theme.ink;
+                    }
+
+                    Text {
+                        x: 24px;
+                        y: 8px;
+                        width: parent.width - 24px;
+                        height: 24px;
+                        horizontal-alignment: left;
+                        text: "History opens on";
+                        font-family: "Inter";
+                        font-size: 14px;
+                        font-weight: 600;
+                        color: Theme.ink;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    hist-seg := Seg {
+                        x: 24px;
+                        y: 36px;
+                        labels: ["3 min", "1 hour", "24 hours"];
+                        current: root.history-range;
+                        picked(i) => {
+                            root.history-range-picked(i);
+                        }
+                    }
+
+                    Text {
+                        x: 24px + hist-seg.width + 12px;
+                        y: 36px;
+                        width: parent.width - self.x;
+                        height: 34px;
+                        text: "Each card's chart starts here.";
+                        wrap: word-wrap;
+                        font-family: "Inter";
+                        font-size: 12.5px;
+                        color: Theme.mute;
+                        vertical-alignment: center;
+                    }
+
+                    Rectangle {
+                        y: parent.height - 1px;
+                        height: 1px;
+                        background: Theme.line;
                     }
                 }
 
@@ -5814,6 +5943,8 @@ export component PanelWindow inherits Window {
 
         csc := Scroll {
             stick-end: root.scroll-end;
+            // A row cut by an edge fades out, never reads as a half row.
+            fade-edges: true;
             x: 14px;
             y: 43px;
             width: root.width - 28px;
@@ -6108,13 +6239,39 @@ export component PanelWindow inherits Window {
                     icon: @image-url("refresh.svg");
                     ctl-w: 124px;
                     ctl-h: 30px;
-                    line: false;
                     Seg {
                         dense: true;
                         labels: ["2 s", "5 s", "10 s"];
                         current: root.refresh;
                         picked(i) => {
                             root.refresh-picked(i);
+                        }
+                    }
+                }
+
+                CRow {
+                    name: "Detail cards";
+                    icon: @image-url("panel-top.svg");
+                    PSwitch {
+                        checked: root.detail-cards;
+                        toggled(v) => {
+                            root.detail-cards-toggled(v);
+                        }
+                    }
+                }
+
+                CRow {
+                    name: "History opens on";
+                    icon: @image-url("clock.svg");
+                    ctl-w: chist.width;
+                    ctl-h: 30px;
+                    line: false;
+                    chist := Seg {
+                        dense: true;
+                        labels: ["3 min", "1 hour", "24 hours"];
+                        current: root.history-range;
+                        picked(i) => {
+                            root.history-range-picked(i);
                         }
                     }
                 }

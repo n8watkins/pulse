@@ -11,7 +11,7 @@ use crate::tray;
 use crate::view::{self, AppView, Bottom, Dot, Fold, History, Picks, RowKind};
 use crate::win::{self, Hwnd};
 use pulse_platform::hotkey::{Combo, Listener};
-use pulse_platform::{Appearance, PanelView, Settings, Sort, autostart, single};
+use pulse_platform::{Appearance, HistoryRange, PanelView, Settings, Sort, autostart, single};
 use pulse_readings::{AppRow, IconImage, Sample, Snapshot, Source, Wsl, icon_rgba};
 use slint::winit_030::winit::dpi::PhysicalPosition;
 use slint::winit_030::winit::event::{ElementState, WindowEvent};
@@ -303,8 +303,8 @@ struct Panel {
     card: Cell<Option<Card>>,
     range: Cell<Range>,
     more: Cell<bool>,
-    /// The range every card opens on.
-    first_range: Range,
+    /// `PULSE_RANGE`: the range every card opens on, over the setting.
+    range_hook: Option<Range>,
     /// The Memory card's programs under More.
     mem_apps: Rc<VecModel<AppItem>>,
     /// The Processor card's bars and its programs under More.
@@ -847,6 +847,9 @@ impl Panel {
             grew_val: m.grew_val.into(),
             grew_when: m.grew_when.into(),
             grew_note: m.grew_note.into(),
+            grew2_name: m.grew2_name.into(),
+            grew2_val: m.grew2_val.into(),
+            grew2_when: m.grew2_when.into(),
             more_label: m.more_label.into(),
             counts: m.counts.into(),
         };
@@ -857,21 +860,30 @@ impl Panel {
     /// first range with More closed, or close it when it is the open one.
     fn toggle_card(&self, which: i32) {
         let asked = Card::from_index(which);
-        if asked.is_none() || self.card.get() == asked {
+        // With "Detail cards" off in Settings, tiles open nothing.
+        if asked.is_none() || self.card.get() == asked || !self.settings.borrow().detail_cards {
             self.close_card();
             return;
         }
+        let first = self.first_range();
         self.card.set(asked);
-        self.range.set(self.first_range);
+        self.range.set(first);
         self.more.set(false);
         // The Drives card opens charting the tile's drive.
         *self.charted_drive.borrow_mut() = None;
         self.ui
-            .set_card_range(i32::try_from(self.first_range.index()).unwrap_or(1));
+            .set_card_range(i32::try_from(first.index()).unwrap_or(1));
         self.ui.set_card_more(false);
         // The figures first, so the card opens at its real height.
         self.apply_latest();
         self.ui.set_card(which);
+    }
+
+    /// The range every card opens on: `PULSE_RANGE`, else "History opens on"
+    /// in Settings.
+    fn first_range(&self) -> Range {
+        self.range_hook
+            .unwrap_or_else(|| self.settings.borrow().history_range.into())
     }
 
     fn close_card(&self) {
@@ -1132,6 +1144,8 @@ impl Panel {
         ui.set_refresh(refresh_index(s.hidden_refresh_s));
         ui.set_low_mem(s.low_mem_alert);
         ui.set_low_mem_level(alert::index_of(s.low_mem_level));
+        ui.set_detail_cards(s.detail_cards);
+        ui.set_history_range(i32::try_from(s.history_range.index()).unwrap_or(1));
         ui.set_tile_gpu(s.tiles.graphics);
         ui.set_tile_drive(s.tiles.drive);
         ui.set_tile_net(s.tiles.network);
@@ -1282,6 +1296,23 @@ impl Panel {
             .unwrap_or(2);
         self.settings.borrow_mut().hidden_refresh_s = secs;
         self.knobs.refresh.store(secs, Ordering::Relaxed);
+        self.save();
+        self.sync_settings_ui();
+    }
+
+    /// "Detail cards" in Settings: off, tiles open nothing (an open card closes).
+    fn set_detail_cards(&self, on: bool) {
+        self.settings.borrow_mut().detail_cards = on;
+        if !on {
+            self.close_card();
+        }
+        self.save();
+        self.sync_settings_ui();
+    }
+
+    /// "History opens on" in Settings: the range the next card opens on.
+    fn set_history_range(&self, i: i32) {
+        self.settings.borrow_mut().history_range = HistoryRange::from_index(i);
         self.save();
         self.sync_settings_ui();
     }
@@ -1987,7 +2018,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         card: Cell::new(None),
         range: Cell::new(Range::DEFAULT),
         more: Cell::new(false),
-        first_range: cfg.range.unwrap_or(Range::DEFAULT),
+        range_hook: cfg.range,
         mem_apps,
         cpu_cores,
         cpu_apps,
@@ -2049,6 +2080,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     panel
         .ui
         .on_refresh_picked(|i| with_panel(|p| p.set_refresh(i)));
+    panel
+        .ui
+        .on_detail_cards_toggled(|v| with_panel(|p| p.set_detail_cards(v)));
+    panel
+        .ui
+        .on_history_range_picked(|i| with_panel(|p| p.set_history_range(i)));
     panel
         .ui
         .on_low_mem_toggled(|v| with_panel(|p| p.set_low_mem(v)));
