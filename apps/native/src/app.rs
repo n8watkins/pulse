@@ -34,6 +34,8 @@ use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, 
 
 slint::include_modules!();
 
+mod update_ui;
+
 /// Reader tick while the panel is shown.
 const TICK: Duration = Duration::from_secs(2);
 /// A tray click this soon after a blur-hide is the click that caused the blur.
@@ -1272,6 +1274,7 @@ impl Panel {
         self.shown.store(true, Ordering::Relaxed);
         self.avail_h.set(win::avail_height(h));
         self.apply_latest();
+        update_ui::sync(self);
         win::place(h, self.height.get());
         if let Some(tx) = measure {
             *self
@@ -1768,6 +1771,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(note) = hotkey_note {
         panel.set_note(&note, true);
     }
+    // Updates: the installed copy only, by the same rule as Start with Windows.
+    update_ui::start(autostart::auto_sync_allowed(&exe, cfg.test_run), &panel);
 
     panel.ui.window().on_close_requested(|| {
         with_panel(|p| p.hide(false));

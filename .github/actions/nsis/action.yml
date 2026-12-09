@@ -1,0 +1,34 @@
+# NSIS 3.11, the version Tauri's bundler uses, whatever the runner image ships.
+# The image's own copy is used when it is already 3.11. Otherwise Chocolatey
+# installs it, retried with growing waits, because chocolatey.org answers 503
+# now and then. Sets MAKENSIS (for later steps) and the output `makensis`.
+name: NSIS 3.11
+description: Find or install NSIS 3.11 on a Windows runner and name its makensis.exe.
+outputs:
+  makensis:
+    description: Path of makensis.exe (version 3.11)
+    value: ${{ steps.nsis.outputs.makensis }}
+runs:
+  using: composite
+  steps:
+    - id: nsis
+      shell: pwsh
+      run: |
+        $nsis = (Get-Command makensis.exe -ErrorAction SilentlyContinue).Source
+        if (-not $nsis) { $nsis = 'C:\Program Files (x86)\NSIS\makensis.exe' }
+        if (-not (Test-Path $nsis) -or ((& $nsis /VERSION) -ne 'v3.11')) {
+          $attempts = 5
+          foreach ($attempt in 1..$attempts) {
+            choco install nsis --version 3.11 --allow-downgrade --force --no-progress -y
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($attempt -eq $attempts) { throw "choco could not install NSIS 3.11 in $attempts attempts" }
+            Write-Host "::warning::choco failed (attempt $attempt of $attempts)"
+            Start-Sleep -Seconds (20 * $attempt)
+          }
+          $nsis = 'C:\Program Files (x86)\NSIS\makensis.exe'
+        }
+        $version = & $nsis /VERSION
+        if ($version -ne 'v3.11') { throw "NSIS is $version, not v3.11" }
+        Write-Host "NSIS $version at $nsis"
+        "makensis=$nsis" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+        "MAKENSIS=$nsis" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
