@@ -554,9 +554,10 @@ pub fn processor(snap: &Snapshot, store: &Store, now: Instant, ask: ProcessorAsk
     }
 }
 
-/// The Network card's plot: as wide as the others, 8 px shorter (the
-/// adapters need the room).
-pub const PLOT_NET: Plot = Plot { w: 300.0, h: 54.0 };
+/// The Network card's plot: 8 px shorter than the others (the adapters need
+/// the room), and 20 px narrower so the scale's widest label ("500 KB/s")
+/// fits at its right.
+pub const PLOT_NET: Plot = Plot { w: 280.0, h: 54.0 };
 
 /// The Network card, ready to draw.
 #[derive(Clone, Debug, Default, PartialEq)]

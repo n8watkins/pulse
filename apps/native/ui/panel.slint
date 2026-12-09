@@ -3121,7 +3121,8 @@ component AdapterLine inherits Rectangle {
 
     // The right part: "↓ 1.6 MB/s ↑ 190 KB/s" or "Not connected".
     speeds := HorizontalLayout {
-        x: root.width - self.preferred-width;
+        x: root.width - self.width;
+        width: self.preferred-width;
         height: root.height;
         spacing: 3px;
         if root.item.connected: Text {
@@ -3213,7 +3214,7 @@ component NetworkCard inherits Rectangle {
     out property <length> more-top: frame.height;
     out property <length> prev-top: frame.height;
     out property <length> pad: root.dense ? 8px : 10px;
-    property <length> plot-w: root.dense ? 342px : 300px;
+    property <length> plot-w: root.dense ? 342px : 280px;
     property <length> plot-h: root.dense ? 34px : 54px;
     height: frame.height;
     frame := CardFrame {
