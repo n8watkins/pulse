@@ -3003,7 +3003,8 @@ component GraphicsCard inherits Rectangle {
     callback link-clicked;
     callback link2-clicked;
     // Room the panel gives beyond the card's own height (`low-extra`): the
-    // chart grows into it, to twice its height at most.
+    // chart grows into all of it (no cap: a capped chart left a blank band
+    // under the last row when the card takes the whole room).
     in property <length> extra-h: 0px;
     // The card's own height, without `extra-h`.
     out property <length> full-h: body.preferred-height;
@@ -3049,7 +3050,6 @@ component GraphicsCard inherits Rectangle {
             chart-box := Rectangle {
                 preferred-height: root.chart-h;
                 min-height: root.chart-h;
-                max-height: 2 * root.chart-h;
                 vertical-stretch: 1;
                 chart := HistoryChart {
                     x: 0;
@@ -3388,7 +3388,8 @@ component DrivesCard inherits Rectangle {
     // row has no joiner of its own (the panel draws it under the card). The
     // row above More is the last line of the list.
     // Room the panel gives beyond the card's own height (`low-extra`): the
-    // chart grows into it, to twice its height at most.
+    // chart grows into all of it (no cap: a capped chart left a blank band
+    // under the last row when the card takes the whole room).
     in property <length> extra-h: 0px;
     // The card's own height, without `extra-h`.
     out property <length> full-h: body.preferred-height;
@@ -3476,7 +3477,6 @@ component DrivesCard inherits Rectangle {
             chart-box := Rectangle {
                 preferred-height: root.chart-h;
                 min-height: root.chart-h;
-                max-height: 2 * root.chart-h;
                 vertical-stretch: 1;
                 chart := HistoryChart {
                     x: 0;
@@ -4057,7 +4057,8 @@ component NetworkCard inherits Rectangle {
     callback range-picked(int);
     callback link-clicked;
     // Room the panel gives beyond the card's own height (`low-extra`): the
-    // chart grows into it, to twice its height at most.
+    // chart grows into all of it (no cap: a capped chart left a blank band
+    // under the last row when the card takes the whole room).
     in property <length> extra-h: 0px;
     // The card's own height, without `extra-h`. No More row: `more-top` and
     // `prev-top` are that height, so More's reveal is never asked of it.
@@ -4100,7 +4101,6 @@ component NetworkCard inherits Rectangle {
             chart-box := Rectangle {
                 preferred-height: root.chart-h;
                 min-height: root.chart-h;
-                max-height: 2 * root.chart-h;
                 vertical-stretch: 1;
                 chart := HistoryChart {
                     x: 0;
