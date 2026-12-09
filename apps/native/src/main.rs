@@ -16,6 +16,7 @@ mod notice;
 mod record;
 mod sessions;
 mod tray;
+mod update;
 mod view;
 #[cfg(windows)]
 mod win;
