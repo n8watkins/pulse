@@ -522,6 +522,20 @@ pub fn stress_snapshot(snap: &mut Snapshot) {
         path: None,
     };
     snap.cpu_pct = 92.0;
+    // The most bars the Processor card draws, a long model name, wide counts.
+    snap.cores = 64;
+    snap.cpu = pulse_readings::CpuDetail {
+        per_core: (0..64u8).map(|i| f32::from(i % 11) * 10.0).collect(),
+        name: Some(
+            "Intel Xeon Platinum 8490H 60-Core Processor with a very long model name @ 1.90GHz"
+                .into(),
+        ),
+        physical: Some(32),
+        speed_mhz: Some(5_999),
+        base_mhz: Some(1_900),
+    };
+    snap.mem.processes = Some(12_345);
+    snap.mem.threads = Some(234_567);
     snap.apps = vec![
         long(
             "Microsoft Visual Studio Code Insiders Extension Host (Preview)",

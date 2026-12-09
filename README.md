@@ -75,7 +75,22 @@ Tapping a tile opens its detail card under it: a chart over 3 minutes, 1 hour or
 The tile takes the open look (`Theme.sel`) and a joiner ties it to the card; tapping it again, Esc or hiding the panel closes the card.
 Every card opens on 1 hour with More closed, and opens whole with no scrollbar in both panels at their full height.
 The open card, the "Top apps" heading and the list scroll as one area under the Processor and Memory tiles, which stay in place; the thumb sits in the side margin.
-Built so far: Memory.
+Built so far: Memory and Processor.
+
+The Processor card shows processor use over the range (scaled to 100%), a bar for each logical processor ("Each core"), the process and thread counts, and under More the top apps by processor, the model, its cores and logical processors, and its speed now against its base speed.
+Its link is "Open Task Manager", as on Memory.
+Every figure is one Windows gives without administrator rights, and all of them are read only while the panel is open:
+
+- Each core: `NtQuerySystemInformation(SystemProcessorPerformanceInformation)`, the idle and busy time of each logical processor between two readings, the same way the tile's figure comes from `GetSystemTimes`.
+  Right after the panel opens there is one reading, not two, so the bars keep their place empty until the next one.
+  Windows lists one processor group (at most 64 logical processors) this way; on a PC with more, the bars are left out.
+- The model: `ProcessorNameString` under `HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0`, without "(R)" and "(TM)", read once.
+  Physical cores: `GetLogicalProcessorInformationEx(RelationProcessorCore)`, read once.
+- Speed: the `\Processor Information(_Total)\% Processor Performance` counter times `\Processor Information(_Total)\Processor Frequency` (the base speed), as Task Manager works it out.
+  Some virtual machines have no such counter; the line then says what is known or is left out.
+- Processes and threads: `GetPerformanceInfo`, as on the Memory card.
+
+The processor's temperature is not shown: Windows gives it only through a kernel driver.
 
 The Memory card shows memory in use over the range (scaled to the RAM, with the low memory alert's level as a dashed line when the alert is on), a bar of in use, cache and free with their figures, the commit charge against its limit and what the compression store holds, the program whose memory grew the most in the last hour, and under More the top apps by memory and the process and thread counts.
 Its link, "Open Task Manager", starts Task Manager through the shell (Windows cannot open it on a chosen page; its own shortcut is Ctrl+Shift+Esc).
@@ -102,9 +117,9 @@ A push is a few additions; the chart paths are only built while a card is open.
 ### Adding a card
 
 1. The figures: add what the reader must give to `Snapshot` in `crates/pulse-readings` (`None` when Windows does not give it; read panel-only figures only `with_apps`), and a `Series` per charted reading to `history::Store` (pushed in `Store::push`).
-2. The model: a function in `apps/native/src/detail.rs` like `memory`, returning plain strings and the chart from `detail::chart`, with unit tests; add the card to `Card`, and its closed compact height to `dense_height` (the compact panel keeps room for the tallest).
-3. The view: a component in `ui/panel.slint` like `MemoryCard`, built from `CardFrame`, `CardHead`, `HistoryChart`, `LegendItem`, `GrowLine`, `MoreRow`, `CardTable` and `CardCaption`; its data struct; an instance in the panel's scrolling area next to `mem`, with its `join-x` and `join-w` under its tile; and `card-target` taking its height.
-4. The tile: `tappable`, `open` and `clicked => { root.card-toggled(N) }`; in `app.rs`, `card_view` and `card_link` handle the new `Card`.
+2. The model: a function in `apps/native/src/detail.rs` like `memory`, returning plain strings and the chart from `detail::chart`, with unit tests; add the card to `Card` and `Card::ALL`, and its closed compact height to `dense_height` (the compact panel keeps room for the tallest, `dense_height_max`).
+3. The view: a component in `ui/panel.slint` like `MemoryCard` or `ProcessorCard`, built from `CardFrame`, `CardHead`, `HistoryChart`, `LegendItem`, `GrowLine`, `CoreBars`, `MoreRow`, `CardTable` and `CardCaption`; its data struct; an instance in the panel's scrolling area next to `mem` and `cpu`, with its `join-x` and `join-w` under its tile; and `card-target` and `card-more-top` taking its height and its More row.
+4. The tile: `tappable`, `open` and `clicked => { root.card-toggled(N) }`; in `app.rs`, `card_view` (a `CardView` of its own) and `card_link` handle the new `Card`.
 5. Pictures: add cases to `scripts/shots-cards.json` and a `PULSE_OPEN` word in `logic::parse_open`.
 
 ## Drives
@@ -297,7 +312,7 @@ Environment hooks, for tests and screenshots:
 - `PULSE_SELFTEST=1` with `PULSE_REPORT=<path>` opens and closes the panel five times and writes `{"shell":"native","open_ms":[...]}`.
 - `PULSE_NOTRIM=1` turns off the working-set trim on hide.
 - `PULSE_RENDERER=skia` uses the GPU renderer (about 108 MB; the default software renderer is the reason memory stays low).
-- `PULSE_STRESS=1` feeds worst-case tile values and very long names (app names, exe lines, Linux program labels with a count, 14 agent sessions (busy and idle, a long folder name, the home folder, none readable, two in one folder), 128 dev servers with 5-digit and several ports, the busy status line), to check that every text ends in an ellipsis or wraps and nothing is cut.
+- `PULSE_STRESS=1` feeds worst-case tile values and very long names (64 logical processors with a long model name and wide counts for the Processor card, app names, exe lines, Linux program labels with a count, 14 agent sessions (busy and idle, a long folder name, the home folder, none readable, two in one folder), 128 dev servers with 5-digit and several ports, the busy status line), to check that every text ends in an ellipsis or wraps and nothing is cut.
 - `PULSE_SCALE=<factor>` (1.0 to 4.0) forces the display scale: Slint draws at that factor, the window is sized and placed (12 logical px from the work-area corner) at that factor, the app icons are asked for at the scaled pixel size (36 px at 1.5) and the tray icon size follows it.
   It simulates scaling on a 100% monitor for screenshots; it is not a real scaled monitor, and per-monitor DPI changes when dragging between monitors are untested.
 - `PULSE_DRIVES=<count>` adds made-up drives after the real ones (or the sample's C:) until there are that many (taking the free letters from D: to Z:), to see several drives on a PC with one: the first one added, D: "Games", is nearly full, so the header warns "Drive D: is nearly full" while the Drive tile stays on the favorite.
@@ -306,7 +321,7 @@ Environment hooks, for tests and screenshots:
   It works with `PULSE_SAMPLE=1`, with the real reader, and with `PULSE_STRESS=1`, whose cards carry the widest figures (100% on compute, a very long name, "95.9 of 96 GB"); without it the sample and the stress data have one card.
 - `PULSE_BATTERY=<percent>,<plugged 0|1>` replaces the battery reading (for example `12,0` or `80,1`), to see the Battery tile on a desktop PC.
 - `PULSE_WORK_H=<logical px>` pretends the work area is that tall, to check the panel on a short display.
-- `PULSE_OPEN=settings|settings-end|drives|cards|memory|memory-more` starts with the Settings screen, Settings scrolled to its end, the list of drives or the list of cards open (for screenshots; the lists need more than one drive or card, see `PULSE_DRIVES` and `PULSE_GPUS`, and the expanded view), or the Memory card open with More closed or open.
+- `PULSE_OPEN=settings|settings-end|drives|cards|memory|memory-more|processor|processor-more` starts with the Settings screen, Settings scrolled to its end, the list of drives or the list of cards open (for screenshots; the lists need more than one drive or card, see `PULSE_DRIVES` and `PULSE_GPUS`, and the expanded view), or the Memory or Processor card open with More closed or open.
 - `PULSE_RANGE=3m|1h|24h` is the range a detail card opens on (1 hour otherwise).
   With `PULSE_SAMPLE=1` the history starts with a made-up day, the same on every run, so every range is drawn whole.
 - `PULSE_HIDE=graphics,drive,network,battery` (or `all`) starts with those tiles hidden, whatever `settings.json` says; it only hides.
