@@ -71,7 +71,7 @@ The Windows call lives in `apps/native/src/notice.rs`, so another platform can s
 
 ## Detail cards
 
-Tapping a tile opens its detail card under it: a chart over 3 minutes, 1 hour or 24 hours, rows of figures, a More row for the rest, and a link into Windows at the top right.
+Tapping a tile opens its detail card under it: a chart over 3 minutes, 1 hour or 24 hours, rows of figures, a More row for the rest (Graphics and Network have none), and one or two links into Windows at the top right (one as words, two as icons that name themselves in a tip).
 The tile takes the open look (`Theme.sel`) and a joiner ties it to the card; tapping it again, Esc or hiding the panel closes the card.
 Every card opens on the range chosen in Settings with More closed, and opens whole with no scrollbar in both panels at their full height.
 Settings has two rows for the cards, in both panels: "Detail cards" (a switch, on by default; off, the tiles and the compact footer figures are not buttons and open nothing, and an open card closes) and "History opens on" (3 min, 1 hour or 24 hours; 1 hour by default), saved as `detail_cards` and `history_range` (`"3m"`, `"1h"`, `"24h"`) in `settings.json`.
@@ -79,7 +79,8 @@ A file from before them loads with the defaults.
 The open card, the "Top apps" heading and the list scroll as one area under the Processor and Memory tiles, which stay in place; the thumb sits in the side margin.
 A card opened from the bottom row (Graphics, Drives, Network) opens above that row instead, standing on its tile with the joiner under it; in the compact panel it stands on its footer figure, which is a button for it.
 It takes its room from the list above and never grows past the room left under the Processor and Memory tiles; past that its own content scrolls inside it, and when less than the "Top apps" line would be left of the list, the card takes the whole room.
-Built so far: Memory, Processor, Graphics, Drives and Network.
+There are five cards, one per tile: Memory, Processor, Graphics, Drives and Network (the battery strip has none).
+The hooks that picture them (`PULSE_OPEN`, `PULSE_RANGE`, `PULSE_GPUS`, `PULSE_DRIVES`, `PULSE_NET`, `PULSE_WARN`, `PULSE_STRESS`) are described in one place, the list under "Build and measure".
 
 The Graphics card shows one chart with a line per graphics card (the first in the Graphics color with its area, the others dashed in a darker or paler shade), scaled to 25%, 50% or 100% (the smallest that holds every line over the range), with a legend naming the cards ("RX 7800 XT", "Built-in") when there are several.
 Under it each card has a row: its name, "built in" when it is part of the processor, its use and the kind of work leading (as on the tile, and "3D" for drawing), a bar, its video memory (for a built-in card, the system memory it shares) and its temperature and hotspot.
@@ -176,8 +177,9 @@ A push is a few additions; the chart paths are only built while a card is open.
    Its `full-h` is its own height (`body.preferred-height`), and it takes `extra-h: root.low-extra`, the room beyond that height which keeps the list above on whole rows: its body is `body.preferred-height + root.extra-h` tall with `alignment: stretch`, and only its chart stretches (`preferred-height`/`min-height` its own height, no `max-height`, `HistoryChart.view-h` its own plot height), so the room is never a blank band.
    A low card with More should also give its rows: a `public pure function row-stop(limit: length) -> length` returning the top of its last whole row at or before `limit` (see `DrivesCard`), and the fourth line of its block (`drive-low-row-stop: root.card == 4 ? drv.row-stop(root.low-need) : -1px`); More's reveal then stops on that row with the card's end at its bottom edge and no empty room under it. A card without it keeps the older stop, with room added under its end.
    Two links show as icons through `CardHead`'s `icon1`/`name1` and `icon2`/`name2`, with a `CardTip` under the head; the second link is `card-link-alt`.
-4. The tile: `tappable`, `open` and `clicked => { root.card-toggled(N) }` (a bottom tile and its compact footer place, `gpu-tap`, `drive-tap` or `net-tap`, both); in `app.rs`, `card_view` (a `CardView` of its own) and `card_link` (and `card_link_alt`) handle the new `Card`.
-5. Pictures: add cases to `scripts/shots-cards.json` and a `PULSE_OPEN` word in `logic::parse_open`.
+   A bar in a card draws its empty part in `Theme.track` (so does a legend swatch for that part), never `Theme.line`, which is nearly the card's own color.
+4. The tile: `tappable: root.cards-tappable` (off while Settings is open or "Detail cards" is off), `open` and `clicked => { root.card-toggled(N) }` (a bottom tile and its compact footer place, `gpu-tap`, `drive-tap` or `net-tap`, both); in `app.rs`, `card_view` (a `CardView` of its own) and `card_link` (and `card_link_alt`) handle the new `Card`.
+5. Pictures: add cases to `scripts/shots-cards.json` (a case may carry a `settings` object, written as `settings.json` before the start) and a `PULSE_OPEN` word in `logic::parse_open`, and add the word to `PULSE_OPEN` in the hook list under "Build and measure".
 
 ## Drives
 
@@ -369,6 +371,7 @@ Environment hooks, for tests and screenshots:
 - `PULSE_NOTRIM=1` turns off the working-set trim on hide.
 - `PULSE_RENDERER=skia` uses the GPU renderer (about 108 MB; the default software renderer is the reason memory stays low).
 - `PULSE_STRESS=1` feeds worst-case tile values and very long names (64 logical processors with a long model name and wide counts for the Processor card, app names, exe lines, Linux program labels with a count, 14 agent sessions (busy and idle, a long folder name, the home folder, none readable, two in one folder), 128 dev servers with 5-digit and several ports, the busy status line, very long network adapter names and models moving 999 MB/s each way), to check that every text ends in an ellipsis or wraps and nothing is cut.
+  `PULSE_STRESS_LEN=<n>` with it cuts or repeats the first Linux label to n characters, to sweep the lengths around the point where it starts to be cut.
 - `PULSE_SCALE=<factor>` (1.0 to 4.0) forces the display scale: Slint draws at that factor, the window is sized and placed (12 logical px from the work-area corner) at that factor, the app icons are asked for at the scaled pixel size (36 px at 1.5) and the tray icon size follows it.
   It simulates scaling on a 100% monitor for screenshots; it is not a real scaled monitor, and per-monitor DPI changes when dragging between monitors are untested.
 - `PULSE_DRIVES=<count>` adds made-up drives after the real ones (or the sample's C:) until there are that many (taking the free letters from D: to Z:), to see several drives on a PC with one: the first one added, D: "Games", is nearly full, so the header warns "Drive D: is nearly full" while the Drive tile stays on the favorite.
