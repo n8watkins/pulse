@@ -154,6 +154,7 @@ A push is a few additions; the chart paths are only built while a card is open.
 2. The model: a function in `apps/native/src/detail.rs` like `memory`, returning plain strings and the chart from `detail::chart`, with unit tests; add the card to `Card` and `Card::ALL`, and its closed compact height to `dense_height` (the compact panel keeps room for the tallest, `dense_height_max`).
 3. The view: a component in `ui/panel.slint` like `MemoryCard` or `ProcessorCard`, built from `CardFrame`, `CardHead`, `HistoryChart`, `LegendItem`, `GrowLine`, `CoreBars`, `MoreRow`, `CardTable` and `CardCaption`; its data struct; an instance in the panel's scrolling area next to `mem` and `cpu`, with its `join-x` and `join-w` under its tile; and `card-target` and `card-more-top` taking its height and its More row.
    A card of the bottom row (Graphics 3, Drives 4, Network 5) is built like `GraphicsCard` instead: its `CardFrame` has `join: 0px` (the panel draws its joiner), it goes in `low-scroll` under its own comment, and it sets the three lines of its block (`gpu-low-full`, `-more-top`, `-prev-top`, positions from its own top, gated by its number); its compact height counts the joiner too.
+   Its `full-h` is its own height (`body.preferred-height`), and it takes `extra-h: root.low-extra`, the room beyond that height which keeps the list above on whole rows: its body is `body.preferred-height + root.extra-h` tall with `alignment: stretch`, and only its chart stretches (`preferred-height`/`min-height` its own height, `max-height` twice that, `HistoryChart.view-h` its own plot height), so the room is never a blank band.
    Two links show as icons through `CardHead`'s `icon1`/`name1` and `icon2`/`name2`, with a `CardTip` under the head; the second link is `card-link-alt`.
 4. The tile: `tappable`, `open` and `clicked => { root.card-toggled(N) }` (a bottom tile and its compact footer place, `gpu-tap`, `drive-tap` or `net-tap`, both); in `app.rs`, `card_view` (a `CardView` of its own) and `card_link` (and `card_link_alt`) handle the new `Card`.
 5. Pictures: add cases to `scripts/shots-cards.json` and a `PULSE_OPEN` word in `logic::parse_open`.
@@ -211,8 +212,7 @@ In the compact footer a hidden tile's figure is left out, and with nothing shown
 
 The Graphics tile opens the Graphics card (see "Detail cards"); the favorite card is chosen in Settings.
 The Drive tile opens the Drives card, whose lines have a star each: a filled star is the favorite; clicking another star makes it the favorite, clicking the filled one goes back to Automatic.
-Settings chooses too.
-(The list of graphics cards over the bottom tiles, `PULSE_OPEN=cards`, is no longer opened by the tile; Esc, its close button, a click anywhere else or hiding the panel closes it.)
+With more than one drive, Settings chooses too.
 
 A hidden tile's reading is skipped where that is cheap and safe (`pulse_readings::Wanted`): with Graphics hidden the card counters (both PDH queries, which expand over every process) are not read; with Drive hidden the drives' speed counters are closed.
 The drives' free space is always read (the header warns about a nearly full drive whether or not the tile is shown), and the network and battery readings are one cheap call each, kept, so the tray tooltip and the Settings row for a battery stay right.
@@ -356,7 +356,7 @@ Environment hooks, for tests and screenshots:
   It works with `PULSE_SAMPLE=1`, with the real reader, and with `PULSE_STRESS=1`, whose cards carry the widest figures (100% on compute, a very long name, "95.9 of 96 GB"); without it the sample and the stress data have one card.
 - `PULSE_BATTERY=<percent>,<plugged 0|1>` replaces the battery reading (for example `12,0` or `80,1`), to see the Battery tile on a desktop PC.
 - `PULSE_WORK_H=<logical px>` pretends the work area is that tall, to check the panel on a short display.
-- `PULSE_OPEN=settings|settings-end|cards|memory|memory-more|processor|processor-more|graphics|drives|drives-more` starts with the Settings screen, Settings scrolled to its end, the list of cards open (for screenshots; the list needs more than one card, see `PULSE_GPUS`, and the expanded view), the Memory, Processor or Drives card open with More closed or open, or the Graphics card open (it has no More).
+- `PULSE_OPEN=settings|settings-end|memory|memory-more|processor|processor-more|graphics|drives|drives-more` starts with the Settings screen, Settings scrolled to its end, the Memory, Processor or Drives card open with More closed or open, or the Graphics card open (it has no More).
   With `PULSE_STRESS=1` the Graphics card's cards carry the widest rows: 100 °C with a 110 °C hotspot, and a built-in card sharing 15.9 GB.
 - `PULSE_RANGE=3m|1h|24h` is the range a detail card opens on (1 hour otherwise).
   With `PULSE_SAMPLE=1` the history starts with a made-up day, the same on every run, so every range is drawn whole.
@@ -374,6 +374,8 @@ Environment hooks, for tests and screenshots:
 - `PULSE_SETTINGS_DIR=<folder>` keeps `settings.json` in that folder instead of `%APPDATA%\Pulse` (test runs use it).
 - `PULSE_INSTANCE_NAME=<name>` gives a test run its own single-instance name, so it never pokes the real panel.
 - `PULSE_AUTOSTART_NAME=<name>` names the Run-key value a test run would write.
+- `PULSE_UPDATE_FEED=<address>` makes any copy check that feed for updates (2 s after start, then every 6 hours) and install from it on a click; without it only the installed `Pulse.exe` checks (see "Updates").
+  A release build accepts only `https:` feeds; a `test-updates` build also accepts `http://127.0.0.1`.
 - With any of `PULSE_SAMPLE`, `PULSE_SHOW`, `PULSE_SELFTEST`, `PULSE_MEM_PCT`, `PULSE_SETTINGS_DIR` or `PULSE_INSTANCE_NAME` set, the app does not bring the Run key in line with the setting at start.
   Neither does any exe not named `Pulse.exe` (development builds are `pulse-native.exe`).
   The check at start never takes the Run value over from another existing copy of Pulse; the Settings switch and the tray item write it for the running exe.
@@ -406,7 +408,8 @@ The version is the workspace version in the root `Cargo.toml`; the exe, its vers
 
 Every installer that is handed out has its own version number, so two builds are never told apart by date alone.
 Raise the version in a pull request before building one: the middle number for a round with new features (0.2.0 to 0.3.0), the last number for a round of fixes only (0.2.0 to 0.2.1).
-Run `cargo update --workspace` so `Cargo.lock` follows, then publish the installer as a GitHub release tagged `v<version>` on the commit it was built from.
+Run `cargo update --workspace` so `Cargo.lock` follows.
+Then build, sign and publish from the merged commit, as below; the release is a draft until the owner publishes it, and nothing reaches an installed Pulse before that.
 
 1. Build the exe with the Windows toolchain: `cargo.exe build --release -p pulse-native`, with `--target-dir` pointing at a Windows folder when the source is inside WSL.
    `apps/native/build.rs` embeds the icon (`apps/native/assets/pulse.ico`), the version details (ProductName and FileDescription "Pulse", company "n8builds.dev") and a manifest (per-monitor-v2 DPI, Windows 10 and 11) through `rc.exe`.
@@ -417,9 +420,40 @@ Run `cargo update --workspace` so `Cargo.lock` follows, then publish the install
 4. Build the installer on Windows: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-installer.ps1 -Exe <pulse-native.exe> -Out <folder>` writes `Pulse-<version>-setup.exe`.
    It uses the `makensis.exe` of the NSIS that Tauri downloaded (`%LOCALAPPDATA%\tauri\NSIS`), or one on PATH, or `-Makensis <path>`.
    `-TestName "Pulse Test"` builds an installer that uses that name for the folder, shortcut, uninstall entry, Run-key value and settings folder, so it never touches a real Pulse install.
+   Without `-TestName` it refuses an exe that has no updater key or was built with the `test-updates` feature (see "Updates" below), so a release can never ship either.
+5. Sign the setup and write the update feed, in WSL from the repository root at the same commit: `pass-env run -- scripts/sign-release.sh <folder>/Pulse-<version>-setup.exe`.
+   It signs with `tauri signer sign --app-version <version>` (Tauri CLI 2.12.4 through `npx`), which writes `Pulse-<version>-setup.exe.sig`; checks that signature with Pulse's own code and the key built into this commit (`update::tests::release_setup_verifies`); and writes `pulse-windows.json` with `scripts/write-feed.py`, naming the setup at `https://github.com/n8watkins/pulse/releases/download/v<version>/Pulse-<version>-setup.exe`.
+   The key comes from the password store through `pass-env` (`.env.pass` maps `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` to their entries); it is never typed, printed or stored in the repository.
+6. Make a draft release with the three files: `gh release create v<version> --draft --target <commit> --title "Pulse <version>" --notes-file <notes> <folder>/Pulse-<version>-setup.exe <folder>/Pulse-<version>-setup.exe.sig <folder>/pulse-windows.json`.
+7. The owner reviews the draft and publishes it.
+   Publishing creates the tag and makes it the latest release, and from then on every installed Pulse 0.7.0 or later offers it.
+   An agent never publishes a release or creates a tag.
+
+### Updates
+
+Pulse 0.7.0 and later update themselves, as Traybay does (`apps/native/src/update.rs`, on `n8-update` from [native-kit](https://github.com/n8watkins/native-kit)):
+
+- The installed copy reads `https://github.com/n8watkins/pulse/releases/latest/download/pulse-windows.json` 30 s after it starts and every 6 hours, each time on a short-lived thread (a few hundred bytes; the working set is trimmed again afterwards while the panel is hidden).
+- A newer version puts a dot on the Settings gear and a row in Settings ("Pulse x.y.z is available", Install); the compact view says it on its About line, with an Install link.
+- Nothing is downloaded or installed without that click.
+  The click reads the feed again, downloads the setup, checks its minisign signature against the public key built into the exe (`PULSE_KEY`) and that it was signed for the version the feed announces, starts it with `/P /UPDATE /R /ARGS <Pulse's own arguments>` (a progress bar, no questions) and closes Pulse; the setup closes any Pulse still running from its folder, installs, and starts Pulse again with the same arguments.
+  A bad or missing signature installs nothing, and the row says so with Try again.
+- Only `Pulse.exe` with no test hook set checks or installs (the same rule as "Start with Windows").
+  Development builds, test runs and measuring runs do nothing, unless a test names a feed of its own with `PULSE_UPDATE_FEED`.
+- A build whose `PULSE_KEY` is empty checks and installs nothing at all, and `build-installer.ps1` refuses to make a release setup from it.
+  The key must be in place before 0.7.0 is built: a copy that ships without it can never update itself, and its users would need another hand install.
+- Every release from 0.7.0 on must carry `pulse-windows.json`; a latest release without one means installed copies see no update (they say nothing and look again later).
+  A draft or pre-release is never "latest", so it is never offered.
+- The updater key is permanent: every installed copy trusts only the public key it was built with, so a new key pair means a hand install for everyone.
+  The public half is `PULSE_KEY` in `apps/native/src/update.rs` (base64 of minisign's public key file, as `tauri signer generate` writes the `.pub` file); the private half and its password live only in the password store.
+- `.github/workflows/update.yml` tests all of this on GitHub's runners with a throwaway key made in the run: the signing steps above, and on Windows a test build (`--features test-updates`, which trusts the throwaway key and a feed on `127.0.0.1`, and reads the test switch `--install-update`) installed as "Pulse Test", refusing a bad signature, then updating itself from a good feed and coming back with its arguments; it also takes pictures of the update row and measures memory with and without a feed.
 
 The installer is per-user (no administrator rights): it installs to `%LOCALAPPDATA%\Programs\Pulse`, adds a Start menu shortcut and an Add/Remove Programs entry under HKCU, and closes a running Pulse from that folder first: it runs the installed `Pulse.exe --quit` (only when that exe is version 0.1.0 or later; waits up to 10 s, and ends that one launched process if it is still there), then, as a last resort only, ends any process still running from that exact folder (matched by full path, so a copy running from another folder is left alone).
 Silent install: `/S` (starts Pulse at the end unless `/NORUN` is given).
+Passive install: `/P` (a progress bar, no questions, no finish page; starts Pulse at the end the same way).
+The updater adds `/UPDATE /R /ARGS <arguments>`: an update starts Pulse again only with `/R`, with the arguments after `/ARGS`, and keeps the Start menu shortcut as it is.
+The exe is replaced by renaming (the old one is set aside as `Pulse.exe.old` until the new one is in place), so a locked file never raises a dialog; a passive or silent install that cannot close Pulse or replace it leaves with exit code 2 and, with `/R`, starts the Pulse that was there again.
+Every run appends what it did to `%TEMP%\Pulse setup.log`.
 Uninstall keeps the settings in `%APPDATA%\Pulse` unless you answer yes (a silent uninstall always keeps them).
 "Start with Windows" is owned by the app; the uninstaller only removes its Run value when it points into the install folder.
 

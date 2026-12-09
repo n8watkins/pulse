@@ -1,0 +1,362 @@
+name: Update
+
+# Pulse's self-update, tested the way a user gets it, on GitHub-hosted runners
+# only (never on a person's PC). Everything is signed with a throwaway key made
+# in the run; Pulse's own updater key is never used here.
+#
+#   signing      (Linux) the release steps of README "Release": a setup signed
+#                with `tauri signer sign --app-version`, the feed written by
+#                scripts/write-feed.py, and the signature checked by the app's
+#                own code (update::tests::release_setup_verifies).
+#   end-to-end   (Windows) a test build (feature test-updates, trusting the
+#                throwaway key, feed on 127.0.0.1) installed as "Pulse Test",
+#                then: a feed whose signature does not match installs nothing;
+#                a good feed is downloaded, verified and installed by Pulse
+#                itself (passive setup, /UPDATE /R /ARGS), and Pulse comes back
+#                with the same arguments. Then pictures of the update row and
+#                the build's memory with and without a feed to check.
+
+on:
+  pull_request:
+    paths:
+      - "apps/native/**"
+      - "installer/**"
+      - "scripts/build-installer.ps1"
+      - "scripts/write-feed.py"
+      - "scripts/shots.ps1"
+      - "scripts/measure.ps1"
+      - "scripts/shots-update.json"
+      - "Cargo.lock"
+      - ".github/workflows/update.yml"
+      - ".github/actions/nsis/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # The release steps' signer (README "Release"); the same CLI Traybay signs with.
+  TAURI_CLI: "@tauri-apps/cli@2.12.4"
+
+jobs:
+  signing:
+    name: Release signing (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Sign a stand-in setup with a throwaway key, as a release is signed
+        run: |
+          set -euo pipefail
+          npx --yes "$TAURI_CLI" signer generate --ci -w "$RUNNER_TEMP/throwaway.key" > /dev/null
+          mkdir -p dist
+          { printf 'MZ'; head -c 65536 /dev/urandom; } > dist/Pulse-9.8.7-setup.exe
+          TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/throwaway.key")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" \
+            npx --yes "$TAURI_CLI" signer sign --app-version 9.8.7 dist/Pulse-9.8.7-setup.exe > /dev/null
+          ls -l dist
+      - name: The feed names the release's setup and its signature
+        run: |
+          set -euo pipefail
+          python3 scripts/write-feed.py --version 9.8.7 --sig dist/Pulse-9.8.7-setup.exe.sig --out dist/pulse-windows.json
+          cat dist/pulse-windows.json
+          test "$(jq -r .version dist/pulse-windows.json)" = 9.8.7
+          test "$(jq -r '.platforms["windows-x86_64"].url' dist/pulse-windows.json)" = \
+            "https://github.com/n8watkins/pulse/releases/download/v9.8.7/Pulse-9.8.7-setup.exe"
+          test "$(jq -r '.platforms["windows-x86_64"].signature' dist/pulse-windows.json)" = "$(cat dist/Pulse-9.8.7-setup.exe.sig)"
+          # A signature made for another version is refused.
+          if python3 scripts/write-feed.py --version 9.8.8 --sig dist/Pulse-9.8.7-setup.exe.sig --out /dev/null; then
+            echo "::error::write-feed.py accepted a signature made for another version"; exit 1
+          fi
+      - name: The app's own check accepts it, and refuses it for another version
+        run: |
+          set -euo pipefail
+          export PULSE_TEST_UPDATE_PUBKEY="$(cat "$RUNNER_TEMP/throwaway.key.pub")"
+          # Absolute: cargo runs the test in apps/native.
+          export PULSE_VERIFY_SETUP="$PWD/dist/Pulse-9.8.7-setup.exe" PULSE_VERIFY_SIG="$PWD/dist/Pulse-9.8.7-setup.exe.sig"
+          PULSE_VERIFY_VERSION=9.8.7 cargo test --locked -p pulse-native --features test-updates -- --ignored release_setup_verifies --nocapture
+          # Refused for the right reason, not merely failed.
+          if PULSE_VERIFY_VERSION=9.8.8 cargo test --locked -p pulse-native --features test-updates -- --ignored release_setup_verifies > "$RUNNER_TEMP/wrong-version.log" 2>&1; then
+            echo "::error::the check accepted a setup signed for another version"; exit 1
+          fi
+          grep -F "signed for 9.8.7, but the feed announces 9.8.8" "$RUNNER_TEMP/wrong-version.log" \
+            || { cat "$RUNNER_TEMP/wrong-version.log"; echo "::error::refused, but not for the version"; exit 1; }
+      - name: A build without the updater key refuses to verify anything
+        run: |
+          set -euo pipefail
+          if grep -qE '^pub const PULSE_KEY: &str = "";' apps/native/src/update.rs; then
+            if PULSE_VERIFY_SETUP="$PWD/dist/Pulse-9.8.7-setup.exe" PULSE_VERIFY_SIG="$PWD/dist/Pulse-9.8.7-setup.exe.sig" PULSE_VERIFY_VERSION=9.8.7 \
+              cargo test --locked -p pulse-native -- --ignored release_setup_verifies > "$RUNNER_TEMP/no-key.log" 2>&1; then
+              echo "::error::a build with no key verified a setup"; exit 1
+            fi
+            grep -F "this build has no updater key" "$RUNNER_TEMP/no-key.log" \
+              || { cat "$RUNNER_TEMP/no-key.log"; echo "::error::refused, but not for the missing key"; exit 1; }
+          fi
+
+  end-to-end:
+    name: Update, end to end (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the Rust toolchain from rust-toolchain.toml
+        shell: bash
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: A throwaway key, and a test build that trusts it
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx --yes "$TAURI_CLI" signer generate --ci -w "$RUNNER_TEMP/throwaway.key" > /dev/null
+          PULSE_TEST_UPDATE_PUBKEY="$(cat "$RUNNER_TEMP/throwaway.key.pub")" \
+            cargo build --release --locked -p pulse-native --features test-updates
+          mkdir -p out/exe
+          cp target/release/pulse-native.exe out/exe/test-updates.exe
+      - name: NSIS 3.11
+        uses: ./.github/actions/nsis
+      - name: Two test setups of the same exe, the second offered as a newer version
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $toml = Get-Content -Raw Cargo.toml
+          if ($toml -notmatch '(?ms)\[workspace\.package\].*?^version\s*=\s*"(\d+)\.(\d+)\.(\d+)"') { throw "no version" }
+          $old = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
+          $new = "$($Matches[1]).$([int]$Matches[2] + 1).0"
+          "OLD=$old" | Out-File -Append $env:GITHUB_ENV
+          "NEW=$new" | Out-File -Append $env:GITHUB_ENV
+          # In this PowerShell, not through powershell.exe -File: the NSIS path has spaces and
+          # parentheses, which do not survive being passed on as a native command line.
+          & .\scripts\build-installer.ps1 -Makensis $env:MAKENSIS -Exe out\exe\test-updates.exe -Out out\setup -TestName "Pulse Test"
+          & .\scripts\build-installer.ps1 -Makensis $env:MAKENSIS -Exe out\exe\test-updates.exe -Out out\setup -TestName "Pulse Test" -TestVersion $new
+          # A release setup is refused from a test build, for that reason.
+          $refusal = $null
+          try {
+            & .\scripts\build-installer.ps1 -Makensis $env:MAKENSIS -Exe out\exe\test-updates.exe -Out out\refused
+          } catch {
+            $refusal = "$_"
+          }
+          if (-not $refusal) { throw "build-installer built a release setup from a test-updates exe" }
+          if ($refusal -notmatch "test-updates feature") { throw "refused, but not for the test build: $refusal" }
+          Write-Output "Refused as it should be: $refusal"
+          if (Test-Path out\refused\*.exe) { throw "a refused release setup was written anyway" }
+      - name: A release build makes a release setup only when it has the updater key
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          cargo build --release --locked -p pulse-native
+          if ($LASTEXITCODE -ne 0) { throw "release build failed" }
+          Copy-Item target\release\pulse-native.exe out\exe\release.exe
+          $keyless = Select-String -Path apps\native\src\update.rs -Pattern '^pub const PULSE_KEY: &str = "";' -Quiet
+          $refusal = $null
+          try {
+            & .\scripts\build-installer.ps1 -Makensis $env:MAKENSIS -Exe out\exe\release.exe -Out out\release
+          } catch {
+            $refusal = "$_"
+          }
+          if ($keyless) {
+            if ($refusal -notmatch "no updater key") { throw "a release build without a key was not refused for it: $refusal" }
+            Write-Output "No key yet, so no release setup: $refusal"
+          } else {
+            if ($refusal) { throw "a release build with the key was refused: $refusal" }
+            Write-Output "The key is built in; the release setup builds."
+          }
+          Get-ChildItem out\setup | Format-Table Name, Length
+      - name: Sign the newer setup and write the feeds
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out/feed/good out/feed/bad
+          cp "out/setup/Pulse Test-$NEW-setup.exe" out/feed/setup.exe
+          cp "out/setup/Pulse Test-$OLD-setup.exe" out/feed/other.exe
+          export TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/throwaway.key")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
+          npx --yes "$TAURI_CLI" signer sign --app-version "$NEW" out/feed/setup.exe > /dev/null
+          # A signature by the right key, for the right version, of another file.
+          npx --yes "$TAURI_CLI" signer sign --app-version "$NEW" out/feed/other.exe > /dev/null
+          python scripts/write-feed.py --version "$NEW" --sig out/feed/setup.exe.sig \
+            --url http://127.0.0.1:8765/setup.exe --out out/feed/good/pulse-windows.json
+          python scripts/write-feed.py --version "$NEW" --sig out/feed/other.exe.sig \
+            --url http://127.0.0.1:8765/setup.exe --out out/feed/bad/pulse-windows.json
+          # The running version itself: up to date, nothing to show.
+          mkdir -p out/feed/current
+          cp out/feed/other.exe out/feed/current.exe
+          npx --yes "$TAURI_CLI" signer sign --app-version "$OLD" out/feed/current.exe > /dev/null
+          python scripts/write-feed.py --version "$OLD" --sig out/feed/current.exe.sig \
+            --url http://127.0.0.1:8765/current.exe --out out/feed/current/pulse-windows.json
+          cat out/feed/good/pulse-windows.json
+      - name: Install the older test setup, then update it from the feeds
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $name = "Pulse Test"
+          $dir = Join-Path $env:LOCALAPPDATA "Programs\$name"
+          $exe = Join-Path $dir "$name.exe"
+          $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$name"
+          $log = Join-Path $env:TEMP "$name setup.log"
+          $feedDir = (Resolve-Path out\feed).Path
+          function Ours { @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and ($_.ExecutablePath -ieq $exe) }) }
+          function Installed { (Get-ItemProperty -Path $key -ErrorAction SilentlyContinue).DisplayVersion }
+          function StartPulse($feed, [string[]]$arguments) {
+            $env:PULSE_UPDATE_FEED = $feed
+            $env:PULSE_SETTINGS_DIR = Join-Path $env:RUNNER_TEMP "pulse-e2e-settings"
+            $env:PULSE_INSTANCE_NAME = "pulse-update-e2e"
+            $env:PULSE_AUTOSTART_NAME = "Pulse Update E2E"
+            New-Item -ItemType Directory -Force $env:PULSE_SETTINGS_DIR | Out-Null
+            # Not -Wait: Pulse keeps running, and the setup it starts starts Pulse again.
+            return Start-Process -FilePath $exe -ArgumentList $arguments -PassThru
+          }
+          $server = Start-Process -FilePath python -ArgumentList "-m", "http.server", "8765", "--bind", "127.0.0.1", "--directory", "`"$feedDir`"" -PassThru -WindowStyle Hidden
+          try {
+            # 1. The older version, silently, without starting it (wait on the setup process only).
+            $setup = Start-Process -FilePath "out\setup\$name-$env:OLD-setup.exe" -ArgumentList "/S", "/NORUN" -PassThru
+            $setup.WaitForExit()
+            if ($setup.ExitCode -ne 0) { throw "the first install failed: $($setup.ExitCode)" }
+            if ((Installed) -ne $env:OLD) { throw "installed: $(Installed), expected $env:OLD" }
+            Write-Output "Installed $name $env:OLD at $exe"
+
+            # 2. A feed whose signature is for another file: nothing is installed, Pulse keeps running.
+            $p = StartPulse "http://127.0.0.1:8765/bad/pulse-windows.json" @("--install-update", "--e2e")
+            Start-Sleep -Seconds 25
+            if ($p.HasExited) { throw "Pulse exited on a bad signature (exit $($p.ExitCode))" }
+            if ((Installed) -ne $env:OLD) { throw "a bad signature installed $(Installed)" }
+            if ((Test-Path $log) -and (Select-String -Path $log -SimpleMatch "$name $env:NEW setup" -Quiet)) {
+              throw "a setup of $env:NEW ran on a bad signature"
+            }
+            Write-Output "Bad signature: nothing installed, Pulse still running (pid $($p.Id))"
+            Stop-Process -Id $p.Id -Force
+            $p.WaitForExit(10000) | Out-Null
+
+            # 3. The good feed: Pulse downloads, verifies and starts the passive setup, which closes
+            #    Pulse, installs and starts it again with the same arguments.
+            $p = StartPulse "http://127.0.0.1:8765/good/pulse-windows.json" @("--install-update", "--e2e", "`"two words`"")
+            $deadline = (Get-Date).AddSeconds(180)
+            $back = $null
+            while ((Get-Date) -lt $deadline) {
+              Start-Sleep -Seconds 2
+              if ((Installed) -ne $env:NEW) { continue }
+              # Not the setup's own `--quit` request, which runs the old exe for a moment.
+              $back = Ours | Where-Object { $_.ProcessId -ne $p.Id -and $_.CommandLine -notmatch '--quit' } | Select-Object -First 1
+              if ($back) { break }
+            }
+            if (Test-Path $log) { Write-Output "--- $log"; Get-Content $log }
+            if ((Installed) -ne $env:NEW) { throw "not updated: installed $(Installed), expected $env:NEW" }
+            if (-not $back) { throw "the setup did not start Pulse again" }
+            if (-not $p.HasExited) { throw "the Pulse that started the update is still running" }
+            Write-Output "Updated to $env:NEW; Pulse started again: $($back.CommandLine)"
+            $line = $back.CommandLine
+            if ($line -notmatch '--e2e' -or $line -notmatch '"two words"') { throw "the restart lost the arguments: $line" }
+            if ($line -match '--install-update') { throw "the restart kept the test switch: $line" }
+            if (Test-Path "$exe.old") { throw "$exe.old was left behind" }
+          } finally {
+            Ours | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+            Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
+            $un = Join-Path $dir "Uninstall.exe"
+            if (Test-Path $un) {
+              $u = Start-Process -FilePath $un -ArgumentList "/S" -PassThru
+              $u.WaitForExit()
+            }
+          }
+      - name: Pictures of the update row
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $server = Start-Process -FilePath python -ArgumentList "-m", "http.server", "8765", "--bind", "127.0.0.1", "--directory", "`"$((Resolve-Path out\feed).Path)`"" -PassThru -WindowStyle Hidden
+          try {
+            $env:PULSE_UPDATE_FEED = "http://127.0.0.1:8765/good/pulse-windows.json"
+            powershell -NoProfile -ExecutionPolicy Bypass -File scripts\shots.ps1 -Exe out\exe\test-updates.exe -Out out\shots -CasesFile scripts\shots-update.json
+            if ($LASTEXITCODE -ne 0) { throw "shots.ps1 failed" }
+          } finally {
+            Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
+            Remove-Item out\shots\pulse-shot-copy.exe -ErrorAction SilentlyContinue
+            Remove-Item out\shots\settings -Recurse -ErrorAction SilentlyContinue
+          }
+      - name: Processor time while hidden, by update state
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $server = Start-Process -FilePath python -ArgumentList "-m", "http.server", "8765", "--bind", "127.0.0.1", "--directory", "`"$((Resolve-Path out\feed).Path)`"" -PassThru -WindowStyle Hidden
+          function Cpu([string]$feed, [int]$run) {
+            $env:PULSE_SAMPLE = "1"
+            $env:PULSE_SETTINGS_DIR = Join-Path $env:RUNNER_TEMP ("pulse-cpu-" + [guid]::NewGuid().ToString("N"))
+            New-Item -ItemType Directory -Force $env:PULSE_SETTINGS_DIR | Out-Null
+            $env:PULSE_INSTANCE_NAME = "pulse-cpu-" + [guid]::NewGuid().ToString("N")
+            $env:PULSE_AUTOSTART_NAME = "Pulse CPU test"
+            if ($feed) { $env:PULSE_UPDATE_FEED = "http://127.0.0.1:8765/$feed/pulse-windows.json" } else { Remove-Item env:PULSE_UPDATE_FEED -ErrorAction SilentlyContinue }
+            $p = Start-Process -FilePath out\exe\test-updates.exe -PassThru
+            Start-Sleep -Seconds 12
+            $p.Refresh(); $c0 = $p.TotalProcessorTime; $t0 = Get-Date
+            Start-Sleep -Seconds 40
+            $p.Refresh(); $c1 = $p.TotalProcessorTime; $t1 = Get-Date
+            Stop-Process -Id $p.Id -Force
+            [pscustomobject]@{ feed = $(if ($feed) { $feed } else { "none" }); run = $run; cpuPctOfOneCore = [math]::Round(100 * ($c1 - $c0).TotalSeconds / ($t1 - $t0).TotalSeconds, 3) }
+          }
+          try {
+            $rows = foreach ($run in 1..2) { foreach ($feed in @("", "current", "good")) { Cpu $feed $run } }
+          } finally {
+            Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
+          }
+          $rows | Format-Table -AutoSize | Out-String | Write-Output
+          $rows | ConvertTo-Json | Set-Content out\cpu-by-state.json
+          # A pending update must cost nothing while hidden (the panel is only updated when shown).
+          foreach ($run in 1..2) {
+            $none = ($rows | Where-Object { $_.run -eq $run -and $_.feed -eq "none" }).cpuPctOfOneCore
+            foreach ($r in $rows | Where-Object { $_.run -eq $run -and $_.feed -ne "none" }) {
+              if ($r.cpuPctOfOneCore -gt $none + 0.05) { throw "hidden with feed '$($r.feed)': $($r.cpuPctOfOneCore)% of one core, $none% without a feed" }
+            }
+          }
+      - name: Memory with and without a feed to check
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\measure.ps1 -Exe out\exe\test-updates.exe -Out out\measure-off -IdleSeconds 45 -SettleSeconds 10
+          $server = Start-Process -FilePath python -ArgumentList "-m", "http.server", "8765", "--bind", "127.0.0.1", "--directory", "`"$((Resolve-Path out\feed).Path)`"" -PassThru -WindowStyle Hidden
+          try {
+            $env:PULSE_UPDATE_FEED = "http://127.0.0.1:8765/good/pulse-windows.json"
+            powershell -NoProfile -ExecutionPolicy Bypass -File scripts\measure.ps1 -Exe out\exe\test-updates.exe -Out out\measure-feed -IdleSeconds 45 -SettleSeconds 10
+          } finally {
+            Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
+          }
+          $rows = foreach ($side in @("off", "feed")) {
+            $r = Get-Content -Raw "out\measure-$side\report.json" | ConvertFrom-Json
+            [pscustomobject]@{
+              updates = $side
+              hiddenMb = $r.hidden.meanPrivateWorkingSetMb
+              hiddenNoTrimMb = $r.hiddenNoTrim.meanPrivateWorkingSetMb
+              hiddenCpuPct = $r.hidden.processorPctOfOneCore
+              openLightMb = $r.open.light.memory.meanPrivateWorkingSetMb
+              errors = ($r.errors -join "; ")
+            }
+          }
+          $rows | Format-Table -AutoSize | Out-String -Width 200 | Write-Output
+          $rows | ConvertTo-Json | Set-Content out\memory-updates.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pulse-update-e2e
+          path: |
+            out/shots
+            out/measure-off
+            out/measure-feed
+            out/memory-updates.json
+            out/cpu-by-state.json
+            out/feed/*.json
+            out/feed/*/*.json
+          if-no-files-found: warn
+          retention-days: 14

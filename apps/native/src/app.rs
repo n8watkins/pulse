@@ -8,7 +8,7 @@ use crate::logic::{self, ClickAction, OpenHook, Pending, PendingAction, Throttle
 use crate::notice;
 use crate::record::{self, Mods, Pressed, Step};
 use crate::tray;
-use crate::view::{self, AppView, Bottom, Dot, Fold, History, ListRow, Picks, RowKind};
+use crate::view::{self, AppView, Bottom, Dot, Fold, History, Picks, RowKind};
 use crate::win::{self, Hwnd};
 use pulse_platform::hotkey::{Combo, Listener};
 use pulse_platform::{Appearance, PanelView, Settings, Sort, autostart, single};
@@ -33,6 +33,8 @@ use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, Predefin
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 slint::include_modules!();
+
+mod update_ui;
 
 /// Reader tick while the panel is shown.
 const TICK: Duration = Duration::from_secs(2);
@@ -249,9 +251,6 @@ struct Knobs {
 struct Panel {
     ui: PanelWindow,
     model: Rc<VecModel<AppItem>>,
-    /// The lines of the list of drives and of the list of cards.
-    drive_list: Rc<VecModel<ListItem>>,
-    gpu_list: Rc<VecModel<ListItem>>,
     /// The Settings pickers' choices ("Automatic", then each).
     drive_choices: Rc<VecModel<SharedString>>,
     gpu_choices: Rc<VecModel<SharedString>>,
@@ -353,18 +352,6 @@ fn fill<T: Clone + 'static>(model: &VecModel<T>, items: impl Iterator<Item = T>)
         }
     } else {
         model.set_vec(items);
-    }
-}
-
-fn list_item(r: &ListRow) -> ListItem {
-    ListItem {
-        name: r.name.as_str().into(),
-        tag: r.tag.as_str().into(),
-        val: r.val.as_str().into(),
-        detail: r.detail.as_str().into(),
-        frac: r.frac,
-        low: r.low,
-        star: r.star,
     }
 }
 
@@ -530,8 +517,6 @@ impl Panel {
         ui.set_drive_low(t.drive_low);
         ui.set_drive_more(t.drive_more);
         ui.set_gpu_more(t.gpu_more);
-        fill(&self.drive_list, t.drive_rows.iter().map(list_item));
-        fill(&self.gpu_list, t.gpu_rows.iter().map(list_item));
         fill(
             &self.drive_choices,
             t.drive_options.iter().map(|s| s.as_str().into()),
@@ -542,14 +527,6 @@ impl Panel {
         );
         ui.set_drive_pick(i32::try_from(t.drive_pick).unwrap_or(0));
         ui.set_gpu_pick(i32::try_from(t.gpu_pick).unwrap_or(0));
-        // A list stays open only while it has more than one line and its tile
-        // is shown.
-        let list = ui.get_list_open();
-        if (list == 1 && !(t.drive_more && mode.shown.drive))
-            || (list == 2 && !(t.gpu_more && mode.shown.graphics))
-        {
-            ui.set_list_open(0);
-        }
         ui.set_has_battery(has_battery);
         ui.set_show_gpu(bottom.gpu);
         ui.set_show_drive(bottom.drive);
@@ -825,7 +802,6 @@ impl Panel {
         self.ui
             .set_card_range(i32::try_from(self.first_range.index()).unwrap_or(1));
         self.ui.set_card_more(false);
-        self.ui.set_list_open(0);
         // The figures first, so the card opens at its real height.
         self.apply_latest();
         self.ui.set_card(which);
@@ -957,43 +933,22 @@ impl Panel {
         self.after_favorite();
     }
 
-    /// A star in the list of drives (`cards` false) or cards was clicked.
-    fn star_clicked(&self, cards: bool, index: usize) {
-        let list = if cards {
-            &self.gpu_list
-        } else {
-            &self.drive_list
-        };
-        let Some(row) = list.row_data(index) else {
+    /// A drive's star in the Drives card was clicked: the drive becomes the
+    /// tile's, or a filled star goes back to Automatic.
+    fn drive_starred(&self, index: usize) {
+        let Some(row) = self.drives_rows.row_data(index) else {
             return;
         };
-        if cards {
-            let choice = {
-                let guard = self
-                    .latest
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                let Some(l) = guard.as_ref() else { return };
-                view::card_choice(&l.extra.gpus, index)
-            };
-            self.settings.borrow_mut().favorite_card = choice
-                .and_then(|c| view::after_star(row.star, c))
-                .map(|(name, nth)| pulse_platform::CardChoice {
-                    name,
-                    nth: u32::try_from(nth).unwrap_or(0),
-                });
-        } else {
-            let choice = {
-                let guard = self
-                    .latest
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                let Some(l) = guard.as_ref() else { return };
-                view::drive_choice(&l.extra.drives, index)
-            };
-            self.settings.borrow_mut().favorite_drive =
-                choice.and_then(|c| view::after_star(row.star, c));
-        }
+        let choice = {
+            let guard = self
+                .latest
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let Some(l) = guard.as_ref() else { return };
+            view::drive_choice(&l.extra.drives, index)
+        };
+        self.settings.borrow_mut().favorite_drive =
+            choice.and_then(|c| view::after_star(row.star, c));
         self.after_favorite();
     }
 
@@ -1024,7 +979,6 @@ impl Panel {
             let mut s = self.settings.borrow_mut();
             s.view = s.view.other();
         }
-        self.ui.set_list_open(0);
         self.save();
         self.sync_settings_ui();
         self.apply_latest();
@@ -1276,7 +1230,6 @@ impl Panel {
 
     fn open_settings(&self) {
         self.show_real_autostart();
-        self.ui.set_list_open(0);
         self.ui.set_settings_open(true);
     }
 
@@ -1404,10 +1357,7 @@ impl Panel {
             return true;
         }
         if ev.logical_key == Key::Named(NamedKey::Escape) {
-            if self.ui.get_list_open() != 0 {
-                // The list of drives or cards closes first.
-                self.ui.set_list_open(0);
-            } else if self.ui.get_settings_open() {
+            if self.ui.get_settings_open() {
                 self.close_settings();
             } else if self.card.get().is_some() {
                 // Then an open card.
@@ -1451,6 +1401,7 @@ impl Panel {
         self.shown.store(true, Ordering::Relaxed);
         self.avail_h.set(win::avail_height(h));
         self.apply_latest();
+        update_ui::sync(self);
         win::place(h, self.height.get());
         if let Some(tx) = measure {
             *self
@@ -1497,7 +1448,6 @@ impl Panel {
         self.visible.set(false);
         self.shown.store(false, Ordering::Relaxed);
         self.ago.stop();
-        self.ui.set_list_open(0);
         self.close_settings();
         // The panel opens again as it was before any card.
         self.close_card();
@@ -1853,12 +1803,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     );
     ui.set_panel_h(first_h);
     ui.set_compact(settings.view == PanelView::Compact);
-    let drive_list = Rc::new(VecModel::<ListItem>::default());
-    let gpu_list = Rc::new(VecModel::<ListItem>::default());
     let drive_choices = Rc::new(VecModel::<SharedString>::default());
     let gpu_choices = Rc::new(VecModel::<SharedString>::default());
-    ui.set_drive_list(ModelRc::from(drive_list.clone()));
-    ui.set_gpu_list(ModelRc::from(gpu_list.clone()));
     ui.set_drive_choices(ModelRc::from(drive_choices.clone()));
     ui.set_gpu_choices(ModelRc::from(gpu_choices.clone()));
 
@@ -1923,8 +1869,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let panel = Rc::new(Panel {
         ui,
         model,
-        drive_list,
-        gpu_list,
         drive_choices,
         gpu_choices,
         system_drive: pulse_readings::system_drive(),
@@ -1975,6 +1919,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(note) = hotkey_note {
         panel.set_note(&note, true);
     }
+    // Updates: the installed copy only, by the same rule as Start with Windows.
+    update_ui::start(autostart::auto_sync_allowed(&exe, cfg.test_run), &panel);
 
     panel.ui.window().on_close_requested(|| {
         with_panel(|p| p.hide(false));
@@ -2033,9 +1979,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     panel.ui.on_card_picked(|i| {
         with_panel(|p| p.pick_card(usize::try_from(i).unwrap_or(0)));
     });
-    panel.ui.on_star_clicked(|cards, i| {
-        with_panel(|p| p.star_clicked(cards, usize::try_from(i).unwrap_or(0)));
-    });
     panel.ui.on_field_clicked(|| {
         with_panel(|p| match record::click(p.recording.get()) {
             record::Click::Start => p.start_recording(),
@@ -2058,10 +2001,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     panel.ui.on_drive_charted(|i| {
         with_panel(|p| p.chart_drive(usize::try_from(i).unwrap_or(0)));
     });
-    // A star in the Drives card does what the list's star did: it makes the
-    // drive the tile's, or puts a filled one back to Automatic.
     panel.ui.on_drive_starred(|i| {
-        with_panel(|p| p.star_clicked(false, usize::try_from(i).unwrap_or(0)));
+        with_panel(|p| p.drive_starred(usize::try_from(i).unwrap_or(0)));
     });
     panel
         .ui
@@ -2258,7 +2199,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         // The sheet stays scrolled to its end as rows come in.
                         p.ui.set_scroll_end(true);
                     }
-                    Some(OpenHook::Cards) => p.ui.set_list_open(2),
                     Some(OpenHook::Card { card, more }) => {
                         p.toggle_card(card as i32);
                         if more {

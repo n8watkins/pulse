@@ -387,10 +387,8 @@ pub struct Tiles {
     /// No reading: smaller text, no bar fill.
     pub gpu_missing: bool,
     pub gpu_frac: f32,
-    /// More than one card: the tile opens the list of them.
+    /// More than one card: Settings has a row to choose the tile's.
     pub gpu_more: bool,
-    /// One line per card, in the reader's order (see [`ListRow`]).
-    pub gpu_rows: Vec<ListRow>,
     /// The Settings picker: "Automatic", then each card; and which is chosen
     /// (0, Automatic, also when the chosen card is away).
     pub gpu_options: Vec<String>,
@@ -401,10 +399,8 @@ pub struct Tiles {
     pub drive_key: String,
     pub drive_big: String,
     pub drive_sub: String,
-    /// More than one drive: the tile opens the list of them.
+    /// More than one drive: Settings has a row to choose the tile's.
     pub drive_more: bool,
-    /// One line per drive, in the reader's order.
-    pub drive_rows: Vec<ListRow>,
     pub drive_options: Vec<String>,
     pub drive_pick: usize,
     /// No drive could be read: smaller text, no bar fill.
@@ -419,25 +415,6 @@ pub struct Tiles {
     pub net_down: String,
     pub net_up: String,
     pub battery: Option<BatteryView>,
-}
-
-/// One line of the list of drives or of cards, ready to draw.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct ListRow {
-    /// "D:" or the card's name.
-    pub name: String,
-    /// After the name, muted: the volume label, or the kind of work.
-    pub tag: String,
-    /// The bold figure at the right: "38 GB free" or "12%".
-    pub val: String,
-    /// Under the name, muted: "of 931 GB \u{b7} 45 MB/s" or "9.2 of 16 GB video memory".
-    pub detail: String,
-    /// The thin bar, 0 to 1.
-    pub frac: f32,
-    /// A nearly full drive: the warning color.
-    pub low: bool,
-    /// The star is filled: this is the favorite.
-    pub star: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1385,55 +1362,6 @@ fn shown_card<'a>(x: &'a Extra, picks: &Picks) -> Option<&'a Gpu> {
     pulse_readings::favorite_gpu(&x.gpus, picks.card.as_ref().map(|(n, i)| (n.as_str(), *i)))
 }
 
-/// The list of drives, one line each. The star is filled on the favorite.
-fn drive_rows(drives: &[Drive], favorite: Option<&Drive>) -> Vec<ListRow> {
-    drives
-        .iter()
-        .map(|d| ListRow {
-            name: d.name.clone(),
-            tag: d.label.clone().unwrap_or_default(),
-            val: format!("{} free", format_bytes(d.free)),
-            detail: format!(
-                "of {} \u{b7} {}/s",
-                format_bytes(d.total),
-                format_bytes_at(d.read_bps.saturating_add(d.write_bps), 10.0)
-            ),
-            frac: d.used_share(),
-            low: d.free_under(DISK_LOW),
-            star: favorite.is_some_and(|f| std::ptr::eq(f, d)),
-        })
-        .collect()
-}
-
-/// The list of cards, one line each.
-fn gpu_rows(gpus: &[Gpu], favorite: Option<&Gpu>) -> Vec<ListRow> {
-    gpus.iter()
-        .map(|g| {
-            let memory = video_memory(g.mem_used, g.mem_total);
-            ListRow {
-                name: if g.name.is_empty() {
-                    "Graphics card".into()
-                } else {
-                    g.name.clone()
-                },
-                tag: gpu_tag(g).into(),
-                val: g.busy_pct.map_or_else(
-                    || "n/a".into(),
-                    |b| format!("{}%", round_half_up(f64::from(b))),
-                ),
-                detail: if memory.is_empty() {
-                    String::new()
-                } else {
-                    format!("{memory} video memory")
-                },
-                frac: g.busy_pct.map_or(0.0, |b| (b / 100.0).clamp(0.0, 1.0)),
-                low: false,
-                star: favorite.is_some_and(|f| std::ptr::eq(f, g)),
-            }
-        })
-        .collect()
-}
-
 /// "Automatic" first, then one entry per drive ("D: Games").
 fn drive_options(drives: &[Drive]) -> Vec<String> {
     std::iter::once("Automatic".to_owned())
@@ -1518,7 +1446,6 @@ fn tiles(x: &Extra, picks: &Picks) -> Tiles {
         gpu_missing: busy.is_none(),
         gpu_frac: busy.map_or(0.0, |g| (g / 100.0).clamp(0.0, 1.0)),
         gpu_more: x.gpus.len() > 1,
-        gpu_rows: gpu_rows(&x.gpus, card),
         gpu_options: gpu_options(&x.gpus),
         gpu_pick,
         drive_name: drive.map_or_else(String::new, |d| d.name.clone()),
@@ -1531,7 +1458,6 @@ fn tiles(x: &Extra, picks: &Picks) -> Tiles {
             )
         }),
         drive_more: x.drives.len() > 1,
-        drive_rows: drive_rows(&x.drives, fav_drive),
         drive_options: drive_options(&x.drives),
         drive_pick,
         drive_missing: drive.is_none(),
@@ -2326,11 +2252,11 @@ mod tests {
         );
         assert!(none.drive_missing && none.drive_frac == 0.0 && !none.drive_low);
         assert_eq!(none.drive_sub, "");
-        assert!(!none.drive_more && none.drive_rows.is_empty());
+        assert!(!none.drive_more);
     }
 
     #[test]
-    fn the_drive_list_has_a_line_per_drive_and_the_star_is_on_the_favorite() {
+    fn the_tile_shows_the_favorite_drive_and_the_picker_lists_each() {
         let mut d = drive("D:", 40, 931, 21 << 20);
         d.label = Some("Games".into());
         let x = Extra {
@@ -2346,26 +2272,16 @@ mod tests {
             ..Picks::default()
         };
         let t = tiles(&x, &auto);
-        assert_eq!(t.drive_rows.len(), 3);
-        let d = &t.drive_rows[1];
-        assert_eq!(
-            (d.name.as_str(), d.tag.as_str(), d.val.as_str()),
-            ("D:", "Games", "40.0 GB free")
-        );
-        assert_eq!(d.detail, "of 931 GB \u{b7} 42 MB/s");
-        assert!(d.low && (d.frac - 891.0 / 931.0).abs() < 1e-4);
-        assert_eq!(t.drive_rows[0].tag, "");
-        assert_eq!(t.drive_rows[2].val, "1100 GB free");
-        // The star is on the favorite (here the Automatic one), and moves with a choice.
-        let stars = |t: &Tiles| t.drive_rows.iter().map(|r| r.star).collect::<Vec<_>>();
-        assert_eq!(stars(&t), [true, false, false]);
+        assert!(t.drive_more);
+        // The tile shows the favorite (here the Automatic one), and follows a choice.
+        assert_eq!((t.drive_name.as_str(), t.drive_pick), ("C:", 0));
         let fav = Picks {
             drive: Some("E:".into()),
             ..auto.clone()
         };
-        assert_eq!(stars(&tiles(&x, &fav)), [false, false, true]);
-        // The nearly full D: takes neither the star nor the tile.
+        // The nearly full D: does not take the tile.
         assert_eq!(tiles(&x, &fav).drive_name, "E:");
+        assert_eq!(tiles(&x, &fav).drive_pick, 3);
         // The picker: Automatic, then each drive.
         assert_eq!(t.drive_options, ["Automatic", "C:", "D: Games", "E:"]);
     }
@@ -2399,7 +2315,7 @@ mod tests {
         let t = tiles(&Extra::stress(25), &Picks::default());
         assert_eq!(t.drive_key, "Drive W: free");
         assert!(t.drive_more);
-        assert_eq!(t.drive_rows.len(), 25);
+        assert_eq!(t.drive_options.len(), 26);
         // Asking for more than 25 is capped, and there is never a C: to take the tile.
         assert_eq!(Extra::stress(99).drives.len(), 25);
         assert!(Extra::stress(99).drives.iter().all(|d| d.name != "C:"));
@@ -3186,19 +3102,7 @@ mod tests {
         };
         let t = tiles(&x, &gone);
         assert_eq!((t.gpu_head.as_str(), t.gpu_pick), ("RX 7800 XT", 0));
-        // The list: a line per card with the work, the figure and the memory.
-        let t = tiles(&x, &Picks::default());
-        assert_eq!(t.gpu_rows.len(), 2);
-        let (a, b) = (&t.gpu_rows[0], &t.gpu_rows[1]);
-        assert_eq!(
-            (a.name.as_str(), a.val.as_str()),
-            ("AMD Radeon(TM) Graphics", "90%")
-        );
-        assert_eq!(a.detail, "0.2 of 0.5 GB video memory");
-        assert_eq!(b.detail, "6.0 of 16 GB video memory");
-        assert_eq!((a.star, b.star), (false, true));
-        assert!(!a.low && !b.low);
-        // One card: nothing to open.
+        // One card: nothing to choose.
         let one = Extra {
             gpus: vec![big()],
             ..Extra::default()
@@ -3206,13 +3110,6 @@ mod tests {
         let t = tiles(&one, &Picks::default());
         assert!(!t.gpu_more);
         assert_eq!(t.gpu_head, "Graphics", "one card keeps the plain title");
-        // No reading from a card: "n/a" in the list.
-        let mut quiet = big();
-        quiet.busy_pct = None;
-        quiet.lead = None;
-        let rows = gpu_rows(&[quiet], None);
-        assert_eq!(rows[0].val, "n/a");
-        assert_eq!(rows[0].frac, 0.0);
     }
 
     #[test]
@@ -3251,8 +3148,6 @@ mod tests {
                 "NVIDIA GeForce RTX 3060 (2)"
             ]
         );
-        let stars: Vec<bool> = t.gpu_rows.iter().map(|r| r.star).collect();
-        assert_eq!(stars, [false, true]);
     }
 
     #[test]

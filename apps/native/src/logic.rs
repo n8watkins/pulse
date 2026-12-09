@@ -179,8 +179,6 @@ pub enum OpenHook {
     Settings,
     /// Settings, scrolled to its end.
     SettingsEnd,
-    /// The list of graphics cards over the tiles.
-    Cards,
     /// A detail card, More closed or (`memory-more`, `processor-more`,
     /// `drives-more`) open.
     Card {
@@ -189,7 +187,7 @@ pub enum OpenHook {
     },
 }
 
-/// `PULSE_OPEN=settings|settings-end|cards|memory|memory-more|processor|processor-more|graphics|drives|drives-more`
+/// `PULSE_OPEN=settings|settings-end|memory|memory-more|processor|processor-more|graphics|drives|drives-more`
 /// (any case); anything else opens nothing. The Graphics card has no More.
 pub fn parse_open(v: &str) -> Option<OpenHook> {
     use crate::detail::Card;
@@ -197,7 +195,6 @@ pub fn parse_open(v: &str) -> Option<OpenHook> {
     match v.trim().to_ascii_lowercase().as_str() {
         "settings" => Some(OpenHook::Settings),
         "settings-end" => Some(OpenHook::SettingsEnd),
-        "cards" => Some(OpenHook::Cards),
         "memory" => card(Card::Memory, false),
         "memory-more" => card(Card::Memory, true),
         "processor" => card(Card::Processor, false),
@@ -268,7 +265,6 @@ mod tests {
     fn the_open_hook_parses() {
         assert_eq!(parse_open("settings"), Some(OpenHook::Settings));
         assert_eq!(parse_open("Settings-End"), Some(OpenHook::SettingsEnd));
-        assert_eq!(parse_open("CARDS"), Some(OpenHook::Cards));
         use crate::detail::Card;
         let card = |card, more| Some(OpenHook::Card { card, more });
         assert_eq!(parse_open(" Drives "), card(Card::Drives, false));
@@ -283,7 +279,7 @@ mod tests {
         assert_eq!(parse_range(" 3M "), Some(Range::Min3));
         assert_eq!(parse_range("1h"), Some(Range::Hour1));
         assert_eq!(parse_range("day"), None);
-        for bad in ["", "1", "list", "drive", "cpu", "processor-less"] {
+        for bad in ["", "1", "list", "cards", "drive", "cpu", "processor-less"] {
             assert_eq!(parse_open(bad), None, "{bad:?}");
         }
     }
