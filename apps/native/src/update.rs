@@ -49,7 +49,7 @@ pub const FEED_ENV: &str = "PULSE_UPDATE_FEED";
     feature = "test-updates",
     allow(dead_code, reason = "a test build trusts its throwaway key instead")
 )]
-pub const PULSE_KEY: &str = "";
+pub const PULSE_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDA2QzdDOUY3NTZDNEUzRUUKUldUdTQ4Ulc5OG5IQmwwM1dXVk15TERNdGlPSTVEaFFkVVVnYlk4ejIzcHNOV1REaXdLa3RuRXcK";
 
 /// The key this build trusts: Pulse's, or in a test build the throwaway key
 /// CI made for it, fixed at compile time.
