@@ -33,6 +33,8 @@ export global Theme {
     out property <color> c-cpu: dark ? #60a5fa : #2563eb;
     out property <color> c-mem: dark ? #a78bfa : #7c3aed;
     out property <color> c-gpu: dark ? #fbbf24 : #d97706;
+    // The Graphics chart's second card (its line is dashed too).
+    out property <color> c-gpu2: dark ? #fed7aa : #7c2d12;
     out property <color> c-drive: dark ? #2dd4bf : #0d9488;
     out property <color> c-net: dark ? #f472b6 : #db2777;
     out property <duration> motion: animate ? 400ms : 0ms;
@@ -361,6 +363,12 @@ component Scroll inherits Rectangle {
     // A short fade over each edge that has more content beyond it, so text
     // cut by an edge reads as "more this way", never as a half-cut line.
     in property <bool> fade-edges: false;
+    // The color the fades go to: the background behind the area.
+    in property <color> fade-color: Theme.bg;
+    // The fades' outer corners, for an area with round corners.
+    in property <length> fade-radius: 0px;
+    // Whether the thumb shows when the content is taller than the area.
+    in property <bool> show-thumb: true;
     // How far the content is scrolled down (0 at the top).
     out property <length> offset: -fl.content-y;
     changed stick-end => {
@@ -390,18 +398,22 @@ component Scroll inherits Rectangle {
         y: 0;
         width: root.width;
         height: 18px;
-        background: @linear-gradient(180deg, Theme.bg 0%, Theme.bg.with-alpha(0) 100%);
+        background: @linear-gradient(180deg, root.fade-color 0%, root.fade-color.with-alpha(0) 100%);
+        border-top-left-radius: root.fade-radius;
+        border-top-right-radius: root.fade-radius;
     }
 
     if root.fade-edges && fl.content-y > root.height - root.content-h + 1px: Rectangle {
         y: root.height - 18px;
         width: root.width;
         height: 18px;
-        background: @linear-gradient(180deg, Theme.bg.with-alpha(0) 0%, Theme.bg 100%);
+        background: @linear-gradient(180deg, root.fade-color.with-alpha(0) 0%, root.fade-color 100%);
+        border-bottom-left-radius: root.fade-radius;
+        border-bottom-right-radius: root.fade-radius;
     }
 
     Rectangle {
-        visible: root.content-h > root.height + 0.5px;
+        visible: root.show-thumb && root.content-h > root.height + 0.5px;
         x: root.width - root.thumb-inset;
         width: 3px;
         height: max(24px, root.height * root.height / root.content-h);
@@ -749,16 +761,23 @@ component Tile inherits Rectangle {
     // More than one drive or card: the tile is a button that opens the list
     // of them, with a small chevron (down closed, up open) to say so.
     in property <bool> more: false;
+    // The tile opens a detail card above the row (Graphics 3, Drives 4,
+    // Network 5): a chevron, a hover look, and while the card is `open` the
+    // open look with square top corners (the card stands on it).
+    in property <bool> tappable: false;
     in property <bool> open: false;
     // The button's accessible name.
     in property <string> label;
     callback clicked;
+    property <bool> button: root.more || root.tappable;
     height: 83px;
     border-radius: 12px;
-    background: root.more && ta.has-hover ? Theme.line : Theme.soft;
+    border-top-left-radius: root.tappable && root.open ? 0px : 12px;
+    border-top-right-radius: root.tappable && root.open ? 0px : 12px;
+    background: root.tappable ? (root.open ? Theme.sel : (ta.has-hover ? Theme.tap-hover : Theme.soft)) : (root.more && ta.has-hover ? Theme.line : Theme.soft);
 
-    // Only a tile with more to show is a button for assistive technology.
-    if root.more: Rectangle {
+    // Only a tile that opens something is a button for assistive technology.
+    if root.button: Rectangle {
         width: parent.width;
         height: parent.height;
         accessible-role: AccessibleRole.button;
@@ -773,7 +792,7 @@ component Tile inherits Rectangle {
     // room. The glyph is 7 px wide in the middle of its 14 px box, so it ends
     // 9 px from the edge, and the muted word after a figure gives up 7 px
     // (see `tag`).
-    if root.more: Path {
+    if root.button: Path {
         x: parent.width - 9px - 3.5px - 7px;
         y: 28.5px;
         width: 14px;
@@ -832,7 +851,7 @@ component Tile inherits Rectangle {
     if root.tag != "": Text {
         x: big.x + big.width + 4px;
         y: 27px;
-        width: max(0px, parent.width - 9px - self.x - (root.more ? 7px : 0px));
+        width: max(0px, parent.width - 9px - self.x - (root.button ? 7px : 0px));
         height: 19px;
         text: root.tag;
         font-family: "Inter";
@@ -877,7 +896,7 @@ component Tile inherits Rectangle {
     }
 
     fs := FocusScope {
-        enabled: root.more;
+        enabled: root.button;
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n") {
                 root.clicked();
@@ -888,14 +907,14 @@ component Tile inherits Rectangle {
     }
 
     ta := TouchArea {
-        enabled: root.more;
+        enabled: root.button;
         clicked => {
             root.clicked();
         }
     }
 
     Ring {
-        active: fs.has-focus && root.more;
+        active: fs.has-focus && root.button;
         radius: 12px;
     }
 }
@@ -956,6 +975,57 @@ component FootFig inherits Rectangle {
             color: Theme.ink;
             vertical-alignment: center;
         }
+    }
+}
+
+// Compact view: the place of one footer figure (a `FootFig` inside it,
+// at x 4, y 2). When the figure opens a detail card (`tappable`) it is a
+// button with a hover look, and while its card is `open` it takes the open
+// look with square top corners: the card above stands on it.
+component FootTap inherits Rectangle {
+    in property <bool> tappable: false;
+    in property <bool> open: false;
+    in property <string> label;
+    callback clicked;
+    height: 21px;
+    border-radius: 6px;
+    border-top-left-radius: root.open ? 0px : 6px;
+    border-top-right-radius: root.open ? 0px : 6px;
+    background: root.open ? Theme.sel : (root.tappable && ta.has-hover ? Theme.tap-hover : transparent);
+    if root.tappable: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        accessible-role: AccessibleRole.button;
+        accessible-label: root.label;
+        accessible-expanded: root.open;
+        accessible-action-default => {
+            root.clicked();
+        }
+    }
+
+    @children
+
+    fs := FocusScope {
+        enabled: root.tappable && root.visible;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    ta := TouchArea {
+        enabled: root.tappable && root.visible;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    Ring {
+        active: fs.has-focus && root.tappable;
+        radius: 6px;
     }
 }
 
@@ -2026,6 +2096,31 @@ export struct CpuCardData {
     speed: string,
 }
 
+// The Graphics card's chart, from `detail::GraphicsCard` in src/detail.rs
+// (the other cards' dashed lines, the legend and the rows are models).
+export struct GpuCardData {
+    line: string,
+    fill: string,
+    empty: float,
+    started: string,
+    started2: string,
+    scale: string,
+    ago: string,
+}
+
+// One graphics card's row in the Graphics card (`detail::GpuRow`).
+export struct GpuRowItem {
+    name: string,
+    built-in: bool,
+    busy: string,
+    work: string,
+    frac: float,
+    mem: string,
+    mem-short: string,
+    temp: string,
+    hotspot: string,
+}
+
 // The time range: 3 min, 1 hour, 24 hours (0 to 2).
 component RangeSeg inherits Rectangle {
     in property <int> current;
@@ -2145,15 +2240,114 @@ component CardLink inherits Rectangle {
     }
 }
 
-// The first row of every card: the time range at the left, the link at the right.
+// A link into Windows as an icon (a card with two links shows them so); it
+// names itself in a tip (`CardTip`) while pointed at or focused (`active`).
+component CardIconLink inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <string> hint;
+    out property <bool> active: ta.has-hover || fs.has-focus;
+    callback clicked;
+    width: 28px;
+    height: 24px;
+    border-radius: 6px;
+    background: ta.has-hover ? Theme.soft : transparent;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.label;
+    accessible-description: root.hint;
+    accessible-action-default => {
+        root.clicked();
+    }
+    Image {
+        width: 16px;
+        height: 16px;
+        source: root.icon;
+        colorize: Theme.ink;
+    }
+
+    fs := FocusScope {
+        enabled: root.visible;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    ta := TouchArea {
+        enabled: root.visible;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    Ring {
+        active: fs.has-focus;
+        radius: 6px;
+    }
+}
+
+// The name of the icon link pointed at, in a small dark label under it.
+component CardTip inherits Rectangle {
+    in property <string> text;
+    width: t.preferred-width + 14px;
+    height: 22px;
+    border-radius: 5px;
+    background: Theme.ink;
+    visible: root.text != "";
+    t := Text {
+        x: 7px;
+        text: root.text;
+        font-family: "Inter";
+        font-size: 12px;
+        font-weight: 500;
+        color: Theme.bg;
+        vertical-alignment: center;
+    }
+}
+
+// The first row of every card: the time range at the left, the link at the
+// right; or two links as icons (`icon1`, `icon2` named `name1`, `name2`),
+// whose name is `tip` while one is pointed at.
 component CardHead inherits Rectangle {
     in property <int> range;
     in property <bool> dense;
     in property <string> link;
     in property <string> link-hint;
+    in property <image> icon1;
+    in property <image> icon2;
+    in property <string> name1;
+    in property <string> name2;
+    in property <string> hint2;
+    out property <string> tip: root.name1 != "" && i1.active ? root.name1 : (root.name2 != "" && i2.active ? root.name2 : "");
     callback range-picked(int);
     callback link-clicked;
+    callback link2-clicked;
     height: root.dense ? 24px : 26px;
+    i1 := CardIconLink {
+        x: i2.x - self.width - 2px;
+        y: (root.height - self.height) / 2;
+        visible: root.name1 != "";
+        icon: root.icon1;
+        label: root.name1;
+        clicked => {
+            root.link-clicked();
+        }
+    }
+
+    i2 := CardIconLink {
+        x: root.width - self.width + 4px;
+        y: (root.height - self.height) / 2;
+        visible: root.name2 != "";
+        icon: root.icon2;
+        label: root.name2;
+        hint: root.hint2;
+        clicked => {
+            root.link2-clicked();
+        }
+    }
     RangeSeg {
         x: 0;
         y: 0;
@@ -2194,6 +2388,9 @@ component HistoryChart inherits Rectangle {
     in property <string> alert;
     in property <string> ago;
     in property <color> accent;
+    // The height the paths were drawn for (src/detail.rs); a taller plot
+    // stretches them (a low card's chart takes the room it is given).
+    in property <length> view-h: root.plot-h;
     property <length> x0: root.plot-w * root.empty;
     height: root.strip ? root.plot-h : root.plot-h + 16px;
 
@@ -2230,7 +2427,7 @@ component HistoryChart inherits Rectangle {
         viewbox-x: 0;
         viewbox-y: 0;
         viewbox-width: root.plot-w / 1px;
-        viewbox-height: root.plot-h / 1px;
+        viewbox-height: root.view-h / 1px;
         commands: root.fill;
         fill: root.accent.with-alpha(0.16);
     }
@@ -2243,7 +2440,7 @@ component HistoryChart inherits Rectangle {
         viewbox-x: 0;
         viewbox-y: 0;
         viewbox-width: root.plot-w / 1px;
-        viewbox-height: root.plot-h / 1px;
+        viewbox-height: root.view-h / 1px;
         commands: root.line;
         stroke: root.accent;
         stroke-width: 2px;
@@ -2258,7 +2455,7 @@ component HistoryChart inherits Rectangle {
         viewbox-x: 0;
         viewbox-y: 0;
         viewbox-width: root.plot-w / 1px;
-        viewbox-height: root.plot-h / 1px;
+        viewbox-height: root.view-h / 1px;
         commands: root.dash;
         stroke: Theme.mute;
         stroke-width: 1px;
@@ -2266,7 +2463,7 @@ component HistoryChart inherits Rectangle {
 
     if !root.strip && root.alert != "": Text {
         x: root.plot-w + 6px;
-        y: root.alert-y * 1px + 3px;
+        y: root.alert-y * root.plot-h / root.view-h * 1px + 3px;
         height: 14px;
         text: root.alert;
         font-family: "Inter";
@@ -2560,16 +2757,18 @@ component CardTable inherits VerticalLayout {
 
 // The card's background and the joiner that ties it to its tile: the top
 // `join` px are the joiner at the tile's place (`join-x`, `join-w`), the card
-// body is under it, with the corner under the tile square.
+// body is under it, with the corner under the tile square. A card opened
+// from the bottom row sets `join` to 0: the panel draws its joiner under it
+// (see `low` in `PanelWindow`).
 component CardFrame inherits Rectangle {
     in property <length> join-x;
     in property <length> join-w;
     in property <bool> dense;
     in property <length> body-h;
-    property <length> join: 8px;
+    in property <length> join: 8px;
     property <length> radius: root.dense ? 10px : 14px;
     height: root.join + root.body-h;
-    Rectangle {
+    if root.join > 0px: Rectangle {
         x: root.join-x;
         width: root.join-w;
         height: root.join + 1px;
@@ -2581,8 +2780,8 @@ component CardFrame inherits Rectangle {
         height: root.body-h;
         background: Theme.sel;
         border-radius: root.radius;
-        border-top-left-radius: root.join-x <= 0.5px ? 0px : root.radius;
-        border-top-right-radius: root.join-x + root.join-w >= root.width - 0.5px ? 0px : root.radius;
+        border-top-left-radius: root.join > 0px && root.join-x <= 0.5px ? 0px : root.radius;
+        border-top-right-radius: root.join > 0px && root.join-x + root.join-w >= root.width - 0.5px ? 0px : root.radius;
         @children
     }
 }
@@ -2957,6 +3156,339 @@ component ProcessorCard inherits Rectangle {
     }
 }
 
+// The Graphics card: one chart with a line per graphics card (the first
+// with its area, the others dashed) and a legend naming them when there are
+// several, then a row per card with only what the PC reads: use and the
+// kind of work, video memory, and the temperature and hotspot where the
+// driver gives them. It opens above the bottom row (a low card: no joiner
+// of its own) and has no More.
+component GraphicsCard inherits Rectangle {
+    in property <GpuCardData> d;
+    in property <[string]> lines;
+    in property <[string]> legend;
+    in property <[GpuRowItem]> rows;
+    in property <bool> dense;
+    in property <int> range;
+    callback range-picked(int);
+    callback link-clicked;
+    callback link2-clicked;
+    // Room the panel gives beyond the card's own height (`low-extra`): the
+    // chart grows into it, to twice its height at most.
+    in property <length> extra-h: 0px;
+    // The card's own height, without `extra-h`.
+    out property <length> full-h: body.preferred-height;
+    property <length> plot-w: root.dense ? 342px : 290px;
+    property <length> plot-h: root.dense ? 34px : 40px;
+    // The chart's own height: the plot, and the time labels in the full card.
+    property <length> chart-h: root.dense ? root.plot-h : root.plot-h + 16px;
+    height: frame.height;
+    frame := CardFrame {
+        join: 0px;
+        dense: root.dense;
+        body-h: body.preferred-height + root.extra-h;
+        // Only the chart stretches (everything else has a fixed height).
+        body := VerticalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            padding-top: root.dense ? 8px : 10px;
+            padding-bottom: root.dense ? 8px : 10px;
+            alignment: stretch;
+            head := CardHead {
+                dense: root.dense;
+                range: root.range;
+                icon1: @image-url("graphics-settings.svg");
+                name1: "Graphics settings";
+                icon2: @image-url("task-manager.svg");
+                name2: "Open Task Manager";
+                hint2: "Windows' own shortcut is Ctrl+Shift+Esc";
+                range-picked(i) => {
+                    root.range-picked(i);
+                }
+                link-clicked => {
+                    root.link-clicked();
+                }
+                link2-clicked => {
+                    root.link2-clicked();
+                }
+            }
+
+            Rectangle {
+                height: 6px;
+            }
+
+            chart-box := Rectangle {
+                preferred-height: root.chart-h;
+                min-height: root.chart-h;
+                max-height: 2 * root.chart-h;
+                vertical-stretch: 1;
+                chart := HistoryChart {
+                    x: 0;
+                    y: 0;
+                    strip: root.dense;
+                    plot-w: root.plot-w;
+                    plot-h: chart-box.height - (root.chart-h - root.plot-h);
+                    view-h: root.plot-h;
+                    line: root.d.line;
+                    fill: root.d.fill;
+                    empty: root.d.empty;
+                    started: root.d.started;
+                    started2: root.d.started2;
+                    scale: root.d.scale;
+                    ago: root.d.ago;
+                    accent: Theme.c-gpu;
+                }
+
+                // The second card on: dashed, the colors taking turns.
+                for l[i] in root.lines: Path {
+                    x: 0;
+                    y: 0;
+                    width: root.plot-w;
+                    height: chart.plot-h;
+                    viewbox-x: 0;
+                    viewbox-y: 0;
+                    viewbox-width: root.plot-w / 1px;
+                    viewbox-height: root.plot-h / 1px;
+                    commands: l;
+                    stroke: Math.mod(i, 2) == 0 ? Theme.c-gpu2 : Theme.c-gpu;
+                    stroke-width: 2px;
+                }
+            }
+
+            if root.legend.length > 0: Rectangle {
+                height: 4px;
+            }
+
+            if root.legend.length > 0: HorizontalLayout {
+                height: 18px;
+                spacing: 12px;
+                alignment: start;
+                // Each name gets an even share at most, so a long one cannot
+                // squeeze the next to nothing.
+                for name[i] in root.legend: HorizontalLayout {
+                    max-width: (root.width - 20px - (root.legend.length - 1) * 12px) / root.legend.length;
+                    spacing: 5px;
+                    Rectangle {
+                        width: i == 0 ? 8px : 18px;
+                        if i == 0: Rectangle {
+                            y: 5px;
+                            width: 8px;
+                            height: 8px;
+                            border-radius: 2px;
+                            background: Theme.c-gpu;
+                        }
+                        // The dashed line's look: three dashes.
+                        for k in (i == 0 ? 0 : 3): Rectangle {
+                            x: k * 7px;
+                            y: 8px;
+                            width: 4px;
+                            height: 2.5px;
+                            background: Math.mod(i, 2) == 1 ? Theme.c-gpu2 : Theme.c-gpu;
+                        }
+                    }
+
+                    Text {
+                        text: name;
+                        font-family: "Inter";
+                        font-size: 12.5px;
+                        color: Theme.ink;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 8px;
+            }
+
+            if root.rows.length == 0: CardCaption {
+                text: "No graphics card reported.";
+            }
+
+            // The compact card: one line per card.
+            if root.dense: VerticalLayout {
+                for r in root.rows: HorizontalLayout {
+                    height: 24px;
+                    spacing: 6px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: r.name;
+                        font-family: "Inter";
+                        font-size: 12.5px;
+                        color: Theme.ink;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    Text {
+                        horizontal-stretch: 0;
+                        min-width: 34px;
+                        text: r.busy;
+                        font-family: "Inter";
+                        font-size: 12.5px;
+                        font-weight: 600;
+                        color: Theme.ink;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+
+                    if r.mem-short != "": Text {
+                        horizontal-stretch: 0;
+                        text: r.mem-short;
+                        font-family: "Inter";
+                        font-size: 12.5px;
+                        color: Theme.mute;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+
+                    if r.temp != "": Text {
+                        horizontal-stretch: 0;
+                        min-width: 44px;
+                        text: r.temp;
+                        font-family: "Inter";
+                        font-size: 12.5px;
+                        color: Theme.mute;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            // The full card: name and use, a bar, video memory and temperature.
+            if !root.dense: VerticalLayout {
+                spacing: 8px;
+                for r in root.rows: VerticalLayout {
+                    Rectangle {
+                        height: 19px;
+                        busy-r := HorizontalLayout {
+                            x: parent.width - self.preferred-width;
+                            width: self.preferred-width;
+                            spacing: 4px;
+                            Text {
+                                text: r.busy;
+                                font-family: "Inter";
+                                font-size: 12.5px;
+                                font-weight: r.busy != "Not reported" ? 600 : 400;
+                                color: r.busy != "Not reported" ? Theme.ink : Theme.mute;
+                                vertical-alignment: center;
+                            }
+
+                            if r.work != "": Text {
+                                text: r.work;
+                                font-family: "Inter";
+                                font-size: 12.5px;
+                                color: Theme.mute;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        nm := Text {
+                            x: 0;
+                            width: min(self.preferred-width, max(0px, parent.width - busy-r.width - 8px - (r.built-in ? bi.preferred-width + 5px : 0px)));
+                            text: r.name;
+                            font-family: "Inter";
+                            font-size: 13px;
+                            font-weight: 600;
+                            color: Theme.ink;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        bi := Text {
+                            x: nm.width + 5px;
+                            visible: r.built-in;
+                            text: "built in";
+                            font-family: "Inter";
+                            font-size: 12.5px;
+                            color: Theme.mute;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    Rectangle {
+                        height: 4px;
+                    }
+
+                    Rectangle {
+                        height: 5px;
+                        border-radius: 3px;
+                        background: Theme.line;
+                        clip: true;
+                        Rectangle {
+                            x: 0;
+                            width: parent.width * r.frac;
+                            border-radius: 3px;
+                            background: Theme.c-gpu;
+                        }
+                    }
+
+                    Rectangle {
+                        height: 4px;
+                    }
+
+                    Rectangle {
+                        height: 18px;
+                        temp := HorizontalLayout {
+                            x: parent.width - self.preferred-width;
+                            width: self.preferred-width;
+                            spacing: 4px;
+                            if r.temp != "": Text {
+                                text: r.temp;
+                                font-family: "Inter";
+                                font-size: 12.5px;
+                                font-weight: 600;
+                                color: Theme.ink;
+                                vertical-alignment: center;
+                            }
+
+                            if r.hotspot != "": Text {
+                                text: (r.temp != "" ? "\u{b7} " : "") + r.hotspot;
+                                font-family: "Inter";
+                                font-size: 12.5px;
+                                color: Theme.mute;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        if r.mem != "": HorizontalLayout {
+                            x: 0;
+                            width: max(0px, parent.width - temp.width - (temp.width > 0px ? 8px : 0px));
+                            spacing: 4px;
+                            alignment: start;
+                            Text {
+                                horizontal-stretch: 0;
+                                text: "Video memory";
+                                font-family: "Inter";
+                                font-size: 12.5px;
+                                color: Theme.mute;
+                                vertical-alignment: center;
+                            }
+
+                            Text {
+                                horizontal-stretch: 1;
+                                text: r.mem;
+                                font-family: "Inter";
+                                font-size: 12.5px;
+                                font-weight: 600;
+                                color: Theme.ink;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        CardTip {
+            x: frame.width - 6px - self.width;
+            y: body.padding-top + head.height + 2px;
+            text: head.tip;
+        }
+    }
+}
+
 export component PanelWindow inherits Window {
     in property <string> status: "";
     in property <bool> status-warn: false;
@@ -2982,11 +3514,17 @@ export component PanelWindow inherits Window {
     in property <CpuCardData> cpu-card;
     in property <[float]> cpu-cores;
     in property <[AppItem]> cpu-apps;
+    in property <GpuCardData> gpu-card;
+    in property <[string]> gpu-lines;
+    in property <[string]> gpu-legend;
+    in property <[GpuRowItem]> gpu-rows;
     callback card-toggled(int);
     callback card-range-picked(int);
     callback card-more-toggled;
-    // A card's link into Windows was clicked (the card's number).
+    // A card's link into Windows was clicked (the card's number), and the
+    // second link of a card that has two.
     callback card-link(int);
+    callback card-link-alt(int);
     // Graphics: the title ("Graphics" or the shown card's name), the percent,
     // the leading kind of work (empty for drawing) and the video memory line.
     in property <string> gpu-head: "Graphics";
@@ -3138,8 +3676,15 @@ export component PanelWindow inherits Window {
     changed card => {
         if (root.card != 0) {
             root.shown-card = root.card;
-            // A card opens at the top of the area, right under its tile.
-            main.to-top();
+            if (root.card >= 3) {
+                // A low card opens showing its top, and the list over it
+                // from its heading, ending on a whole row (`low-target`).
+                low-scroll.to-top();
+                main.to-top();
+            } else {
+                // A card opens at the top of the area, right under its tile.
+                main.to-top();
+            }
         }
     }
     // More opened: bring what it adds into view, never scrolling the More
@@ -3157,7 +3702,9 @@ export component PanelWindow inherits Window {
         running: false;
         triggered => {
             self.running = false;
-            if (root.card-more && root.card != 0) {
+            if (root.card-more && root.low-open) {
+                low-scroll.reveal(root.low-stop, root.low-stop, root.low-stop + root.low-target);
+            } else if (root.card-more && root.card != 0) {
                 main.reveal(root.card-prev-top - 8px, root.card-more-top - root.card-pad, root.card-target + 6px);
             }
         }
@@ -3173,6 +3720,77 @@ export component PanelWindow inherits Window {
         duration: Theme.card-motion;
         easing: cubic-bezier(0.33, 1, 0.68, 1);
     }
+    // A card opened from the bottom row (Graphics 3, Drives 4, Network 5) is
+    // a "low" card: it opens above the row, standing on its tile (expanded)
+    // or its footer figure (compact) with the joiner under it, and the
+    // scrolling area above gives it the room. It never grows past the room
+    // left under the Processor and Memory tiles (`low-room`); past that its
+    // content scrolls inside it. When what would be left of the list is less
+    // than the "Top apps" line, the card takes the whole room instead.
+    // Each low card is an instance in `low-scroll` with `join: 0` (its
+    // positions are from its own top, no joiner) and sets the three lines of
+    // its own block below, gated by its number (for example `full: root.card
+    // == 4 ? drv.full-h : 0px`); the blocks are apart so that each card's
+    // change merges alone.
+    property <bool> low-open: root.card >= 3;
+    // Graphics (3): its whole height (More as it is), where its More row
+    // starts and where the row above More starts; 0 when it is not open.
+    property <length> gpu-low-full: root.card == 3 ? gpu.full-h : 0px;
+    property <length> gpu-low-more-top: 0px;
+    property <length> gpu-low-prev-top: 0px;
+
+    // Drives (4), as Graphics.
+    property <length> drive-low-full: 0px;
+    property <length> drive-low-more-top: 0px;
+    property <length> drive-low-prev-top: 0px;
+
+    // Network (5), as Graphics.
+    property <length> net-low-full: 0px;
+    property <length> net-low-more-top: 0px;
+    property <length> net-low-prev-top: 0px;
+
+    // The open low card's height, 0 when none is open.
+    property <length> low-full: max(root.gpu-low-full, root.drive-low-full, root.net-low-full);
+    property <length> low-more-top: max(root.gpu-low-more-top, root.drive-low-more-top, root.net-low-more-top);
+    property <length> low-prev-top: max(root.gpu-low-prev-top, root.drive-low-prev-top, root.net-low-prev-top);
+    // Every card's top padding (`pad` on the card components).
+    property <length> low-pad: root.compact ? 8px : 10px;
+    // Where More's reveal stops in a low card, as in the top cards (see
+    // `reveal`): not at all when the card fits, with the row above More
+    // whole at the top when that shows the end, else with More at the top.
+    // The card's scrolling area gets room under its end for it.
+    property <length> low-stop: root.low-full - root.low-target <= 0px ? 0px : (root.low-full - root.low-target <= root.low-prev-top - 8px ? root.low-prev-top - 8px : root.low-more-top - root.low-pad);
+    // Where the joiner ends: the tile's top, or the footer figure's.
+    property <length> low-base: root.compact ? gpu-tap.y : root.tiles-y;
+    property <length> low-room: max(0px, root.low-base - 8px - root.tiles-bottom - 6px);
+    // The list left over the card ends on a whole row: the card grows by
+    // what is left under the last whole row (more room at its bottom), and
+    // with not even one row left it takes the whole room.
+    property <length> low-row: root.compact ? 29px : 53px;
+    property <length> low-list: root.low-room - root.low-full - root.head-gap - 34px;
+    property <int> low-rows: root.low-list < root.low-row ? 0 : floor(root.low-list / root.low-row);
+    property <length> low-target: root.low-full <= 0.5px ? 0px : (root.low-rows == 0 ? root.low-room : max(root.low-full, root.low-room - root.head-gap - 34px - min(root.low-rows * root.low-row, list.preferred-height)));
+    // Room given to the low card beyond its own height (the leftover that
+    // keeps the list on whole rows): each low card takes it as `extra-h` and
+    // grows its chart into it, so it never shows as a blank band.
+    property <length> low-extra: root.low-full <= 0.5px ? 0px : max(0px, root.low-target - root.low-full);
+    // The card as drawn (without its joiner): grows up from its tile.
+    property <length> low-h: root.low-target;
+    animate low-h {
+        duration: Theme.card-motion;
+        easing: cubic-bezier(0.33, 1, 0.68, 1);
+    }
+    // The low card's top edge, and the joiner's place (window px) under it.
+    property <length> low-top: root.low-base - 8px - root.low-h;
+    // The scrolling area's bottom: the list's place, or 6 px over the low
+    // card (the step from one to the other grows with the card, no jump).
+    property <length> main-bottom: root.list-bottom - root.low-h - min(root.low-h, max(0px, 14px - (root.low-base - root.list-bottom)));
+    // The bottom tiles' places (expanded), for the joiners.
+    property <length> gpu-tile-x: 11px;
+    property <length> drive-tile-x: 11px + (root.show-gpu ? root.tile-w + 8px : 0px);
+    property <length> net-tile-x: 11px + ((root.show-gpu ? 1 : 0) + (root.show-drive ? 1 : 0)) * (root.tile-w + 8px);
+    property <length> low-jx: root.compact ? (root.shown-card == 3 ? gpu-tap.x : (root.shown-card == 4 ? drive-tap.x : net-tap.x)) : (root.shown-card == 3 ? root.gpu-tile-x : (root.shown-card == 4 ? root.drive-tile-x : root.net-tile-x));
+    property <length> low-jw: root.compact ? (root.shown-card == 3 ? gpu-tap.width : (root.shown-card == 4 ? drive-tap.width : net-tap.width)) : root.tile-w;
     // The bottom tiles that are shown: the row of tiles shares 358 px evenly,
     // the battery strip sits under it. Sizes as in `Bottom` in src/view.rs.
     property <int> tile-n: (root.show-gpu ? 1 : 0) + (root.show-drive ? 1 : 0) + (root.show-net ? 1 : 0);
@@ -3387,8 +4005,10 @@ export component PanelWindow inherits Window {
         x: 0;
         y: root.tiles-bottom;
         width: root.width;
-        height: root.list-bottom - root.tiles-bottom;
+        height: max(0px, root.main-bottom - root.tiles-bottom);
         thumb-inset: 7px;
+        // Over a low card the list is a short strip; its fade says it goes on.
+        show-thumb: root.low-h < 0.5px;
         fade-edges: true;
         content-h: root.card-h + root.head-gap + 34px + list.preferred-height;
 
@@ -3504,11 +4124,11 @@ export component PanelWindow inherits Window {
         bar: !root.gpu-missing;
         frac: root.gpu-frac;
         accent: Theme.c-gpu;
-        more: root.gpu-more;
-        open: root.list-open == 2;
-        label: "Graphics cards: show all " + root.gpu-list.length;
+        tappable: !root.settings-open;
+        open: root.card == 3;
+        label: "Graphics details";
         clicked => {
-            root.list-open = root.list-open == 2 ? 0 : 2;
+            root.card-toggled(3);
         }
     }
 
@@ -3619,30 +4239,129 @@ export component PanelWindow inherits Window {
 
     // footer, compact: small figures in one row (the battery has a second
     // line, or the first when no figure is shown)
-    if root.compact && root.tile-n > 0: HorizontalLayout {
-        x: 13px;
-        y: root.foot-y + 7px;
-        width: root.width - 26px;
-        height: 17px;
-        alignment: start;
-        spacing: 10px;
-        if root.show-gpu: FootFig {
+    // Each figure sits in its own `FootTap` (the figure at x 13 + 10 px
+    // apart, as before), so the one that opens a card can join it.
+    gpu-tap := FootTap {
+        x: 9px;
+        y: root.foot-y + 5px;
+        width: gpu-fig.width + 8px;
+        visible: root.compact && root.show-gpu;
+        tappable: !root.settings-open;
+        open: root.card == 3;
+        label: "Graphics details";
+        clicked => {
+            root.card-toggled(3);
+        }
+        gpu-fig := FootFig {
+            x: 4px;
+            y: 2px;
             pre: "Graphics";
             val: root.gpu-missing ? "n/a" : root.gpu-big;
             accent: Theme.c-gpu;
         }
+    }
 
-        if root.show-drive: FootFig {
+    drive-tap := FootTap {
+        x: root.show-gpu ? gpu-tap.x + gpu-tap.width + 2px : 9px;
+        y: root.foot-y + 5px;
+        width: drive-fig.width + 8px;
+        visible: root.compact && root.show-drive;
+        tappable: false;
+        open: false;
+        label: "Drives details";
+        drive-fig := FootFig {
+            x: 4px;
+            y: 2px;
             pre: root.drive-missing ? "Drive" : root.drive-name;
             val: root.drive-missing ? "n/a" : root.drive-big;
             post: root.drive-missing ? "" : "free";
             accent: root.drive-low ? Theme.warn : Theme.c-drive;
         }
+    }
 
-        if root.show-net: FootFig {
+    net-tap := FootTap {
+        x: root.show-drive ? drive-tap.x + drive-tap.width + 2px : (root.show-gpu ? gpu-tap.x + gpu-tap.width + 2px : 9px);
+        y: root.foot-y + 5px;
+        width: net-fig.width + 8px;
+        visible: root.compact && root.show-net;
+        tappable: false;
+        open: false;
+        label: "Network details";
+        net-fig := FootFig {
+            x: 4px;
+            y: 2px;
             val: root.net-down;
             val2: root.net-up;
             accent: Theme.c-net;
+        }
+    }
+
+    // The open low card (see `low-open`): the card's background with its
+    // bottom corner square over the tile's edge, the joiner down to the tile
+    // or footer figure, and the card itself in a scrolling area of its own.
+    low := Rectangle {
+        property <length> radius: root.compact ? 10px : 14px;
+        property <length> jx: root.low-jx - root.px;
+        x: root.px;
+        y: root.low-top;
+        width: root.width - 2 * root.px;
+        height: root.low-h + 8px;
+        visible: root.low-h > 0.5px;
+        clip: true;
+        Rectangle {
+            height: root.low-h;
+            background: Theme.sel;
+            border-radius: low.radius;
+            border-bottom-left-radius: low.jx <= 0.5px ? 0px : low.radius;
+            border-bottom-right-radius: low.jx + root.low-jw >= low.width - 0.5px ? 0px : low.radius;
+        }
+
+        Rectangle {
+            x: low.jx;
+            y: root.low-h - 1px;
+            width: root.low-jw;
+            height: 9px;
+            background: Theme.sel;
+        }
+
+        low-scroll := Scroll {
+            y: 0;
+            width: parent.width;
+            height: root.low-h;
+            thumb-inset: 5px;
+            fade-edges: true;
+            fade-color: Theme.sel;
+            fade-radius: low.radius;
+            // Room under the card's end, only while More is open, so More's
+            // reveal can stop on a whole row (see `low-stop`).
+            content-h: max(root.low-full + root.low-extra, root.card-more ? root.low-stop + root.low-target : 0px);
+
+            // Graphics card (3).
+            gpu := GraphicsCard {
+                y: 0;
+                width: parent.width;
+                visible: root.shown-card == 3;
+                dense: root.compact;
+                extra-h: root.low-extra;
+                d: root.gpu-card;
+                lines: root.gpu-lines;
+                legend: root.gpu-legend;
+                rows: root.gpu-rows;
+                range: root.card-range;
+                range-picked(i) => {
+                    root.card-range-picked(i);
+                }
+                link-clicked => {
+                    root.card-link(3);
+                }
+                link2-clicked => {
+                    root.card-link-alt(3);
+                }
+            }
+
+            // Drives card (4).
+
+            // Network card (5).
         }
     }
 
