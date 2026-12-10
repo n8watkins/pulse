@@ -1124,6 +1124,9 @@ pub const GPU_CHART_LINES: usize = history::GPU_LINES;
 /// One graphics card's row in the Graphics card.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GpuRow {
+    /// The card's place in the reader's list (a hidden card has no row, so
+    /// a row's place in the card is not always the card's).
+    pub at: usize,
     /// As the driver names it ("AMD Radeon RX 7800 XT").
     pub name: String,
     /// Built into the processor: AMD's library says so (`integrated`).
@@ -1139,9 +1142,10 @@ pub struct GpuRow {
     /// compact row's "8.3/16 GB" or "0.4 GB". Empty when unknown.
     pub mem: String,
     pub mem_short: String,
-    /// "54 °C" and "hotspot 69 °C", each empty when the driver gives none;
-    /// `no_temp` when the driver gives no temperature at all (the full card
-    /// says "Temp not available").
+    /// "54 °C" and "Hotspot 69 °C" (the temperature's tip), each empty when
+    /// the driver gives none or "Graphics temperature" is off; `no_temp` when
+    /// the driver gives no temperature at all (the full card says "Temp not
+    /// available"), never while the setting is off.
     pub temp: String,
     pub hotspot: String,
     pub no_temp: bool,
@@ -1181,6 +1185,10 @@ pub struct GraphicsAsk<'a> {
     pub dense: bool,
     /// The saved stars, as the tile reads them.
     pub stars: &'a [CardChoice],
+    /// The cards switched off in Settings: no line, no row.
+    pub hidden: &'a [CardChoice],
+    /// "Graphics temperature" in Settings: off, no temperature at all.
+    pub temp: bool,
 }
 
 /// A polyline as dashes, 5 px on and 3 px off along its length (the chart
@@ -1246,24 +1254,25 @@ pub fn graphics(
 ) -> GraphicsCard {
     let plot = if ask.dense { PLOT_STRIP } else { PLOT_GPU };
     let t = store.t(now);
-    let cards: Vec<&pulse_readings::Gpu> = snap.gpus.iter().take(GPU_CHART_LINES).collect();
-    let points: Vec<Vec<Point>> = (0..cards.len())
-        .map(|i| {
+    // Only the cards Settings shows, in the reader's order, each with its
+    // place in the full list (stars and history go by that place).
+    let visible = stars::visible_cards(&snap.gpus, ask.hidden);
+    let charted: Vec<usize> = visible.iter().copied().take(GPU_CHART_LINES).collect();
+    let cards: Vec<&pulse_readings::Gpu> = charted.iter().map(|&i| &snap.gpus[i]).collect();
+    let points: Vec<Vec<Point>> = charted
+        .iter()
+        .map(|&i| {
             let nth = pulse_readings::gpu_ordinal(&snap.gpus, i);
             store
                 .gpus
-                .get(&history::gpu_key(&cards[i].name, nth))
+                .get(&history::gpu_key(&snap.gpus[i].name, nth))
                 .map_or_else(Vec::new, |s| s.points(ask.range, t))
         })
         .collect();
+    // Round 11's scale is 50%; a line that passes it gets 100% rather than
+    // being cut at the top.
     let peak = points.iter().flatten().map(|p| p.mean).fold(0.0, f32::max);
-    let max = if peak <= 24.0 {
-        25.0
-    } else if peak <= 48.0 {
-        50.0
-    } else {
-        100.0
-    };
+    let max = if peak <= 50.0 { 50.0 } else { 100.0 };
     let chart = chart_of(
         points.first().map_or(&[][..], Vec::as_slice),
         ask.range,
@@ -1293,12 +1302,12 @@ pub fn graphics(
     } else {
         Vec::new()
     };
-    let many = snap.gpus.len() > 1;
-    let shown = stars::shown_cards(&snap.gpus, ask.stars);
-    let rows = snap
-        .gpus
+    let many = visible.len() > 1;
+    let shown = stars::shown_cards(&snap.gpus, ask.stars, ask.hidden);
+    let rows = visible
         .iter()
-        .map(|g| {
+        .map(|&at| {
+            let g = &snap.gpus[at];
             let star = many && shown.iter().any(|s| std::ptr::eq(*s, g));
             let d = detail(g);
             let built = built_in(g);
@@ -1315,8 +1324,12 @@ pub fn graphics(
                     (long, short)
                 }
             };
-            let deg = |c: Option<f32>| c.map_or_else(String::new, |c| format!("{c:.0} \u{b0}C"));
+            let deg = |c: Option<f32>| match c {
+                Some(c) if ask.temp => format!("{c:.0} \u{b0}C"),
+                _ => String::new(),
+            };
             GpuRow {
+                at,
                 name: if g.name.is_empty() {
                     "Graphics card".to_owned()
                 } else {
@@ -1332,10 +1345,12 @@ pub fn graphics(
                 mem,
                 mem_short,
                 temp: deg(d.and_then(|d| d.temp_c)),
+                // Round 11 has no hotspot on the line; it is the temperature's tip.
                 hotspot: d
                     .and_then(|d| d.hotspot_c)
-                    .map_or_else(String::new, |h| format!("hotspot {h:.0} \u{b0}C")),
-                no_temp: d.and_then(|d| d.temp_c).is_none(),
+                    .filter(|_| ask.temp)
+                    .map_or_else(String::new, |h| format!("Hotspot {h:.0} \u{b0}C")),
+                no_temp: ask.temp && d.and_then(|d| d.temp_c).is_none(),
                 star,
                 last: star && shown.len() == 1,
             }
@@ -1585,6 +1600,9 @@ pub const NETWORK_SETTINGS: &str = "ms-settings:network";
 /// Task Manager, the Memory and Processor cards' link. Windows cannot open
 /// it on a chosen page; Ctrl+Shift+Esc is its own shortcut.
 pub const TASK_MANAGER: &str = "taskmgr.exe";
+
+/// Pulse on GitHub, the link at the bottom of Settings (round 8).
+pub const GITHUB: &str = "https://github.com/n8watkins/pulse";
 
 #[cfg(test)]
 mod tests {
@@ -2045,7 +2063,7 @@ mod tests {
         assert!(a.last && !b.last);
         assert_eq!(a.free, "296 GB");
         assert!((a.used_frac - 635.0 / 931.0).abs() < 1e-4);
-        assert!(!a.low && b.low, "38 of 931 GB is under 8% free");
+        assert!(!a.low && b.low, "38 of 931 GB is under 5% free");
         assert_eq!(a.health, HealthLine::Good);
         assert_eq!(
             (a.life.as_str(), a.temp.as_str(), a.status.as_str()),
@@ -2582,6 +2600,8 @@ mod tests {
         range: Range::Hour1,
         dense: false,
         stars: &[],
+        hidden: &[],
+        temp: true,
     };
 
     #[test]
@@ -2598,10 +2618,9 @@ mod tests {
         // The second card is dashed: many short pieces across the plot.
         assert_eq!(c.more_lines.len(), 1);
         assert!(c.more_lines[0].matches('M').count() > 30);
-        // Both lines under 24%: the scale stops at 25%; 17% sits 39 px down
-        // the 57 px of the plot's height that it uses.
-        assert_eq!(c.scale, "25%");
-        let y = plot_y(17.0, 25.0, PLOT_GPU);
+        // Round 11's scale: 50%, where 17% sits a third of the way up.
+        assert_eq!(c.scale, "50%");
+        let y = plot_y(17.0, 50.0, PLOT_GPU);
         assert!(
             c.chart.line.contains(&format!(" {y:.1}")),
             "{}",
@@ -2609,14 +2628,14 @@ mod tests {
         );
         assert_eq!(c.legend, vec!["RX 7800 XT", "Built-in"]);
         assert_eq!(c.ago, "1 hour ago");
-        // A busier card takes the scale to 50% or 100%.
+        // Up to 50% the scale stays; past it, 100% (a line is never cut).
         let mut busy = Store::new(start);
         for i in 0..=100u64 {
-            busy.push(&gpu_snap(40.0, 2.0), start + Duration::from_secs(i * 2));
+            busy.push(&gpu_snap(50.0, 2.0), start + Duration::from_secs(i * 2));
         }
         let at = start + Duration::from_secs(200);
         assert_eq!(
-            graphics(&gpu_snap(40.0, 2.0), &busy, at, GPU_ASK).scale,
+            graphics(&gpu_snap(50.0, 2.0), &busy, at, GPU_ASK).scale,
             "50%"
         );
         for i in 101..=200u64 {
@@ -2657,7 +2676,8 @@ mod tests {
         assert_eq!(rx.mem, "8.7 of 16 GB");
         assert_eq!(rx.mem_short, "8.7/16 GB");
         assert_eq!(rx.temp, "54 \u{b0}C");
-        assert_eq!(rx.hotspot, "hotspot 69 \u{b0}C");
+        assert_eq!(rx.hotspot, "Hotspot 69 \u{b0}C");
+        assert_eq!((rx.at, igp.at), (0, 1));
         // Built in: the shared memory, and no hotspot where none is read.
         assert!(igp.built_in);
         assert_eq!(igp.mem, "0.4 GB shared");
@@ -2732,6 +2752,58 @@ mod tests {
         let c = graphics(&cold, &store, now, GPU_ASK);
         assert!(!c.rows[0].no_temp && c.rows[1].no_temp);
         assert!(c.rows[1].temp.is_empty());
+    }
+
+    #[test]
+    fn a_card_switched_off_has_no_line_no_row_and_no_star() {
+        let s = gpu_snap(17.0, 2.0);
+        let start = Instant::now();
+        let mut store = Store::new(start);
+        for i in 0..=60u64 {
+            store.push(&s, start + Duration::from_secs(i * 2));
+        }
+        let now = start + Duration::from_secs(120);
+        let off = [CardChoice {
+            name: "AMD Radeon RX 7800 XT".into(),
+            nth: 0,
+        }];
+        let ask = GraphicsAsk {
+            hidden: &off,
+            ..GPU_ASK
+        };
+        let c = graphics(&s, &store, now, ask);
+        // One card left: one line, no legend, no stars, its row keeps its
+        // place in the reader's list for the star and the history.
+        assert!(c.more_lines.is_empty() && c.legend.is_empty());
+        assert!(!c.stars && !c.turns);
+        assert_eq!(c.rows.len(), 1);
+        assert_eq!(c.rows[0].name, "AMD Radeon(TM) Graphics");
+        assert_eq!(c.rows[0].at, 1);
+        // Its own history is charted, not the hidden card's.
+        let y = plot_y(2.0, 50.0, PLOT_GPU);
+        assert!(
+            c.chart.line.contains(&format!(" {y:.1}")),
+            "{}",
+            c.chart.line
+        );
+    }
+
+    #[test]
+    fn graphics_temperature_off_leaves_out_every_temperature() {
+        let ask = GraphicsAsk {
+            temp: false,
+            ..GPU_ASK
+        };
+        let mut s = gpu_snap(17.0, 2.0);
+        s.gpu_detail[1].temp_c = None;
+        let c = graphics(&s, &Store::new(Instant::now()), Instant::now(), ask);
+        for r in &c.rows {
+            // No figure, no hotspot, and no "Temp not available" either.
+            assert!(
+                r.temp.is_empty() && r.hotspot.is_empty() && !r.no_temp,
+                "{r:?}"
+            );
+        }
     }
 
     #[test]

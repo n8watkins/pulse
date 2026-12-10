@@ -12,7 +12,10 @@ use crate::tray;
 use crate::view::{self, AppView, Bottom, Dot, Fold, History, Picks, RowKind};
 use crate::win::{self, Hwnd};
 use pulse_platform::hotkey::{Combo, Listener};
-use pulse_platform::{Appearance, HistoryRange, PanelView, Settings, Sort, autostart, single};
+use pulse_platform::{
+    Appearance, CardDetail, Choice, CompactTaps, HistoryRange, LongCards, PanelView, Settings,
+    Sort, TaskManagerLink, autostart, single,
+};
 use pulse_readings::{AppRow, IconImage, Sample, Snapshot, Source, Wsl, icon_rgba};
 use slint::winit_030::winit::dpi::PhysicalPosition;
 use slint::winit_030::winit::event::{ElementState, WindowEvent};
@@ -337,6 +340,11 @@ struct Panel {
     gpu_rows: Rc<VecModel<GpuRowItem>>,
     /// The Network card's adapters.
     net_adapters: Rc<VecModel<NetAdapterItem>>,
+    /// Settings' "Graphics cards": every card on the PC.
+    set_cards: Rc<VecModel<SetCard>>,
+    /// "Compact panel taps" on Expand: a tap in the compact panel shows the
+    /// expanded one with that card, until the card closes. Not saved.
+    expanded_for_card: Cell<bool>,
 }
 
 /// The open card's figures, built while the newest reading is locked and
@@ -468,9 +476,24 @@ impl Panel {
         if self.card.get() == Some(Card::Network) && !bottom.net {
             self.close_card();
         }
-        let card = self.card_view(&l.snap, &l.extra, l.listed, mode.view == PanelView::Compact);
+        // "Detail cards" on Compact: the short cards in either panel.
+        let dense = mode.view == PanelView::Compact
+            || self.settings.borrow().card_detail == CardDetail::Compact;
+        let card = self.card_view(&l.snap, &l.extra, l.listed, dense);
+        let set_cards = view::set_cards(&l.snap.gpus, &l.snap.gpu_detail, &mode.picks);
         let net_icon = detail::tile_icon(&l.snap.net_detail, l.listed);
         drop(guard);
+        fill(
+            &self.set_cards,
+            set_cards.into_iter().map(|c| SetCard {
+                name: c.name.into(),
+                built_in: c.built_in,
+                shown: c.shown,
+                star: c.star,
+                star_last: c.star_last,
+                show_last: c.show_last,
+            }),
+        );
         match card {
             Some(CardView::Memory(data, apps)) => {
                 self.ui.set_mem_card(data);
@@ -503,6 +526,7 @@ impl Panel {
                 fill(
                     &self.gpu_rows,
                     c.rows.into_iter().map(|r| GpuRowItem {
+                        at: i32::try_from(r.at).unwrap_or(0),
                         name: r.name.into(),
                         built_in: r.built_in,
                         busy: r.busy.into(),
@@ -763,11 +787,16 @@ impl Panel {
     }
 
     fn graphics_view(&self, snap: &Snapshot, dense: bool) -> CardView {
-        let starred = self.settings.borrow().card_stars.clone();
+        let (starred, hidden, temp) = {
+            let s = self.settings.borrow();
+            (s.card_stars.clone(), s.cards_hidden.clone(), s.gpu_temp)
+        };
         let ask = detail::GraphicsAsk {
             range: self.range.get(),
             dense,
             stars: &starred,
+            hidden: &hidden,
+            temp,
         };
         let mut c = {
             let store = self
@@ -899,23 +928,43 @@ impl Panel {
     /// first range with More closed, or close it when it is the open one.
     fn toggle_card(&self, which: i32) {
         let asked = Card::from_index(which);
-        // With "Detail cards" off in Settings, tiles open nothing.
-        if asked.is_none() || self.card.get() == asked || !self.settings.borrow().detail_cards {
+        if asked.is_none() || self.card.get() == asked {
             self.close_card();
             return;
+        }
+        // "Compact panel taps" on Expand: the tap shows the expanded panel
+        // with its card (round 11); closing the card goes back.
+        let (taps, everything) = {
+            let s = self.settings.borrow();
+            (s.compact_taps, s.long_cards == LongCards::Everything)
+        };
+        if self.view() == PanelView::Compact && taps == CompactTaps::Expand {
+            self.expanded_for_card.set(true);
+            self.ui.set_compact(false);
         }
         let first = self.first_range();
         self.card.set(asked);
         self.range.set(first);
-        self.more.set(false);
+        // "Long cards" on Everything: More is open from the start.
+        self.more.set(everything);
         // The Drives card opens charting the tile's drive.
         *self.charted_drive.borrow_mut() = None;
         self.ui
             .set_card_range(i32::try_from(first.index()).unwrap_or(1));
-        self.ui.set_card_more(false);
+        self.ui.set_card_more(everything);
         // The figures first, so the card opens at its real height.
         self.apply_latest();
         self.ui.set_card(which);
+    }
+
+    /// The view on show: the saved one, or the expanded one while a card
+    /// opened from the compact panel shows there ("Compact panel taps").
+    fn view(&self) -> PanelView {
+        if self.expanded_for_card.get() {
+            PanelView::Expanded
+        } else {
+            self.settings.borrow().view
+        }
     }
 
     /// The range every card opens on: `PULSE_RANGE`, else "History opens on"
@@ -930,6 +979,14 @@ impl Panel {
         self.more.set(false);
         self.ui.set_card(0);
         self.ui.set_card_more(false);
+        // A card opened from the compact panel closes back into it. The
+        // panel's size follows once this call is done (it may come from
+        // `apply_latest`, which holds the newest reading).
+        if self.expanded_for_card.replace(false) {
+            self.ui
+                .set_compact(self.settings.borrow().view == PanelView::Compact);
+            slint::Timer::single_shot(Duration::ZERO, || with_panel(|p| p.apply_latest()));
+        }
     }
 
     fn pick_range(&self, i: i32) {
@@ -982,16 +1039,19 @@ impl Panel {
 
     /// What the panel shows now: the sort, the view and the Linux list.
     fn mode(&self) -> view::Mode {
+        let view = self.view();
         let s = self.settings.borrow();
         view::Mode {
             sort: s.sort,
-            view: s.view,
+            view,
             open: s.groups_open.clone(),
             shown: s.tiles,
             picks: Picks {
                 drives: s.drive_stars.clone(),
                 cards: s.card_stars.clone(),
                 system_drive: self.system_drive.clone(),
+                hidden_cards: s.cards_hidden.clone(),
+                gpu_temp: s.gpu_temp,
             },
             low_card: 0.0,
         }
@@ -1059,7 +1119,7 @@ impl Panel {
                 return;
             };
             let s = self.settings.borrow();
-            let on = stars::shown_cards(gpus, &s.card_stars);
+            let on = stars::shown_cards(gpus, &s.card_stars, &s.cards_hidden);
             let shown: Vec<pulse_platform::CardChoice> = (0..gpus.len())
                 .filter(|&i| on.iter().any(|g| std::ptr::eq(*g, &gpus[i])))
                 .filter_map(|i| stars::card_id(gpus, i))
@@ -1115,10 +1175,13 @@ impl Panel {
 
     /// The header button: the other view, kept in the settings file.
     fn toggle_view(&self) {
-        {
-            let mut s = self.settings.borrow_mut();
-            s.view = s.view.other();
+        // From a card opened in the compact panel's stead: the view on show
+        // is the expanded one, so the button goes to the compact one.
+        let now = self.view();
+        if self.expanded_for_card.get() {
+            self.close_card();
         }
+        self.settings.borrow_mut().view = now.other();
         self.save();
         self.sync_settings_ui();
         self.apply_latest();
@@ -1127,11 +1190,8 @@ impl Panel {
     /// A row with sub items (its group id): open or close its list in the
     /// current view, and remember it.
     fn toggle_group(&self, id: &str) {
-        {
-            let mut s = self.settings.borrow_mut();
-            let view = s.view;
-            s.groups_open.toggle(view, id);
-        }
+        let view = self.view();
+        self.settings.borrow_mut().groups_open.toggle(view, id);
         self.save();
         self.apply_latest();
     }
@@ -1197,12 +1257,17 @@ impl Panel {
             Appearance::Light => 1,
             Appearance::Dark => 2,
         });
-        ui.set_compact(s.view == PanelView::Compact);
+        ui.set_compact(s.view == PanelView::Compact && !self.expanded_for_card.get());
         ui.set_keep_open(s.keep_open);
         ui.set_refresh(refresh_index(s.hidden_refresh_s));
         ui.set_low_mem(s.low_mem_alert);
         ui.set_low_mem_level(alert::index_of(s.low_mem_level));
-        ui.set_detail_cards(s.detail_cards);
+        let at = |i: usize| i32::try_from(i).unwrap_or(0);
+        ui.set_card_detail(at(s.card_detail.index()));
+        ui.set_long_cards(at(s.long_cards.index()));
+        ui.set_compact_taps(at(s.compact_taps.index()));
+        ui.set_task_manager(at(s.task_manager.index()));
+        ui.set_gpu_temp(s.gpu_temp);
         ui.set_history_range(i32::try_from(s.history_range.index()).unwrap_or(1));
         ui.set_tile_gpu(s.tiles.graphics);
         ui.set_tile_drive(s.tiles.drive);
@@ -1231,40 +1296,45 @@ impl Panel {
         self.refresh_field();
     }
 
-    /// Shows the shortcut field, its switch and the line under it.
+    /// Shows the "Open or close Pulse" row: its keys, waiting for new ones
+    /// (with the modifiers held so far), Reset, and the note under its name.
     fn refresh_field(&self) {
         let s = self.settings.borrow();
         let on = s.shortcut_on();
         let recording = self.recording.get();
         let msg = self.note_msg.borrow();
-        let warn = self.note_warn.get() && !msg.is_empty();
-        let state = record::field(on, recording, warn);
         let keys = s.remembered_hotkey();
-        let text = if recording {
-            record::preview(self.mods.get())
-        } else if keys.is_empty() {
-            "Not set".to_owned()
-        } else {
-            Combo::parse(keys).map_or_else(|| keys.to_owned(), |c| c.to_string())
-        };
+        let canonical = Combo::parse(keys).map_or_else(|| keys.to_owned(), |c| c.to_string());
+        let caps = view::shortcut_keys(&canonical);
         let ui = &self.ui;
-        ui.set_shortcut_on(on);
-        ui.set_key_text(text.into());
-        ui.set_field_state(match state {
-            record::Field::Idle => 0,
-            record::Field::Off => 1,
-            record::Field::Recording => 2,
-            record::Field::Error => 3,
-        });
-        ui.set_key_hint(
-            if recording {
-                record::HINT_RECORDING
-            } else {
-                record::HINT_IDLE
-            }
+        let to_model = |v: Vec<String>| {
+            ModelRc::new(VecModel::from(
+                v.into_iter().map(SharedString::from).collect::<Vec<_>>(),
+            ))
+        };
+        ui.set_set_keys(to_model(caps.clone()));
+        ui.set_keys_waiting(recording);
+        ui.set_keys_held(to_model(
+            record::held(self.mods.get())
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+        ));
+        ui.set_keys_off(!on);
+        ui.set_keys_changed(!on || canonical != pulse_platform::DEFAULT_HOTKEY);
+        let note = record::note(on, recording, &msg);
+        ui.set_keys_row_said(
+            format!(
+                "Change the shortcut that opens or closes Pulse, now {}",
+                if on {
+                    view::keys_in_words(&caps)
+                } else {
+                    "off".to_owned()
+                }
+            )
             .into(),
         );
-        ui.set_hotkey_note(record::note(on, recording, &msg).into());
+        ui.set_hotkey_note(note.into());
         ui.set_hotkey_warn(!msg.is_empty() && self.note_warn.get());
     }
 
@@ -1360,14 +1430,38 @@ impl Panel {
         self.sync_settings_ui();
     }
 
-    /// "Detail cards" in Settings: off, tiles open nothing (an open card closes).
-    fn set_detail_cards(&self, on: bool) {
-        self.settings.borrow_mut().detail_cards = on;
-        if !on {
-            self.close_card();
-        }
+    /// One of round 11's rows of words in Settings ("Detail cards", "Long
+    /// cards", "Compact panel taps", "Task Manager link"): saved, shown, and
+    /// an open card drawn again for it.
+    fn set_choice(&self, change: impl FnOnce(&mut Settings)) {
+        change(&mut self.settings.borrow_mut());
         self.save();
         self.sync_settings_ui();
+        self.apply_latest();
+    }
+
+    /// "Graphics temperature" in Settings.
+    fn set_gpu_temp(&self, on: bool) {
+        self.set_choice(|s| s.gpu_temp = on);
+    }
+
+    /// A Show switch of Settings' "Graphics cards" (the card's place): the
+    /// card leaves the tile, its turns and the Graphics card, or comes back;
+    /// the last card shown stays.
+    fn set_card_shown(&self, index: usize) {
+        let after = {
+            let guard = self
+                .latest
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let Some(l) = guard.as_ref() else { return };
+            stars::toggle_hidden(&l.snap.gpus, &self.settings.borrow().cards_hidden, index)
+        };
+        if let Some(list) = after {
+            self.settings.borrow_mut().cards_hidden = list;
+            self.gpu_at.set(0);
+            self.after_stars();
+        }
     }
 
     /// "History opens on" in Settings: the range the next card opens on.
@@ -1474,32 +1568,23 @@ impl Panel {
         }
     }
 
-    /// The shortcut's switch. Off keeps the combination for later; on
-    /// registers the remembered one, and says why when that does not work.
-    fn set_shortcut_enabled(&self, want: bool) {
+    /// Reset beside the shortcut's keys (round 11): back to Alt, Shift, P,
+    /// switched on (an older Pulse could switch it off), or why not.
+    fn reset_shortcut(&self) {
         if self.recording.get() {
             self.cancel_recording();
         }
-        if want {
-            let text = self.settings.borrow().remembered_hotkey().to_owned();
-            match Combo::parse(&text) {
-                Some(c) => match self.hotkey.set(Some(c)) {
-                    Ok(()) => {
-                        self.settings.borrow_mut().set_shortcut(&c.to_string());
-                        self.hotkey_ok.set(true);
-                        self.save();
-                        self.set_note("", false);
-                    }
-                    Err(e) => self.set_note(&record::error_note(e, c), true),
-                },
-                None => self.set_note(record::NOT_VALID, true),
+        let Some(c) = Combo::parse(pulse_platform::DEFAULT_HOTKEY) else {
+            return;
+        };
+        match self.hotkey.set(Some(c)) {
+            Ok(()) => {
+                self.settings.borrow_mut().set_shortcut(&c.to_string());
+                self.hotkey_ok.set(true);
+                self.save();
+                self.set_note("", false);
             }
-        } else {
-            let _ = self.hotkey.set(None);
-            self.settings.borrow_mut().switch_shortcut_off();
-            self.hotkey_ok.set(false);
-            self.save();
-            self.set_note("", false);
+            Err(e) => self.set_note(&record::error_note(e, c), true),
         }
         self.sync_settings_ui();
     }
@@ -2017,6 +2102,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     ui.set_gpu_rows(ModelRc::from(gpu_rows.clone()));
     let net_adapters = Rc::new(VecModel::<NetAdapterItem>::default());
     ui.set_net_adapters(ModelRc::from(net_adapters.clone()));
+    let set_cards = Rc::new(VecModel::<SetCard>::default());
+    ui.set_set_cards(ModelRc::from(set_cards.clone()));
     let shown = Arc::new(AtomicBool::new(false));
     let knobs = Knobs {
         refresh: Arc::new(AtomicU8::new(settings.hidden_refresh_s)),
@@ -2104,6 +2191,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         gpu_legend,
         gpu_rows,
         net_adapters,
+        set_cards,
+        expanded_for_card: Cell::new(false),
     });
     PANEL.with(|p| *p.borrow_mut() = Some(panel.clone()));
     panel.sync_settings_ui();
@@ -2156,9 +2245,36 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     panel
         .ui
         .on_refresh_picked(|i| with_panel(|p| p.set_refresh(i)));
+    panel.ui.on_card_detail_picked(|i| {
+        with_panel(|p| p.set_choice(|s| s.card_detail = CardDetail::from_index(i)));
+    });
+    panel.ui.on_long_cards_picked(|i| {
+        with_panel(|p| p.set_choice(|s| s.long_cards = LongCards::from_index(i)));
+    });
+    panel.ui.on_compact_taps_picked(|i| {
+        with_panel(|p| p.set_choice(|s| s.compact_taps = CompactTaps::from_index(i)));
+    });
+    panel.ui.on_task_manager_picked(|i| {
+        with_panel(|p| p.set_choice(|s| s.task_manager = TaskManagerLink::from_index(i)));
+    });
     panel
         .ui
-        .on_detail_cards_toggled(|v| with_panel(|p| p.set_detail_cards(v)));
+        .on_gpu_temp_toggled(|v| with_panel(|p| p.set_gpu_temp(v)));
+    panel.ui.on_set_card_starred(|i| {
+        with_panel(|p| p.gpu_starred(usize::try_from(i).unwrap_or(0)));
+    });
+    panel.ui.on_set_card_shown(|i, _| {
+        with_panel(|p| p.set_card_shown(usize::try_from(i).unwrap_or(0)));
+    });
+    panel.ui.on_github_clicked(|| {
+        win::open_program(detail::GITHUB);
+    });
+    panel.ui.on_task_manager_clicked(|| {
+        win::open_program(detail::TASK_MANAGER);
+    });
+    panel
+        .ui
+        .on_keys_reset(|| with_panel(|p| p.reset_shortcut()));
     panel
         .ui
         .on_history_range_picked(|i| with_panel(|p| p.set_history_range(i)));
@@ -2177,9 +2293,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             record::Click::Cancel => p.cancel_recording(),
         });
     });
-    panel
-        .ui
-        .on_shortcut_toggled(|v| with_panel(|p| p.set_shortcut_enabled(v)));
     panel
         .ui
         .on_card_toggled(|i| with_panel(|p| p.toggle_card(i)));

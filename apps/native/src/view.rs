@@ -759,8 +759,8 @@ pub fn set_mem_full_level(alert_level: Option<u8>) {
     );
     MEM_ALERT_ON.store(alert_level.is_some(), std::sync::atomic::Ordering::Relaxed);
 }
-/// A drive under this share free (percent) is "nearly full".
-pub const DISK_LOW: u8 = 8;
+/// A drive under this share free (percent) is "almost full" (round 11).
+pub const DISK_LOW: u8 = 5;
 /// On battery at or under this charge (percent) the battery bar warns.
 const BATTERY_LOW: u8 = 15;
 /// Uptime from which a restart is suggested.
@@ -927,7 +927,7 @@ pub fn shortcut_keys(hotkey: &str) -> Vec<String> {
 }
 
 /// "Alt, Shift and P": round 11's words for the keys in a tip.
-fn keys_in_words(keys: &[String]) -> String {
+pub fn keys_in_words(keys: &[String]) -> String {
     match keys {
         [] => String::new(),
         [one] => one.clone(),
@@ -1293,11 +1293,27 @@ pub struct Mode {
 /// What decides which drives and which cards the tiles show, besides what
 /// the PC has: the saved stars (see `stars`) and the drive the system runs
 /// from.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Picks {
     pub drives: Vec<String>,
     pub cards: Vec<pulse_platform::CardChoice>,
     pub system_drive: Option<String>,
+    /// The graphics cards switched off in Settings (they leave the tile).
+    pub hidden_cards: Vec<pulse_platform::CardChoice>,
+    /// "Graphics temperature" in Settings: off, the tile shows none.
+    pub gpu_temp: bool,
+}
+
+impl Default for Picks {
+    fn default() -> Self {
+        Self {
+            drives: Vec::new(),
+            cards: Vec::new(),
+            system_drive: None,
+            hidden_cards: Vec::new(),
+            gpu_temp: true,
+        }
+    }
 }
 
 impl Mode {
@@ -1516,6 +1532,50 @@ pub fn card_title(g: &Gpu, detail: &[pulse_readings::GpuDetail]) -> String {
     }
 }
 
+/// One graphics card in Settings' "Graphics cards" row (round 11): its name,
+/// whether it is built into the processor, shown (its Show switch), on the
+/// tile (its star), the last starred one shown (its star stays) and the last
+/// card shown (its switch stays on).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SetCardView {
+    pub name: String,
+    pub built_in: bool,
+    pub shown: bool,
+    pub star: bool,
+    pub star_last: bool,
+    pub show_last: bool,
+}
+
+/// Every graphics card the PC has, for Settings' "Graphics cards" row.
+pub fn set_cards(
+    gpus: &[Gpu],
+    detail: &[pulse_readings::GpuDetail],
+    picks: &Picks,
+) -> Vec<SetCardView> {
+    let visible = stars::visible_cards(gpus, &picks.hidden_cards);
+    let on_tile = stars::shown_cards(gpus, &picks.cards, &picks.hidden_cards);
+    gpus.iter()
+        .enumerate()
+        .map(|(i, g)| {
+            let shown = visible.contains(&i);
+            let star = shown && on_tile.iter().any(|s| std::ptr::eq(*s, g));
+            SetCardView {
+                name: if g.name.is_empty() {
+                    "Graphics card".to_owned()
+                } else {
+                    g.name.clone()
+                },
+                built_in: pulse_readings::gpu_detail(detail, g.luid)
+                    .is_some_and(|d| d.integrated == Some(true)),
+                shown,
+                star,
+                star_last: star && on_tile.len() == 1,
+                show_last: shown && visible.len() == 1,
+            }
+        })
+        .collect()
+}
+
 /// A card's temperature for its tile: "54 \u{b0}C", "N/A" when the driver
 /// gives none, and nothing while the reading has no card details at all.
 pub fn tile_temp(g: &Gpu, detail: &[pulse_readings::GpuDetail]) -> String {
@@ -1527,10 +1587,12 @@ pub fn tile_temp(g: &Gpu, detail: &[pulse_readings::GpuDetail]) -> String {
         .map_or_else(|| "N/A".to_owned(), |c| format!("{c:.0} \u{b0}C"))
 }
 
-fn gpu_turn(g: &Gpu, x: &Extra) -> GpuTurn {
+/// One card on the Graphics tile. `many`: more than one card is shown (the
+/// title names the card); `temp`: "Graphics temperature" is on.
+fn gpu_turn(g: &Gpu, x: &Extra, many: bool, temp: bool) -> GpuTurn {
     let busy = g.busy_pct;
     GpuTurn {
-        head: if x.gpus.len() > 1 {
+        head: if many {
             card_title(g, &x.gpu_detail)
         } else {
             "Graphics".into()
@@ -1539,7 +1601,7 @@ fn gpu_turn(g: &Gpu, x: &Extra) -> GpuTurn {
             || "Not reported".into(),
             |b| format!("{}%", round_half_up(f64::from(b))),
         ),
-        temp: if busy.is_some() {
+        temp: if busy.is_some() && temp {
             tile_temp(g, &x.gpu_detail)
         } else {
             String::new()
@@ -1569,9 +1631,10 @@ fn drive_turn(d: &Drive) -> DriveTurn {
 fn tiles(x: &Extra, picks: &Picks) -> Tiles {
     // The tiles show the starred drives and cards; a nearly full drive is the
     // header line's to report, the tile keeps the Drives color.
-    let mut gpu: Vec<GpuTurn> = stars::shown_cards(&x.gpus, &picks.cards)
+    let many = stars::visible_cards(&x.gpus, &picks.hidden_cards).len() > 1;
+    let mut gpu: Vec<GpuTurn> = stars::shown_cards(&x.gpus, &picks.cards, &picks.hidden_cards)
         .into_iter()
-        .map(|g| gpu_turn(g, x))
+        .map(|g| gpu_turn(g, x, many, picks.gpu_temp))
         .collect();
     if gpu.is_empty() {
         gpu.push(GpuTurn {
@@ -2212,7 +2275,7 @@ mod tests {
         assert!(crate::tray::key_for(&s, 96).warn);
         s.cpu_pct = 10.0;
         // Memory first, then each drive: nearly full, then its errors.
-        s.drives[0].free = s.drives[0].total / 20;
+        s.drives[0].free = s.drives[0].total / 25;
         s.mem_used = s.mem_total * 91 / 100;
         s.drive_detail
             .drives
@@ -2244,7 +2307,7 @@ mod tests {
         assert_eq!(
             a[1].detail,
             format!(
-                "{} free of 953 GB, under the 8% warning level",
+                "{} free of 953 GB, under the 5% warning level",
                 drive_size(s.drives[0].free)
             )
         );
@@ -2264,7 +2327,7 @@ mod tests {
         );
         // Back under every line: nothing.
         s.mem_used = s.mem_total * 89 / 100;
-        s.drives[0].free = s.drives[0].total * 8 / 100 + 1;
+        s.drives[0].free = s.drives[0].total * 5 / 100 + 1;
         for d in &mut s.drive_detail.drives {
             if let Some(h) = d.health.as_mut() {
                 h.media_errors = 0;
@@ -2290,7 +2353,7 @@ mod tests {
         // C: is fine; D: is not.
         s.drives = vec![
             drive("C:", 300, 1000, 0),
-            drive("D:", 70, 1000, 0),
+            drive("D:", 40, 1000, 0),
             drive("E:", 400, 500, 0),
         ];
         assert_eq!(titles(&s), ["Drive D: almost full"]);
@@ -2306,10 +2369,13 @@ mod tests {
                 "Drive F: almost full"
             ]
         );
-        // Exactly 8 percent free is not under the line.
-        s.drives = vec![drive("E:", 80, 1000, 0)];
+        // Exactly 5 percent free is not under the line (round 11), 7 percent
+        // (under the old line of 8) is not either.
+        s.drives = vec![drive("E:", 50, 1000, 0)];
         assert!(titles(&s).is_empty());
-        s.drives[0].free = 79 << 30;
+        s.drives[0].free = 70 << 30;
+        assert!(titles(&s).is_empty());
+        s.drives[0].free = 49 << 30;
         assert_eq!(titles(&s), ["Drive E: almost full"]);
         // The old single-drive fields no longer decide it; no drives read,
         // no drive alert.
@@ -3357,6 +3423,94 @@ mod tests {
             ..Extra::default()
         };
         assert_eq!(heads(&tiles(&one, &fav)), ["Graphics"]);
+        // The big card switched off in Settings: the built-in one is the
+        // only card, so the tile says "Graphics", starred or not.
+        let off = Picks {
+            hidden_cards: vec![id("AMD Radeon RX 7800 XT")],
+            ..both.clone()
+        };
+        let t = tiles(&x, &off);
+        assert_eq!(heads(&t), ["Graphics"]);
+        assert_eq!(t.gpu[0].big, "90%");
+    }
+
+    #[test]
+    fn graphics_temperature_off_leaves_the_tile_without_one() {
+        let rx = card("RX", Some(12.0), GpuEngine::ThreeD, 1 << 30, 16 << 30);
+        let x = Extra {
+            gpu_detail: vec![detail(rx.luid, Some(54.0), false)],
+            gpus: vec![rx],
+            ..Extra::default()
+        };
+        let off = Picks {
+            gpu_temp: false,
+            ..Picks::default()
+        };
+        assert_eq!(tiles(&x, &off).gpu[0].temp, "");
+        assert_eq!(tiles(&x, &Picks::default()).gpu[0].temp, "54 \u{b0}C");
+        // Not "N/A" either, when the driver gives none.
+        let mut cold = x.clone();
+        cold.gpu_detail[0].temp_c = None;
+        assert_eq!(tiles(&cold, &off).gpu[0].temp, "");
+    }
+
+    #[test]
+    fn settings_lists_every_card_with_its_star_and_show_switch() {
+        let gb = 1u64 << 30;
+        let igp = card(
+            "AMD Radeon(TM) Graphics",
+            Some(1.0),
+            GpuEngine::ThreeD,
+            gb / 4,
+            gb / 2,
+        );
+        let rx = card(
+            "AMD Radeon RX 7800 XT",
+            Some(5.0),
+            GpuEngine::ThreeD,
+            6 * gb,
+            16 * gb,
+        );
+        let gpus = vec![rx, igp];
+        let detail = vec![detail(gpus[1].luid, Some(46.0), true)];
+        let id = |name: &str| pulse_platform::CardChoice {
+            name: name.into(),
+            nth: 0,
+        };
+        let flags = |c: &[SetCardView]| {
+            c.iter()
+                .map(|c| (c.shown, c.star, c.star_last, c.show_last))
+                .collect::<Vec<_>>()
+        };
+        // Round 11's default: both shown, the big card starred and alone on
+        // the tile, so its star stays.
+        let c = set_cards(&gpus, &detail, &Picks::default());
+        assert_eq!(c[0].name, "AMD Radeon RX 7800 XT");
+        assert!(!c[0].built_in && c[1].built_in);
+        assert_eq!(
+            flags(&c),
+            [(true, true, true, false), (true, false, false, false)]
+        );
+        // The big card switched off: the built-in one is on the tile, alone
+        // and the last shown, so neither its star nor its switch can go.
+        let off = Picks {
+            hidden_cards: vec![id("AMD Radeon RX 7800 XT")],
+            ..Picks::default()
+        };
+        assert_eq!(
+            flags(&set_cards(&gpus, &detail, &off)),
+            [(false, false, false, false), (true, true, true, true)]
+        );
+        // Both starred: either star can go.
+        let both = Picks {
+            cards: vec![id("AMD Radeon RX 7800 XT"), id("AMD Radeon(TM) Graphics")],
+            ..Picks::default()
+        };
+        assert_eq!(
+            flags(&set_cards(&gpus, &detail, &both)),
+            [(true, true, false, false), (true, true, false, false)]
+        );
+        assert!(set_cards(&[], &[], &Picks::default()).is_empty());
     }
 
     #[test]

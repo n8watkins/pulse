@@ -2,6 +2,8 @@ fn main() {
     println!("cargo:rerun-if-changed=ui");
     println!("cargo:rerun-if-changed=fonts");
     println!("cargo:rerun-if-changed=assets");
+    // Slint's "Made with Slint" badges, shown in Settings as they are.
+    println!("cargo:rerun-if-changed=../../docs/media/slint");
     slint_build::compile("ui/panel.slint").expect("compile ui/panel.slint");
     embed_windows_resources();
 }

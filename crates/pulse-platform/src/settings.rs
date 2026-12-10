@@ -184,6 +184,83 @@ impl HistoryRange {
     }
 }
 
+/// "Detail cards" (round 11): how much an open tile shows. Full (the
+/// default) is the full card in the expanded panel; Compact is the compact
+/// panel's short card in both panels (the compact panel always shows it).
+/// Stored as `full` and `compact`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CardDetail {
+    Full,
+    Compact,
+}
+
+/// "Long cards" (round 11): Essentials (the default) opens a card with its
+/// More row closed; Everything opens it with More open. Stored as
+/// `essentials` and `everything`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LongCards {
+    Essentials,
+    Everything,
+}
+
+/// "Compact panel taps" (round 11): a tile in the compact panel opens its
+/// card there (`open`, the default), or switches to the expanded panel with
+/// that card open (`expand`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CompactTaps {
+    Open,
+    Expand,
+}
+
+/// "Task Manager link" (round 11): in the cards (the default), as an icon in
+/// the header, or nowhere. Stored as `cards`, `header` and `hidden`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TaskManagerLink {
+    Header,
+    Cards,
+    Hidden,
+}
+
+/// The choices of a Settings row of words, in the order the row shows them:
+/// its place there and back (anything out of range is the default).
+pub trait Choice: Copy + PartialEq + 'static {
+    const ALL: &'static [Self];
+    const DEFAULT: Self;
+    fn index(self) -> usize {
+        Self::ALL.iter().position(|c| *c == self).unwrap_or(0)
+    }
+    fn from_index(i: i32) -> Self {
+        usize::try_from(i)
+            .ok()
+            .and_then(|i| Self::ALL.get(i).copied())
+            .unwrap_or(Self::DEFAULT)
+    }
+}
+
+impl Choice for CardDetail {
+    const ALL: &'static [Self] = &[Self::Full, Self::Compact];
+    const DEFAULT: Self = Self::Full;
+}
+
+impl Choice for LongCards {
+    const ALL: &'static [Self] = &[Self::Essentials, Self::Everything];
+    const DEFAULT: Self = Self::Essentials;
+}
+
+impl Choice for CompactTaps {
+    const ALL: &'static [Self] = &[Self::Open, Self::Expand];
+    const DEFAULT: Self = Self::Open;
+}
+
+impl Choice for TaskManagerLink {
+    const ALL: &'static [Self] = &[Self::Header, Self::Cards, Self::Hidden];
+    const DEFAULT: Self = Self::Cards;
+}
+
 /// A graphics card, by what survives a restart: its name, and which of the
 /// cards with that name it is (0 for the first in the reader's order). The
 /// adapter id changes between boots, so it is not kept.
@@ -231,8 +308,22 @@ pub struct Settings {
     /// empty is the default, the card with the most video memory. A file
     /// from before the stars has `favorite_card`, which becomes the one star.
     pub card_stars: Vec<CardChoice>,
-    /// Whether tapping a tile opens its detail card. On by default.
-    pub detail_cards: bool,
+    /// The graphics cards switched off in Settings ("Graphics cards", Show):
+    /// they leave the tile, its turns and the Graphics card. Saved as the
+    /// stars are; at least one card on the PC always stays shown.
+    pub cards_hidden: Vec<CardChoice>,
+    /// "Graphics temperature": on the Graphics tile and in its card. On by default.
+    pub gpu_temp: bool,
+    /// "Detail cards": Full or Compact. A file from before it has the old
+    /// switch `detail_cards`: on is Full, and off (tiles opened nothing,
+    /// which round 11 has no way to do) is Compact, the least a card shows.
+    pub card_detail: CardDetail,
+    /// "Long cards": Essentials or Everything (More open).
+    pub long_cards: LongCards,
+    /// "Compact panel taps": open the card there, or expand the panel.
+    pub compact_taps: CompactTaps,
+    /// "Task Manager link": in the cards, in the header or hidden.
+    pub task_manager: TaskManagerLink,
     /// The range every detail card opens on (1 hour by default).
     pub history_range: HistoryRange,
 }
@@ -248,7 +339,7 @@ impl Default for Settings {
             hotkey_last: DEFAULT_HOTKEY.to_owned(),
             keep_open: false,
             autostart: true,
-            hidden_refresh_s: 2,
+            hidden_refresh_s: DEFAULT_HIDDEN_REFRESH_S,
             sort: Sort::Memory,
             appearance: Appearance::System,
             view: PanelView::Expanded,
@@ -258,13 +349,22 @@ impl Default for Settings {
             tiles: TilesShown::default(),
             drive_stars: Vec::new(),
             card_stars: Vec::new(),
-            detail_cards: true,
+            cards_hidden: Vec::new(),
+            gpu_temp: true,
+            card_detail: CardDetail::Full,
+            long_cards: LongCards::Essentials,
+            compact_taps: CompactTaps::Open,
+            task_manager: TaskManagerLink::Cards,
             history_range: HistoryRange::Hour1,
         }
     }
 }
 
 pub const DEFAULT_HOTKEY: &str = "Alt+Shift+P";
+
+/// "Refresh while hidden" for a new install (round 11): 5 s. A saved value
+/// (2, 5 or 10) stays as it is.
+pub const DEFAULT_HIDDEN_REFRESH_S: u8 = 5;
 
 /// `%APPDATA%\Pulse\settings.json`, or `$PULSE_SETTINGS_DIR/settings.json`.
 pub fn settings_path() -> PathBuf {
@@ -379,7 +479,7 @@ impl Settings {
         if let Some(n) = map.get("hidden_refresh_s").and_then(Value::as_u64) {
             out.hidden_refresh_s = match n {
                 2 | 5 | 10 => n as u8,
-                _ => 2,
+                _ => DEFAULT_HIDDEN_REFRESH_S,
             };
         }
         if let Some(v) = map
@@ -446,8 +546,35 @@ impl Settings {
                 .into_iter()
                 .collect(),
         };
-        if let Some(b) = map.get("detail_cards").and_then(Value::as_bool) {
-            out.detail_cards = b;
+        out.cards_hidden = match map.get("cards_hidden") {
+            Some(Value::Array(a)) => dedup(a.iter().filter_map(card), |a, b| a == b),
+            _ => Vec::new(),
+        };
+        if let Some(b) = map.get("gpu_temp").and_then(Value::as_bool) {
+            out.gpu_temp = b;
+        }
+        // "Detail cards" was a switch before round 11's Full and Compact: on
+        // is Full, off is Compact. The new field wins when both are there.
+        match map
+            .get("card_detail")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+        {
+            Some(v) => out.card_detail = v,
+            None => {
+                if map.get("detail_cards").and_then(Value::as_bool) == Some(false) {
+                    out.card_detail = CardDetail::Compact;
+                }
+            }
+        }
+        let pick = |key: &str| map.get(key).cloned();
+        if let Some(v) = pick("long_cards").and_then(|v| serde_json::from_value(v).ok()) {
+            out.long_cards = v;
+        }
+        if let Some(v) = pick("compact_taps").and_then(|v| serde_json::from_value(v).ok()) {
+            out.compact_taps = v;
+        }
+        if let Some(v) = pick("task_manager").and_then(|v| serde_json::from_value(v).ok()) {
+            out.task_manager = v;
         }
         if let Some(v) = map
             .get("history_range")
@@ -496,39 +623,145 @@ mod tests {
         assert_eq!(s.hotkey, "Alt+Shift+P");
         assert!(!s.keep_open);
         assert!(s.autostart);
-        assert_eq!(s.hidden_refresh_s, 2);
+        assert_eq!(s.hidden_refresh_s, 5);
         assert_eq!(s.sort, Sort::Memory);
         assert_eq!(s.view, PanelView::Expanded);
         assert!(!s.groups_open.is_open(PanelView::Compact, "wsl"));
         assert!(s.groups_open.is_open(PanelView::Expanded, "wsl"));
         assert!(s.low_mem_alert);
         assert_eq!(s.low_mem_level, 90);
-        assert!(s.detail_cards);
+        assert_eq!(s.card_detail, CardDetail::Full);
+        assert_eq!(s.long_cards, LongCards::Essentials);
+        assert_eq!(s.compact_taps, CompactTaps::Open);
+        assert_eq!(s.task_manager, TaskManagerLink::Cards);
+        assert!(s.gpu_temp);
+        assert!(s.cards_hidden.is_empty());
         assert_eq!(s.history_range, HistoryRange::Hour1);
     }
 
     #[test]
     fn the_card_settings_round_trip_and_odd_values_keep_the_defaults() {
-        let s = Settings::from_json(r#"{"detail_cards":false,"history_range":"24h"}"#);
-        assert!(!s.detail_cards);
+        let s = Settings::from_json(r#"{"card_detail":"compact","history_range":"24h"}"#);
+        assert_eq!(s.card_detail, CardDetail::Compact);
         assert_eq!(s.history_range, HistoryRange::Hour24);
         let json = serde_json::to_string(&s).unwrap();
         assert!(json.contains(r#""history_range":"24h""#));
+        assert!(json.contains(r#""card_detail":"compact""#));
+        assert!(!json.contains("detail_cards"));
         assert_eq!(Settings::from_json(&json), s);
         // A file from before these settings, or odd values: the defaults.
         for old in [
             r#"{"hotkey":"Alt+Shift+P"}"#,
             r#"{"detail_cards":"no","history_range":"2h"}"#,
-            r#"{"history_range":3}"#,
+            r#"{"card_detail":"tiny","history_range":3}"#,
+            r#"{"detail_cards":true}"#,
         ] {
             let s = Settings::from_json(old);
-            assert!(s.detail_cards, "{old}");
+            assert_eq!(s.card_detail, CardDetail::Full, "{old}");
             assert_eq!(s.history_range, HistoryRange::Hour1, "{old}");
         }
         assert_eq!(HistoryRange::from_index(0), HistoryRange::Min3);
         assert_eq!(HistoryRange::from_index(2), HistoryRange::Hour24);
         assert_eq!(HistoryRange::from_index(7), HistoryRange::Hour1);
         assert_eq!(HistoryRange::Hour24.index(), 2);
+    }
+
+    #[test]
+    fn an_old_detail_cards_switch_becomes_full_or_compact() {
+        // On (or a file from before it): Full. Off, which opened no card at
+        // all and which round 11 cannot do: Compact, the least a card shows.
+        assert_eq!(
+            Settings::from_json(r#"{"detail_cards":true}"#).card_detail,
+            CardDetail::Full
+        );
+        assert_eq!(
+            Settings::from_json(r#"{"detail_cards":false}"#).card_detail,
+            CardDetail::Compact
+        );
+        // The new field wins over the old switch.
+        assert_eq!(
+            Settings::from_json(r#"{"detail_cards":false,"card_detail":"full"}"#).card_detail,
+            CardDetail::Full
+        );
+        // Saved again: only the new field, and it reads back the same.
+        let s = Settings::from_json(r#"{"detail_cards":false}"#);
+        let v: Value = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert!(v.get("detail_cards").is_none());
+        assert_eq!(v["card_detail"], "compact");
+        assert_eq!(Settings::from_json(&v.to_string()), s);
+    }
+
+    #[test]
+    fn the_round_11_rows_read_their_words_and_odd_values_keep_the_defaults() {
+        let s = Settings::from_json(
+            r#"{"long_cards":"everything","compact_taps":"expand","task_manager":"header","gpu_temp":false}"#,
+        );
+        assert_eq!(s.long_cards, LongCards::Everything);
+        assert_eq!(s.compact_taps, CompactTaps::Expand);
+        assert_eq!(s.task_manager, TaskManagerLink::Header);
+        assert!(!s.gpu_temp);
+        let v: Value = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(v["long_cards"], "everything");
+        assert_eq!(v["compact_taps"], "expand");
+        assert_eq!(v["task_manager"], "header");
+        assert_eq!(v["gpu_temp"], false);
+        assert_eq!(Settings::from_json(&v.to_string()), s);
+        assert_eq!(
+            Settings::from_json(r#"{"task_manager":"hidden"}"#).task_manager,
+            TaskManagerLink::Hidden
+        );
+        let odd = Settings::from_json(
+            r#"{"long_cards":"all","compact_taps":1,"task_manager":"Header","gpu_temp":"no"}"#,
+        );
+        assert_eq!(odd.long_cards, LongCards::Essentials);
+        assert_eq!(odd.compact_taps, CompactTaps::Open);
+        assert_eq!(odd.task_manager, TaskManagerLink::Cards);
+        assert!(odd.gpu_temp);
+    }
+
+    #[test]
+    fn the_choices_go_by_their_place_in_the_row() {
+        assert_eq!(TaskManagerLink::Header.index(), 0);
+        assert_eq!(TaskManagerLink::Hidden.index(), 2);
+        assert_eq!(TaskManagerLink::from_index(1), TaskManagerLink::Cards);
+        assert_eq!(TaskManagerLink::from_index(9), TaskManagerLink::Cards);
+        assert_eq!(TaskManagerLink::from_index(-1), TaskManagerLink::Cards);
+        assert_eq!(CardDetail::from_index(1), CardDetail::Compact);
+        assert_eq!(CardDetail::Compact.index(), 1);
+        assert_eq!(LongCards::from_index(1), LongCards::Everything);
+        assert_eq!(LongCards::from_index(5), LongCards::Essentials);
+        assert_eq!(CompactTaps::from_index(1), CompactTaps::Expand);
+        assert_eq!(CompactTaps::Open.index(), 0);
+    }
+
+    #[test]
+    fn hidden_cards_are_saved_by_name_and_skip_odd_or_repeated_entries() {
+        let s = Settings::from_json(
+            r#"{"cards_hidden":[{"name":"AMD Radeon Graphics"},{"name":"AMD Radeon Graphics","nth":0},{"name":""},"X",{"name":"Twin","nth":1}]}"#,
+        );
+        let ids: Vec<(&str, u32)> = s
+            .cards_hidden
+            .iter()
+            .map(|c| (c.name.as_str(), c.nth))
+            .collect();
+        assert_eq!(ids, [("AMD Radeon Graphics", 0), ("Twin", 1)]);
+        let v: Value = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(Settings::from_json(&v.to_string()), s);
+        for odd in [r#"{"cards_hidden":"X"}"#, r#"{"cards_hidden":null}"#, "{}"] {
+            assert!(Settings::from_json(odd).cards_hidden.is_empty(), "{odd}");
+        }
+    }
+
+    #[test]
+    fn refresh_while_hidden_is_5_s_new_and_a_saved_value_stays() {
+        assert_eq!(Settings::default().hidden_refresh_s, 5);
+        assert_eq!(Settings::from_json("{}").hidden_refresh_s, 5);
+        // Every older Pulse wrote the field, so an existing install keeps
+        // what it has, the old default of 2 s included.
+        for n in [2, 5, 10] {
+            let s = Settings::from_json(&format!(r#"{{"hidden_refresh_s":{n}}}"#));
+            assert_eq!(u64::from(s.hidden_refresh_s), n);
+        }
     }
 
     #[test]
@@ -685,7 +918,15 @@ mod tests {
                 name: "AMD Radeon RX 7800 XT".to_owned(),
                 nth: 1,
             }],
-            detail_cards: false,
+            cards_hidden: vec![CardChoice {
+                name: "AMD Radeon Graphics".to_owned(),
+                nth: 0,
+            }],
+            gpu_temp: false,
+            card_detail: CardDetail::Compact,
+            long_cards: LongCards::Everything,
+            compact_taps: CompactTaps::Expand,
+            task_manager: TaskManagerLink::Hidden,
             history_range: HistoryRange::Min3,
         };
         s.save_to(&path).unwrap();
@@ -744,7 +985,7 @@ mod tests {
     fn unknown_ignored_missing_defaulted() {
         let s = Settings::from_json(r#"{"theme":"neutral","future":{"a":1}}"#);
         assert_eq!(s.hotkey, "Alt+Shift+P");
-        assert_eq!(s.hidden_refresh_s, 2);
+        assert_eq!(s.hidden_refresh_s, 5);
     }
 
     #[test]
@@ -855,7 +1096,7 @@ mod tests {
 
     #[test]
     fn refresh_forced_to_allowed_values() {
-        for (given, want) in [(2, 2), (5, 5), (10, 10), (0, 2), (3, 2), (11, 2), (300, 2)] {
+        for (given, want) in [(2, 2), (5, 5), (10, 10), (0, 5), (3, 5), (11, 5), (300, 5)] {
             let s = Settings::from_json(&format!(r#"{{"hidden_refresh_s":{given}}}"#));
             assert_eq!(s.hidden_refresh_s, want, "given {given}");
         }
