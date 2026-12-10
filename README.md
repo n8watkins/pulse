@@ -45,10 +45,36 @@ Two views: the expanded one (380 x 620, the "B Tighter" layout with room for a d
 The compact panel keeps room under its tiles for the tallest detail card and fills that room with app rows while no card is open.
 The Settings sheet has a one-line-per-setting form in the compact view and never changes the panel's height.
 
+## Settings
+
+Settings is round 11's, in both panels: the expanded sheet has a muted note under each name and Done at the bottom, the compact one a line per row with no notes (a shortcut that did not register still says why).
+The rows, in round 11's order, with what `settings.json` keeps:
+
+- Appearance: System, Light or Dark (`appearance`).
+- Keep open when I click away (`keep_open`) and Start with Windows (`autostart`).
+- Open or close Pulse: the keys as caps; click the row and press the new keys together (Esc cancels); Reset, beside the keys once they differ, goes back to Alt, Shift, P (`hotkey`).
+  Round 11 has no way to switch the shortcut off, so the switch is gone; a shortcut switched off in an older Pulse stays off (its keys dimmed, "Off. Click to set new keys, or Reset.") until new keys or Reset.
+- Refresh while hidden: 2, 5 or 10 s, 5 s on a new install (`hidden_refresh_s`; a saved value stays).
+- Detail cards: Full or Compact, how much an open tile shows; Compact is the compact panel's short card in the expanded panel too (`card_detail`, `full` or `compact`).
+  A file from before it has the old switch `detail_cards`: on becomes Full, and off, which made the tiles open nothing (round 11 has no such choice), becomes Compact.
+- Long cards: Essentials, or Everything, which opens every card with its More open (`long_cards`, `essentials` or `everything`).
+- Compact panel taps: Open there, or Expand, where a tap in the compact panel shows the expanded panel with that card open, and closing the card goes back (`compact_taps`, `open` or `expand`; the view itself is not saved by it).
+- Task Manager link: Header (an icon left of the view button that names itself in a tip, "Open Task Manager"; the alert line ends sooner), Cards (the default: "Open Task Manager" in the Processor and Memory cards, the second icon in the Graphics card) or Hidden (`task_manager`).
+  Without it the Graphics card has one link, "Graphics settings", named.
+- History opens on: 3 min, 1 hour or 24 hours (`history_range`).
+- Graphics cards, with more than one card: a star (the same as in the Graphics card) and a small Show switch per card.
+  A card switched off leaves the Graphics tile, its turns and the Graphics card (`cards_hidden`, saved by name and order as the stars are); its star fades; the last card shown keeps its switch on, with the tip "At least one card stays shown".
+- Graphics temperature: on the Graphics tile and in its card, on by default (`gpu_temp`); off, neither shows a temperature or "N/A".
+- Show battery: always listed, dimmed with "No battery found on this PC." on a PC without one (`tiles.battery`).
+
+Pulse's own rows follow, which round 11 does not have: Low memory alert, Show (the Graphics, Drive and Network tiles) and, when there is one, an update.
+At the very bottom: "Pulse 0.7.1 · GitHub" (a link to the repository), whose version names where the licenses are in its tip, and Slint's "Made with Slint" badge.
+Switches are round 7's: green (`#15803d` light, `#34d399` dark) with a white knob at the right when on, a muted track and knob at the left when off.
+
 Built: tray icon with live bars and a tooltip, open and close by click or a global shortcut, Processor and Memory tiles with sparklines, Top apps with real icons sorted by memory or processor, the WSL breakdown with coding agents marked, Graphics, Drive, Network and Battery tiles, Settings, a low memory alert (a notification, on at 90 percent by default), start with Windows, a light, dark or system appearance, and a per-user installer (`scripts/build-installer.ps1`).
 
 Slint is used under its royalty-free desktop license, which requires an "About Slint" notice in the app or the Slint badge on a public download page.
-Pulse shows the `AboutSlint` widget at the bottom of Settings.
+Pulse shows Slint's own "Made with Slint" badge at the bottom of Settings: the files in `docs/media/slint`, unaltered and only scaled (Slint's logos are CC-BY-ND), the light one on a light panel and the dark one on a dark panel.
 
 ## Low memory alert
 
@@ -61,7 +87,7 @@ The alert line on the title row ("Memory nearly full") and the tray icon's warni
 ## Alert line
 
 Current problems show on the title row, right of "Pulse", in both panels (preview round 11); the expanded header is one row, and with nothing wrong the title row shows only "Pulse" and its buttons.
-The problems are, in this order: "Memory nearly full", then for each drive "Drive D: almost full" (under 8 percent free) and "Drive D: has errors" (an NVMe drive that reports a health warning, read while the panel is open).
+The problems are, in this order: "Memory nearly full", then for each drive "Drive D: almost full" (under 5 percent free, round 11) and "Drive D: has errors" (an NVMe drive that reports a health warning, read while the panel is open).
 The line shows one problem in the warning color with its dot; with several it adds "2/3" and takes them in turn, fading to the next every 5 seconds while the panel is shown, Settings and the list are closed and the pointer is not on the line.
 It ends in "..." before it would reach the header buttons.
 A click (or Enter or Space) opens a list under the line: one row per problem with one line of detail and a link to its card ("Open Memory ›", "Open Drives ›"); the row the line shows is marked.
@@ -85,7 +111,7 @@ The Windows call lives in `apps/native/src/notice.rs`, so another platform can s
 Tapping a tile opens its detail card under it: a chart over 3 minutes, 1 hour or 24 hours, rows of figures, a More row for the rest (Graphics, Drives and Network have none), and one or two links into Windows at the top right (one as words, two as icons that name themselves in a tip).
 The tile takes the open look (`Theme.sel`) and a joiner ties it to the card; tapping it again, Esc or hiding the panel closes the card.
 Every card opens on the range chosen in Settings with More closed, and opens whole with no scrollbar in both panels at their full height.
-Settings has two rows for the cards, in both panels: "Detail cards" (a switch, on by default; off, the tiles, the compact small tiles included, are not buttons and open nothing, and an open card closes) and "History opens on" (3 min, 1 hour or 24 hours; 1 hour by default), saved as `detail_cards` and `history_range` (`"3m"`, `"1h"`, `"24h"`) in `settings.json`.
+Settings has four rows for the cards, in both panels (see "Settings"): "Detail cards" (Full, or Compact, the compact panel's short cards in the expanded panel too), "Long cards" (Essentials, or Everything, which opens More with the card), "Compact panel taps" (Open there, or Expand) and "History opens on" (3 min, 1 hour or 24 hours; 1 hour by default).
 A file from before them loads with the defaults.
 The open card, the "Top apps" heading and the list scroll as one area under the Processor and Memory tiles, which stay in place; the thumb sits in the side margin.
 A card opened from the bottom row (Graphics, Drives, Network) opens above that row instead, standing on its tile with the joiner under it (8 px; 6 px over the compact panel's small tiles, as round 11).
@@ -94,8 +120,10 @@ The compact panel is as tall as round 11 makes it: its small tiles start low eno
 There are five cards, one per tile: Memory, Processor, Graphics, Drives and Network (the battery strip has none).
 The hooks that picture them (`PULSE_OPEN`, `PULSE_RANGE`, `PULSE_GPUS`, `PULSE_DRIVES`, `PULSE_NET`, `PULSE_WARN`, `PULSE_STRESS`) are described in one place, the list under "Build and measure".
 
-The Graphics card shows one chart with a line per graphics card (the first in the Graphics color with its area, the others dashed in a darker or paler shade), scaled to 25%, 50% or 100% (the smallest that holds every line over the range), with a legend naming the cards ("RX 7800 XT", "Built-in") when there are several.
-Under it each card has a row: its name, "built in" when it is part of the processor, its use and the kind of work leading ("compute", "video", "copying", "3D" for drawing; the tile no longer shows it), a bar, its video memory (for a built-in card, the system memory it shares) and its temperature and hotspot, or "Temp not available" when the driver gives none.
+The Graphics card shows one chart with a line per graphics card (the first in the Graphics color with its area, the others dashed in a darker or paler shade), scaled to round 11's 50% (100% when a line passes 50% over the range, so no line is cut at the top), with a legend naming the cards ("RX 7800 XT", "Built-in") when there are several.
+Under it each card has a row: its name (muted, 12.5 px, as round 11), "built in" when it is part of the processor, its use and the kind of work leading ("compute", "video", "copying", "3D" for drawing; the tile no longer shows it), a bar, its video memory (for a built-in card, the system memory it shares) and its temperature, or "Temp not available" when the driver gives none.
+Round 11's line has no hotspot: the hotspot is the temperature's tip ("Hotspot 67 °C").
+A card switched off in Settings ("Graphics cards") has no line, row or star; with "Graphics temperature" off no temperature shows at all.
 The compact card has one line per card: name, use, video memory and temperature (blank when there is none).
 With several cards each row starts with a star (round 11): a filled star in the Graphics color puts the card on the Graphics tile, and the legend ends in "★ on the tile", with ", taking turns" when more than one is starred (see "Graphics").
 Its two links are icons that name themselves in a tip: "Graphics settings" (Windows' per-app graphics page, `ms-settings:display-advancedgraphics`) and "Open Task Manager".
@@ -126,7 +154,7 @@ The processor's temperature is not shown: Windows gives it only through a kernel
 The Drives card opens from the Drives tile (in the compact panel, from its small tile).
 It charts one drive's read speed (the line with the area) and write speed (the muted line) over the range, on a scale of 1, 2 or 5 times a power of ten in MB/s, and in whole GB/s from 1 GB/s.
 The legend under the chart names the charted drive and its speeds now; when the speeds were not measured it says "Speed not measured" instead of showing 0 as if the drive were idle.
-Under it is one line per drive: its letter and label, a bar of the space used and the space free (sizes of 1,000 GB or more in TB with one decimal, in the warning color when under 8 percent is free).
+Under it is one line per drive: its letter and label, a bar of the space used and the space free (sizes of 1,000 GB or more in TB with one decimal, in the warning color when under 5 percent is free).
 With more than one drive each line has two controls side by side: a star that puts the drive on the Drives tile (a filled star in the Drives color; several can be starred, and the tile takes turns between them), and the line itself, a button that charts that drive and marks its line.
 The card opens charting the first starred drive.
 Five lines show before the list scrolls inside the card.
@@ -161,17 +189,20 @@ Where the figures come from, all without administrator rights:
 The Network tile (expanded) shows the same icon after its title for the connection in use: the connected adapter moving the most, Ethernet on a tie (`NetDetail::in_use`); with nothing connected it shows none.
 The icons are drawn for Pulse in `NetIcon` in `ui/panel.slint`; they are not taken from any icon set.
 
-The Memory card shows memory in use over the range (scaled to the RAM, with the low memory alert's level as a dashed line when the alert is on), a bar of in use, cache and free with their figures, the commit charge against its limit and what the compression store holds, the program whose memory grew the most in the last hour, and under More the one that grew the second most (only when it also grew at least 100 MB), the top apps by memory and the process and thread counts.
+The Memory card shows memory in use over the range (scaled to the RAM, with the low memory alert's level as a dashed line when the alert is on), a bar of in use, cache and free with their figures (the part of in use that the compression store takes hatched), round 11's line "Compressed 355 MB, holding 1.3 GB of app memory", the program whose memory grew the most in the last hour, and under More ("apps in and out of RAM, processes") the one that grew the second most (only when it also grew at least 100 MB), the top apps by memory with what each has in RAM and not in RAM, and the process and thread counts.
 Its link, "Open Task Manager", starts Task Manager through the shell (Windows cannot open it on a chosen page; its own shortcut is Ctrl+Shift+Esc).
 Every figure is one Windows gives without administrator rights:
 
 - In use and available: `GlobalMemoryStatusEx`; the commit charge and limit come from the same call (its page file fields).
 - Free: the `\Memory\Free & Zero Page List Bytes` counter; cache is available minus free (the standby list).
   Without the counter, the bar shows in use only and the legend says "Available".
-- Compressed: the private working set of the Memory Compression process, from the same process scan as the app list.
+- Compressed: the private working set of the Memory Compression process, from the same process scan as the app list: the store's part of RAM.
+- Holding: the store manager's own figures (`NtQuerySystemInformation(SystemStoreInformation)`, `MemCompressionInfoRequest`), which a standard user can read (tried on Windows 11): app memory taken in and the store's whole compressed size, most of which can be paged out (for example a 3.7 GB store with 351 MB of it in RAM, holding 13.7 GB).
+  The line gives that ratio applied to the part in RAM, the estimate Task Manager's "In use (Compressed)" tip gives; without the store's figures it says the size alone.
+- Not in RAM, per app: each process's private commit (`PagefileUsage`) less its private working set, from the same process scan, summed per app; pages paged out to disk or held compressed count, "-" for none.
 - Processes and threads: `GetPerformanceInfo`.
 - "Grew most": a scan of every process's private working set once a minute (one `NtQuerySystemInformation` call, no paths, icons or Linux query), kept for an hour; the program with the biggest climb from its lowest point, when it is at least 100 MB.
-  Before Pulse has run a few minutes, or when nothing grew that much, the line says so.
+  Before Pulse has run an hour the heading is "Grew most since Pulse started" (round 11); when nothing grew that much, one line says so ("No app grew by more than 100 MB since Pulse started", or "in the last hour").
 
 The free counter, the counts and the compressed figure are read only while the panel is open.
 
@@ -194,7 +225,7 @@ A push is a few additions; the chart paths are only built while a card is open.
    Two links show as icons through `CardHead`'s `icon1`/`name1` and `icon2`/`name2` (`key1`/`key2` name their tips for `PULSE_TIP`); the second link is `card-link-alt`.
    Anything that needs a tip uses the shared parts (see "Tips"), never one of its own.
    A bar in a card draws its empty part in `Theme.track` (so does a legend swatch for that part), never `Theme.line`, which is nearly the card's own color.
-4. The tile: `tappable: root.cards-tappable` (off while Settings is open or "Detail cards" is off), `open` and `clicked => { root.card-toggled(N) }` (a bottom tile and its compact small tile, a `Cell`, both); in `app.rs`, `card_view` (a `CardView` of its own) and `card_link` (and `card_link_alt`) handle the new `Card`.
+4. The tile: `tappable: root.cards-tappable` (off while Settings is open), `open` and `clicked => { root.card-toggled(N) }` (a bottom tile and its compact small tile, a `Cell`, both); in `app.rs`, `card_view` (a `CardView` of its own) and `card_link` (and `card_link_alt`) handle the new `Card`.
 5. Pictures: add cases to `scripts/shots-cards.json` (a case may carry a `settings` object, written as `settings.json` before the start) and a `PULSE_OPEN` word in `logic::parse_open`, and add the word to `PULSE_OPEN` in the hook list under "Build and measure".
 
 ## Drives
@@ -214,7 +245,7 @@ The stars are saved by the drives' names (`drive_stars` in `settings.json`, for 
 A file from before the stars has `favorite_drive` (Settings' old "Drive" picker and the single star): that drive becomes the one star, and Automatic (no favorite) the default; the picker is gone, as round 11 has none.
 The tile shows the starred drives also when another drive is nearly full, and keeps the Drives color: the alert line is what reports a nearly full drive (round 11).
 The tile opens the Drives card on every PC, also with one drive.
-"Drive D: almost full" (the alert line and the warning color of the tray icon) shows for each drive under 8 percent free, one alert per drive (see "Alert line").
+"Drive D: almost full" (the alert line and the warning color of the tray icon) shows for each drive under 5 percent free (round 11; it was 8), one alert per drive (see "Alert line").
 With every drive above the line nothing is said.
 The alert does not depend on the Drive tile: it still shows when that tile is hidden (its list row then has no link, as the Drives card stands on that tile).
 Processor and memory warnings still come first.
@@ -240,7 +271,7 @@ With several cards, the stars in the Graphics card choose what the tile shows, a
 With no star the tile shows the card with the most dedicated video memory (a tie goes to the busier one, then to the first listed), so the processor's built-in graphics, which sits near 0 percent and has little memory of its own, never takes the tile from the discrete card.
 The stars are saved by the card's name and which of that name it is (`card_stars`, `[{"name": "AMD Radeon RX 7800 XT", "nth": 0}]`; two identical cards are told apart by their order): the adapter id changes between boots, so it is never saved.
 A starred card that is not there is left out of the turns and stays saved.
-A file from before the stars has `favorite_card` (Settings' old "Graphics card" picker), which becomes the one star; the picker is gone, as round 11 has none (its Settings row "Graphics cards", with a Show switch per card, can keep its stars in `card_stars` too).
+A file from before the stars has `favorite_card` (Settings' old "Graphics card" picker), which becomes the one star; the picker is gone, as round 11 has none; Settings' "Graphics cards" row shows the same stars, and a Show switch per card (see "Settings").
 No reading at all stays "Not reported", never 0%.
 
 ## Tips
@@ -258,15 +289,16 @@ The parts, in `ui/panel.slint`:
 - `TipText`: a one-line text that ends in an ellipsis and shows its whole text in a tip, only while it is actually cut.
 
 A click anywhere, a turn of the wheel, scrolling, Esc (before it closes anything else) and hiding the panel take the tip away (`app.rs` hides it on the window's mouse and wheel events).
-The tips round 11 has: the header buttons ("Compact view" or "Expanded view", "Settings", "Hide Pulse"), the footer's shortcut ("Press Alt, Shift and P together, from anywhere in Windows"), the Network tile's icon ("Ethernet", "Wi-Fi, strong signal", in both panels), a cut title on the Graphics tile, the cards' icon links, the Drives and Graphics cards' stars, the Drives card's lines and health lines, the Network card's adapters, and every cut name in the list and the cards' tables.
+The tips round 11 has: the header buttons ("Compact view" or "Expanded view", "Settings", "Hide Pulse"), the footer's shortcut ("Press Alt, Shift and P together, from anywhere in Windows"), the Network tile's icon ("Ethernet", "Wi-Fi, strong signal", in both panels), a cut title on the Graphics tile, the cards' icon links, the Drives and Graphics cards' stars, the Drives card's lines and health lines, the Network card's adapters, every cut name in the list and the cards' tables, and in Settings Reset ("Back to Alt, Shift, P"), the last shown card's switch ("At least one card stays shown") and the header's Task Manager icon ("Open Task Manager").
+The Graphics tile's title (and the compact small tile's) is a `TipText` made anew for each title (an element over a one-title list): a measured text that began empty, before the first reading, kept that width in the built app, so the tip of a cut card name never showed.
 
 The footer shows the shortcut as key caps ("Alt", "Shift", "P") followed by "open or close Pulse", or "Click the tray icon to open Pulse" with the shortcut off.
 The expanded panel's battery strip is one line, 32 px tall ("Battery", the percent, then "plugged in", "on battery" or with Windows' estimate "on battery, 3 h left" (`BatteryLifeTime` of `GetSystemPowerStatus`; whole hours from an hour on, minutes under it), and a bar), so the cards still open whole with a battery shown.
 
 ## Tile choices
 
-Settings has a "Show" row with four toggles (a circuit board for Graphics, a hard drive, a network and a battery; the last only on a PC with a battery).
-The expanded sheet shows them as labeled pills on a line of their own (a filled pill is on, an outlined muted one is off); the compact sheet keeps four small icon toggles.
+Settings has a "Show" row with three toggles (a circuit board for Graphics, a hard drive and a network); the battery is round 11's "Show battery" row.
+The expanded sheet shows them as labeled pills on a line of their own (a filled pill is on, an outlined muted one is off); the compact sheet keeps small icon toggles.
 They are all on by default, and a settings file from before this keeps every tile (`tiles` in `settings.json`: `graphics`, `drive`, `network`, `battery`).
 In the expanded view the tiles that are shown share the row's width evenly (114 px each for three, 175 for two, the whole 358 for one); with none shown the row is gone and the apps list takes the space, and the battery strip under it goes the same way.
 The compact panel's small tiles do the same: the ones shown share the 362 px row evenly, 6 px apart; the battery's tile has a row of its own under them; with nothing shown the rows are gone and the panel is that much shorter.
@@ -416,7 +448,7 @@ Environment hooks, for tests and screenshots:
   It works with `PULSE_SAMPLE=1`, with the real reader, and with `PULSE_STRESS=1`, whose cards carry the widest figures (100% on compute, a very long name, "95.9 of 96 GB"); without it the sample and the stress data have one card.
 - `PULSE_BATTERY=<percent>,<plugged 0|1>[,<minutes left>]` replaces the battery reading (for example `12,0`, `80,1` or `64,0,185`), to see the Battery tile on a desktop PC; the minutes left count only on battery.
 - `PULSE_WORK_H=<logical px>` pretends the work area is that tall, to check the panel on a short display.
-- `PULSE_OPEN=settings|settings-end|alerts|memory|memory-more|processor|processor-more|graphics|drives|network` starts with the Settings screen, Settings scrolled to its end, the alert list open (when there is a problem), the Memory or Processor card open with More closed or open, or the Graphics, Drives or Network card open (none of them has More).
+- `PULSE_OPEN=settings|settings-mid|settings-end|alerts|memory|memory-more|processor|processor-more|graphics|drives|network` starts with the Settings screen, Settings scrolled to its middle or its end, the alert list open (when there is a problem), the Memory or Processor card open with More closed or open, or the Graphics, Drives or Network card open (none of them has More).
   With `PULSE_STRESS=1` the Graphics card's cards carry the widest rows: 100 °C with a 110 °C hotspot, and a built-in card sharing 15.9 GB.
 - `PULSE_NET=ethernet|wifi-off|wifi-weak|wifi-nosignal|none` reshapes the network adapters a shown panel's reading lists, to picture the Network card's cases on any PC (the sample has Ethernet plus a connected Wi-Fi at -58 dBm): `ethernet` keeps the Ethernet adapters only, `wifi-off` disconnects the Wi-Fi ones, `wifi-weak` and `wifi-nosignal` keep only the Wi-Fi ones, connected and carrying all the traffic, at -88 dBm or with no signal from Windows, and `none` lists no adapter.
   It works with the sample and with the real reader.
@@ -499,7 +531,7 @@ Then build, sign and publish from the merged commit, as below; the release is a 
 Pulse 0.7.0 and later update themselves, as Traybay does (`apps/native/src/update.rs`, on `n8-update` from [native-kit](https://github.com/n8watkins/native-kit)):
 
 - The installed copy reads `https://github.com/n8watkins/pulse/releases/latest/download/pulse-windows.json` 30 s after it starts and every 6 hours, each time on a short-lived thread (a few hundred bytes; the working set is trimmed again afterwards while the panel is hidden).
-- A newer version puts a dot on the Settings gear and a row in Settings ("Pulse x.y.z is available", Install); the compact view says it on its About line, with an Install link.
+- A newer version puts a dot on the Settings gear and a row in Settings ("Pulse x.y.z is available", Install); the compact view has the same row, one line, with its Install button.
 - Nothing is downloaded or installed without that click.
   The click reads the feed again, downloads the setup, checks its minisign signature against the public key built into the exe (`PULSE_KEY`) and that it was signed for the version the feed announces, starts it with `/P /UPDATE /R /ARGS <Pulse's own arguments>` (a progress bar, no questions) and closes Pulse; the setup closes any Pulse still running from its folder, installs, and starts Pulse again with the same arguments.
   A bad or missing signature installs nothing, and the row says so with Try again.
