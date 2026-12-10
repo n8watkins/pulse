@@ -21,6 +21,7 @@ mod update;
 mod view;
 #[cfg(windows)]
 mod win;
+mod wslcard;
 
 #[cfg(windows)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {

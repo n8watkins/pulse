@@ -5,7 +5,8 @@ use crate::detail;
 use crate::marks::{self, Mark};
 use crate::sessions::{self, Line};
 use crate::stars;
-use pulse_platform::{GroupsOpen, PanelView, Sort, TilesShown};
+use crate::wslcard;
+use pulse_platform::{PanelView, Sort, TilesShown};
 use pulse_readings::{AppRow, Drive, Gpu, GpuEngine, Snapshot, Wsl, WslProc, WslSession};
 use std::collections::VecDeque;
 use std::fmt::Write as _;
@@ -177,17 +178,24 @@ const CARD_MARGIN: f32 = 12.0;
 /// card opens whole with no scrollbar (round 11): a top card under the
 /// Processor and Memory tiles, with a margin under it (More closed), and a
 /// card from the bottom row (`low_card` tall, see [`Bottom::low_card`])
-/// over its small tile.
-fn compact_tiles_top(low_card: f32) -> f32 {
+/// over its small tile, and with WSL running (`wsl`) the WSL card under the
+/// WSL row, the first of the list.
+fn compact_tiles_top(low_card: f32, wsl: bool) -> f32 {
+    let wsl_card = if wsl {
+        COMPACT_ABOVE_LIST + row_height(RowKind::Wsl, true) + wslcard::DENSE_H + CARD_MARGIN
+    } else {
+        0.0
+    };
     (COMPACT_TILES_BOTTOM + detail::dense_height_max() + CARD_MARGIN)
         .max(COMPACT_LEAST_TILES_TOP)
         .max(COMPACT_LOW_ABOVE + low_card)
+        .max(wsl_card)
 }
 
 /// The height the compact list fills with whole rows when nothing is open,
 /// so the room kept for the cards is not an empty band.
-pub fn compact_list_band(low_card: f32) -> f32 {
-    compact_tiles_top(low_card) - COMPACT_BELOW_LIST - COMPACT_ABOVE_LIST
+pub fn compact_list_band(low_card: f32, wsl: bool) -> f32 {
+    compact_tiles_top(low_card, wsl) - COMPACT_BELOW_LIST - COMPACT_ABOVE_LIST
 }
 
 /// Height of one list row in the given view.
@@ -229,7 +237,8 @@ pub fn compact_height(rows: &[AppView], bottom: Bottom, low_card: f32, avail_h: 
     let below = bottom.compact_h();
     let chrome = COMPACT_ABOVE_LIST + COMPACT_BELOW_LIST + below;
     let least = chrome + MIN_ROWS as f32 * row_height(RowKind::App, true);
-    let cards = compact_tiles_top(low_card) + below;
+    let wsl = rows.iter().any(|r| r.kind == RowKind::Wsl);
+    let cards = compact_tiles_top(low_card, wsl) + below;
     (chrome + list)
         .max(cards)
         .min(COMPACT_MAX_H)
@@ -313,28 +322,13 @@ fn push_capped(q: &mut VecDeque<(Instant, f32)>, at: Instant, v: f32) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowKind {
     App,
-    /// The head of a group: the WSL virtual machine, whose Linux programs
-    /// follow as `Sub` rows. A head with sub items has a [`Fold`].
+    /// The WSL virtual machine: the row opens the WSL card (round 11).
     Wsl,
+    /// A Linux program line in the WSL card (see [`linux_rows`]).
     Sub,
     /// "Reading apps..." before the first scan has finished.
     Reading,
 }
-
-/// Whether a row has sub items to open and close, and which way it is now.
-/// A row with sub items has a chevron, the toggle and, closed, a summary.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Fold {
-    /// No sub items: no chevron.
-    #[default]
-    None,
-    Closed,
-    Open,
-}
-
-/// The id of the Linux machine's group, the key of its open state in the
-/// settings file.
-pub const GROUP_WSL: &str = "wsl";
 
 /// The dot before a Linux row: a coding-agent session is busy or idle.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -359,12 +353,6 @@ pub struct AppView {
     pub frac: f32,
     /// Executable path, for the real icon; `None` shows the colored letter.
     pub path: Option<String>,
-    /// Sub rows: a coding agent.
-    pub agent: bool,
-    /// Sub rows: "x3" text when more than one process, else empty.
-    pub count: String,
-    /// Last row of a WSL group: a hairline closes it.
-    pub group_end: bool,
     /// Sub rows: the product mark that replaces the letter, when one is known.
     pub mark: Option<Mark>,
     /// Session rows: busy or idle (a folded line is busy when one of them is).
@@ -375,14 +363,6 @@ pub struct AppView {
     /// Sub rows that are dev servers: their port, small and muted, for example
     /// ":3000" or ":3000 +1" (the lowest and how many more); else empty.
     pub port: String,
-    /// Head rows: the id of the group the following `Sub` rows belong to (the
-    /// key of its saved open state); empty on every other row.
-    pub group: String,
-    /// Head rows: what the closed row says about its sub items, for example
-    /// "14 programs \u{b7} 5 agents"; empty when there are none.
-    pub summary: String,
-    /// Head rows with sub items: closed or open (see [`fold_groups`]).
-    pub fold: Fold,
 }
 
 /// Everything the panel shows, as plain data.
@@ -615,6 +595,8 @@ pub fn stress_snapshot(snap: &mut Snapshot) {
         sessions: stress_sessions(),
         // Three digits, as on a PC with many agents.
         dev_servers: Some(128),
+        // The widest swap figure.
+        swap_used: Some(999 * (1 << 20)),
     });
     // Ports: five digits, and several ports on one row.
     for (p, ports) in snap.wsl.iter_mut().flat_map(|w| w.procs.iter_mut()).zip([
@@ -727,6 +709,27 @@ fn first_label() -> String {
     {
         Some(n) => base.chars().cycle().take(n).collect(),
         None => base.into(),
+    }
+}
+
+/// Many Linux programs, as the reader keeps them at most (12), for the WSL
+/// card's longest list (`PULSE_WSL=many`, a development knob).
+pub fn many_linux_programs(w: &mut Wsl) {
+    for (label, count, mem, ports) in [
+        ("vite", 1, 180, vec![5173]),
+        ("wrangler dev", 2, 140, vec![8787]),
+        ("postgres", 9, 120, vec![]),
+        ("redis-server", 1, 40, vec![]),
+        ("esbuild", 1, 30, vec![]),
+        ("uvicorn", 3, 25, vec![8000, 8001]),
+    ] {
+        if w.procs.len() >= 12 {
+            break;
+        }
+        w.procs.push(WslProc {
+            ports,
+            ..wsl_proc(label, false, count, mem, 0.1)
+        });
     }
 }
 
@@ -996,40 +999,53 @@ pub fn app_view(a: &AppRow, sort: Sort, wsl: Option<&Wsl>, max: f64) -> AppView 
         } else {
             a.path.clone()
         },
-        agent: false,
-        count: String::new(),
-        group_end: false,
         mark: None,
         dot: Dot::None,
         age: String::new(),
         port: String::new(),
-        group: String::new(),
-        summary: String::new(),
-        fold: Fold::None,
     }
 }
 
-/// The head row's detail line when it is open: the dev server count (it is not
-/// in the Linux rows, which show some of the programs) and "inside:" when
-/// there are rows below. With a count the machine is "Linux VM": the bar
-/// takes the right of the line, and the count must stay readable.
+/// The WSL row's second line in the expanded list (round 11): "Linux VM \u{b7} 3
+/// dev servers \u{b7} 4 agents", the parts that are not zero; "Linux virtual
+/// machine" with neither.
 fn wsl_detail(wsl: Option<&Wsl>) -> String {
-    let mut text = String::from("Linux virtual machine");
-    if let Some(w) = wsl {
-        if let Some(servers) = servers_text(w.server_count()) {
-            text = String::from("Linux VM \u{b7} ");
-            text.push_str(&servers);
-        }
-        if !w.procs.is_empty() {
-            text.push_str(" \u{b7} inside:");
-        }
+    let parts: Vec<String> = wsl
+        .map(|w| {
+            [
+                servers_text(w.server_count()),
+                counted(u32::try_from(w.agent_count()).unwrap_or(u32::MAX), "agent"),
+            ]
+            .into_iter()
+            .flatten()
+            .collect()
+        })
+        .unwrap_or_default();
+    if parts.is_empty() {
+        "Linux virtual machine".into()
+    } else {
+        format!("Linux VM \u{b7} {}", parts.join(" \u{b7} "))
     }
-    text
+}
+
+/// The compact WSL row's short word after its name (round 11: "3 servers"):
+/// the dev servers, else the agents, else the programs; empty with none.
+pub fn wsl_short(w: &Wsl) -> String {
+    let programs: u32 = w.procs.iter().map(|p| p.count.max(1)).sum();
+    counted(w.server_count(), "server")
+        .or_else(|| counted(u32::try_from(w.agent_count()).unwrap_or(u32::MAX), "agent"))
+        .or_else(|| counted(programs, "program"))
+        .unwrap_or_default()
+}
+
+/// "1 agent", "4 agents"; `None` for zero.
+fn counted(n: u32, noun: &str) -> Option<String> {
+    (n > 0).then(|| format!("{n} {noun}{}", if n == 1 { "" } else { "s" }))
 }
 
 /// "3 dev servers", or `None` for none (zero is not shown).
 fn servers_text(n: u32) -> Option<String> {
-    (n > 0).then(|| format!("{n} dev server{}", if n == 1 { "" } else { "s" }))
+    counted(n, "dev server")
 }
 
 /// The port text of a Linux row: ":3000", or ":3000 +2" for several (the
@@ -1057,32 +1073,24 @@ fn reading_row() -> AppView {
         value: String::new(),
         frac: 0.0,
         path: None,
-        agent: false,
-        count: String::new(),
-        group_end: false,
         mark: None,
         dot: Dot::None,
         age: String::new(),
         port: String::new(),
-        group: String::new(),
-        summary: String::new(),
-        fold: Fold::None,
     }
 }
-
-/// Linux program rows shown under the WSL row.
-const SUB_ROWS: usize = 6;
 
 /// Share of the machine the Linux processor bars are scaled against at least.
 const SUB_CPU_BAR_FLOOR: f64 = 1.0;
 
-/// The Linux rows for the chosen sort, [`SUB_ROWS`] at most: first the
-/// coding-agent sessions (see [`sessions`]: one row each, busy ones first, the
-/// rest of many folded into one line), then the programs by memory, or by
-/// processor (memory breaks ties), with the same value as the app rows above
-/// them.
+/// The Linux program lines of the WSL card for the chosen sort: first the
+/// coding-agent sessions (see [`sessions`]: one line each, busy ones first,
+/// the rest of many folded into one line), then every program the reader
+/// keeps, by memory, or by processor (memory breaks ties), with the same
+/// value as the app rows of "Top apps". A program of several processes says
+/// how many after its name ("VS Code server \u{d7}6", as round 11).
 #[allow(clippy::cast_precision_loss)]
-fn sub_rows(w: &Wsl, sort: Sort) -> Vec<AppView> {
+pub fn linux_rows(w: &Wsl, sort: Sort) -> Vec<AppView> {
     let lines = sessions::plan(&w.sessions, sort);
     let lookalikes = sessions::needs_age(&w.sessions);
     let mut procs: Vec<&WslProc> = w.procs.iter().collect();
@@ -1099,7 +1107,6 @@ fn sub_rows(w: &Wsl, sort: Sort) -> Vec<AppView> {
                 .then_with(|| a.label.cmp(&b.label))
         }),
     }
-    procs.truncate(SUB_ROWS.saturating_sub(lines.len()));
     let amount = |bytes: u64, cpu: f32| match sort {
         Sort::Memory => bytes as f64,
         Sort::Processor => f64::from(cpu),
@@ -1170,16 +1177,10 @@ fn sub_rows(w: &Wsl, sort: Sort) -> Vec<AppView> {
                 value,
                 frac: (a / top).clamp(0.0, 1.0) as f32,
                 path: None,
-                agent: false,
-                count: String::new(),
-                group_end: false,
                 mark,
                 dot,
                 age,
                 port: String::new(),
-                group: String::new(),
-                summary: String::new(),
-                fold: Fold::None,
             }
         })
         .collect();
@@ -1189,33 +1190,28 @@ fn sub_rows(w: &Wsl, sort: Sort) -> Vec<AppView> {
             kind: RowKind::Sub,
             letter,
             rgb,
-            name: p.label.clone(),
+            name: if p.count > 1 {
+                format!("{} \u{d7}{}", p.label, p.count)
+            } else {
+                p.label.clone()
+            },
             detail: String::new(),
             value: text(p.mem_bytes, p.cpu_pct),
             frac: (amount(p.mem_bytes, p.cpu_pct) / top).clamp(0.0, 1.0) as f32,
             path: None,
-            agent: p.agent,
-            count: if p.count > 1 {
-                format!("\u{d7}{}", p.count)
-            } else {
-                String::new()
-            },
-            group_end: false,
             mark,
             dot: Dot::None,
             age: String::new(),
             port: port_text(&p.ports),
-            group: String::new(),
-            summary: String::new(),
-            fold: Fold::None,
         }
     }));
     rows
 }
 
-/// The "Top apps" rows for the chosen sort: the apps, the WSL row when WSL
-/// runs (in its sorted place, among the apps or between them) and its Linux
-/// rows. Bars are scaled to the biggest row, WSL included.
+/// The "Top apps" rows for the chosen sort: the apps and the WSL row when
+/// WSL runs (in its sorted place, among the apps or between them). Bars are
+/// scaled to the biggest row, WSL included. The WSL row opens the WSL card
+/// (see `wslcard`), which lists the Linux programs.
 #[allow(clippy::cast_precision_loss)]
 pub fn app_rows(snap: &Snapshot, sort: Sort) -> Vec<AppView> {
     let apps = match sort {
@@ -1258,32 +1254,16 @@ pub fn app_rows(snap: &Snapshot, sort: Sort) -> Vec<AppView> {
         },
         f64::max,
     );
-    let mut rows = Vec::new();
-    for a in list {
-        let mut row = app_view(a, sort, wsl, max);
-        let is_wsl_row = row.kind == RowKind::Wsl;
-        if let (true, Some(w)) = (is_wsl_row, wsl) {
-            GROUP_WSL.clone_into(&mut row.group);
-            row.summary = wsl_summary(w);
-        }
-        rows.push(row);
-        if let (true, Some(w)) = (is_wsl_row, wsl) {
-            rows.extend(sub_rows(w, sort));
-            if let Some(last) = rows.last_mut().filter(|r| r.kind == RowKind::Sub) {
-                last.group_end = true;
-            }
-        }
-    }
-    rows
+    list.into_iter()
+        .map(|a| app_view(a, sort, wsl, max))
+        .collect()
 }
 
-/// What the panel is asked to show: the sort, the view, and which groups of
-/// rows are open in that view.
+/// What the panel is asked to show: the sort and the view.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Mode {
     pub sort: Sort,
     pub view: PanelView,
-    pub open: GroupsOpen,
     /// Which bottom tiles are shown.
     pub shown: TilesShown,
     /// The stars and the system drive behind the Drives and Graphics tiles.
@@ -1319,21 +1299,13 @@ impl Default for Picks {
     }
 }
 
-impl Mode {
-    /// Whether group `id` is open in this mode's view.
-    pub fn is_open(&self, id: &str) -> bool {
-        self.open.is_open(self.view, id)
-    }
-}
-
 #[cfg(test)]
 impl Mode {
-    /// The expanded view sorted by `sort`, every group open.
+    /// The expanded view sorted by `sort`.
     pub fn expanded(sort: Sort) -> Self {
         Self {
             sort,
             view: PanelView::Expanded,
-            open: GroupsOpen::default(),
             shown: TilesShown::default(),
             picks: Picks::default(),
             low_card: 0.0,
@@ -1341,96 +1313,14 @@ impl Mode {
     }
 }
 
-/// "14 programs \u{b7} 5 agents \u{b7} 3 dev servers": the Linux programs that are not coding agents,
-/// counted by their process count, and the coding-agent sessions (each agent
-/// is counted once however many helper processes it has, so the two numbers
-/// never overlap), and the dev servers (counted from all Linux processes; left
-/// out when none or unknown). Parts that are zero are left out; nothing
-/// running inside: empty.
-pub fn wsl_summary(w: &Wsl) -> String {
-    let [programs, agents, servers] = summary_parts(w);
-    join_parts([programs, agents, servers])
-}
-
-/// The compact row's summary: the same parts, the newest and most useful
-/// first, because the row has room for about 30 characters and the end is
-/// what ends in an ellipsis ("3 dev servers \u{b7} 5 agents \u{b7} 18 progr...").
-fn wsl_summary_compact(w: &Wsl) -> String {
-    let [programs, agents, servers] = summary_parts(w);
-    join_parts([servers, agents, programs])
-}
-
-/// Programs, agents and dev servers as text, each `None` at zero.
-fn summary_parts(w: &Wsl) -> [Option<String>; 3] {
-    let programs: u32 = w.procs.iter().map(|p| p.count.max(1)).sum();
-    let agents = u32::try_from(w.agent_count()).unwrap_or(u32::MAX);
-    let noun = |n: u32, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
-    [
-        (programs > 0).then(|| noun(programs, "program", "programs")),
-        (agents > 0).then(|| noun(agents, "agent", "agents")),
-        servers_text(w.server_count()),
-    ]
-}
-
-fn join_parts(parts: [Option<String>; 3]) -> String {
-    parts
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" \u{b7} ")
-}
-
-/// Applies the open or closed state of every group: a head row with sub items
-/// gets its [`Fold`] and, closed, its summary in place of the detail line
-/// and no sub rows below it. `summary_when_open` keeps the summary on an open
-/// head too (the compact view has no room for the long detail).
-pub fn fold_groups(
-    rows: Vec<AppView>,
-    is_open: &dyn Fn(&str) -> bool,
-    summary_when_open: bool,
-) -> Vec<AppView> {
-    let mut out = Vec::with_capacity(rows.len());
-    let mut hidden = false;
-    for mut r in rows {
-        if r.kind == RowKind::Sub {
-            if !hidden {
-                out.push(r);
-            }
-            continue;
-        }
-        hidden = false;
-        if !r.group.is_empty() && !r.summary.is_empty() {
-            let open = is_open(&r.group);
-            r.fold = if open { Fold::Open } else { Fold::Closed };
-            hidden = !open;
-            if hidden || summary_when_open {
-                r.detail.clone_from(&r.summary);
-            }
-        }
-        out.push(r);
-    }
-    out
-}
-
-/// The expanded view's rows: every app, the Linux row where its sort puts
-/// it and, when its group is open, the Linux programs under it.
-pub fn expanded_rows(snap: &Snapshot, sort: Sort, is_open: &dyn Fn(&str) -> bool) -> Vec<AppView> {
-    fold_groups(app_rows(snap, sort), is_open, false)
-}
-
 /// The compact view's rows, filled: [`compact_rows`] with as many more apps
 /// as it takes for the list to reach [`compact_list_band`] (whole rows, the
 /// last may end just past it), as long as there are apps left.
-pub fn compact_rows_filled(
-    snap: &Snapshot,
-    sort: Sort,
-    is_open: &dyn Fn(&str) -> bool,
-    low_card: f32,
-) -> Vec<AppView> {
-    let band = compact_list_band(low_card);
+pub fn compact_rows_filled(snap: &Snapshot, sort: Sort, low_card: f32) -> Vec<AppView> {
+    let band = compact_list_band(low_card, snap.wsl.is_some());
     let mut n = COMPACT_APPS;
     loop {
-        let rows = compact_rows(snap, sort, is_open, n);
+        let rows = compact_rows(snap, sort, n);
         let h: f32 = rows.iter().map(|r| row_height(r.kind, true)).sum();
         let apps = rows.iter().filter(|r| r.kind == RowKind::App).count();
         if h >= band || apps < n {
@@ -1440,39 +1330,25 @@ pub fn compact_rows_filled(
     }
 }
 
-/// The compact view's rows: the `apps` biggest apps for the sort, then one
-/// Linux row (always last, with its counts and a chevron) and, when the list
-/// is open, the Linux programs under it. Built from [`app_rows`], so the
-/// values, bars and the Linux rows are the same as in the expanded view.
-pub fn compact_rows(
-    snap: &Snapshot,
-    sort: Sort,
-    is_open: &dyn Fn(&str) -> bool,
-    apps_n: usize,
-) -> Vec<AppView> {
+/// The compact view's rows (round 11): the WSL row first when WSL runs, with
+/// its short word ("3 servers") in place of the detail, then the `apps_n`
+/// biggest apps for the sort. Built from [`app_rows`], so the values and bars
+/// are the same as in the expanded view.
+pub fn compact_rows(snap: &Snapshot, sort: Sort, apps_n: usize) -> Vec<AppView> {
     let mut apps = Vec::new();
     let mut head = None;
-    let mut subs = Vec::new();
     for r in app_rows(snap, sort) {
         match r.kind {
             RowKind::Wsl => head = Some(r),
-            RowKind::Sub => subs.push(r),
             _ => apps.push(r),
         }
     }
     apps.truncate(apps_n.max(1));
-    if let Some(mut h) = head {
-        if let Some(w) = &snap.wsl {
-            h.summary = wsl_summary_compact(w);
-        }
-        apps.push(h);
-        // No closing hairline: the Linux list is the end of the compact list.
-        for s in &mut subs {
-            s.group_end = false;
-        }
-        apps.extend(subs);
+    if let (Some(mut h), Some(w)) = (head, &snap.wsl) {
+        h.detail = wsl_short(w);
+        apps.insert(0, h);
     }
-    fold_groups(apps, is_open, true)
+    apps
 }
 
 #[allow(clippy::cast_precision_loss)]
@@ -1514,10 +1390,8 @@ pub fn build(snap: &Snapshot, extra: &Extra, hist: &History, mode: &Mode, now: I
         mem_line,
         mem_fill,
         apps: match mode.view {
-            PanelView::Expanded => expanded_rows(snap, sort, &|id| mode.is_open(id)),
-            PanelView::Compact => {
-                compact_rows_filled(snap, sort, &|id| mode.is_open(id), mode.low_card)
-            }
+            PanelView::Expanded => app_rows(snap, sort),
+            PanelView::Compact => compact_rows_filled(snap, sort, mode.low_card),
         },
         tiles: tiles(extra, &mode.picks),
     }
@@ -1986,8 +1860,9 @@ mod tests {
             &Mode::expanded(Sort::Memory),
             now,
         );
-        // 6 apps, the WSL row (biggest, so first), then its Linux rows.
-        assert_eq!(v.apps.len(), 6 + 1 + SUB_ROWS);
+        // The WSL row (biggest, so first) and 6 apps; the Linux programs are
+        // in the WSL card, not the list.
+        assert_eq!(v.apps.len(), 1 + 6);
         assert_eq!(v.apps[0].kind, RowKind::Wsl);
         assert!((v.apps[0].frac - 1.0).abs() < f32::EPSILON);
         let chrome = v.apps.iter().find(|a| a.name == "Google Chrome").unwrap();
@@ -2032,28 +1907,24 @@ mod tests {
     }
 
     #[test]
-    fn wsl_is_listed_once_with_its_linux_rows() {
+    fn wsl_is_listed_once_and_its_programs_are_the_cards() {
         let snap = sample();
         let rows = app_rows(&snap, Sort::Memory);
         let wsl_rows: Vec<_> = rows.iter().filter(|r| r.kind == RowKind::Wsl).collect();
         assert_eq!(wsl_rows.len(), 1);
         let w = wsl_rows[0];
         assert_eq!(w.name, "WSL (Linux)");
-        assert_eq!(w.detail, "Linux VM \u{b7} 3 dev servers \u{b7} inside:");
+        // Round 11's second line.
+        assert_eq!(w.detail, "Linux VM \u{b7} 3 dev servers \u{b7} 5 agents");
         assert!(w.path.as_deref().is_some_and(|p| p.ends_with("wsl.exe")));
-        let subs: Vec<_> = rows.iter().filter(|r| r.kind == RowKind::Sub).collect();
-        // Sessions first (3 rows and a fold), then the biggest programs.
-        assert_eq!(subs.len(), SUB_ROWS);
-        assert!(subs[..4].iter().all(|r| r.dot != Dot::None && !r.agent));
-        assert!(subs[4..].iter().all(|r| r.dot == Dot::None && !r.agent));
-        assert_eq!(subs[4].name, "VS Code server");
-        assert_eq!(subs[4].count, "\u{d7}6");
-        assert_eq!(rows.iter().filter(|r| r.group_end).count(), 1);
-        // Sub rows come right after the WSL row, the last one closes the group.
-        let at = rows.iter().position(|r| r.kind == RowKind::Wsl).unwrap();
-        let n = subs.len();
-        assert!(rows[at + 1..=at + n].iter().all(|r| r.kind == RowKind::Sub));
-        assert!(rows[at + n].group_end);
+        assert!(rows.iter().all(|r| r.kind != RowKind::Sub));
+        let subs = subs(&snap, Sort::Memory);
+        // Sessions first (3 lines and a fold), then every program.
+        assert_eq!(subs.len(), 4 + snap.wsl.as_ref().unwrap().procs.len());
+        assert!(subs[..4].iter().all(|r| r.dot != Dot::None));
+        assert!(subs[4..].iter().all(|r| r.dot == Dot::None));
+        // A program of several processes says how many after its name.
+        assert_eq!(subs[4].name, "VS Code server \u{d7}6");
     }
 
     #[test]
@@ -2068,12 +1939,12 @@ mod tests {
         let rows = app_rows(&snap, Sort::Memory);
         assert_eq!(rows.iter().filter(|r| r.kind == RowKind::Wsl).count(), 1);
         assert_eq!(rows[1].kind, RowKind::Wsl);
-        assert_eq!(rows[2].kind, RowKind::Sub);
+        assert_eq!(rows[2].kind, RowKind::App);
         assert_eq!(rows.iter().filter(|r| r.name == "WSL (Linux)").count(), 1);
     }
 
     #[test]
-    fn no_wsl_means_no_wsl_rows_and_a_bare_vm_has_no_inside_label() {
+    fn no_wsl_means_no_wsl_row_and_a_bare_vm_is_a_linux_virtual_machine() {
         let mut snap = sample();
         snap.wsl = None;
         assert!(
@@ -2089,11 +1960,17 @@ mod tests {
         let rows = app_rows(&snap, Sort::Memory);
         let w = rows.iter().find(|r| r.kind == RowKind::Wsl).unwrap();
         assert_eq!(w.detail, "Linux virtual machine");
-        assert!(rows.iter().all(|r| !r.group_end));
+        assert!(subs(&snap, Sort::Memory).is_empty());
     }
 
-    fn subs(rows: &[AppView]) -> Vec<&AppView> {
-        rows.iter().filter(|r| r.kind == RowKind::Sub).collect()
+    /// The WSL card's Linux program lines.
+    fn subs(snap: &Snapshot, sort: Sort) -> Vec<AppView> {
+        linux_rows(snap.wsl.as_ref().unwrap(), sort)
+    }
+
+    /// A line's program, without the "\u{d7}6" of several processes.
+    fn label_of(r: &AppView) -> &str {
+        r.name.split(" \u{d7}").next().unwrap_or(&r.name)
     }
 
     #[test]
@@ -2111,21 +1988,16 @@ mod tests {
         }
         let w = snap.wsl.as_ref().unwrap();
         // Memory sort: sizes, biggest first (unchanged).
-        let mem = app_rows(&snap, Sort::Memory);
-        let m = subs(&mem);
+        let m = subs(&snap, Sort::Memory);
         assert!(m.iter().all(|r| r.value.ends_with("MB")), "{m:?}");
         let by_mem: Vec<&str> = {
             let mut p: Vec<_> = w.procs.iter().collect();
             p.sort_by_key(|p| std::cmp::Reverse(p.mem_bytes));
             p.iter().map(|p| p.label.as_str()).collect()
         };
-        assert_eq!(
-            m.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
-            by_mem
-        );
+        assert_eq!(m.iter().map(label_of).collect::<Vec<_>>(), by_mem);
         // Processor sort: percent with one decimal, busiest first.
-        let cpu = app_rows(&snap, Sort::Processor);
-        let c = subs(&cpu);
+        let c = subs(&snap, Sort::Processor);
         assert_eq!(c.len(), w.procs.len());
         assert!(c.iter().all(|r| r.value.ends_with('%')), "{c:?}");
         let by_cpu: Vec<&str> = {
@@ -2133,17 +2005,12 @@ mod tests {
             p.sort_by(|a, b| b.cpu_pct.total_cmp(&a.cpu_pct));
             p.iter().map(|p| p.label.as_str()).collect()
         };
-        assert_eq!(
-            c.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
-            by_cpu
-        );
+        assert_eq!(c.iter().map(label_of).collect::<Vec<_>>(), by_cpu);
         assert_eq!(c[0].name, "next-server (v16.4.6)");
         assert_eq!(c[0].value, "0.9%");
         assert_eq!(c[1].value, "0.6%");
         // Bars are scaled to at least 1% of the machine.
         assert!((c[0].frac - 0.9).abs() < 1e-5, "{}", c[0].frac);
-        // The group still closes with its hairline.
-        assert!(c.last().unwrap().group_end);
     }
 
     #[test]
@@ -2154,22 +2021,20 @@ mod tests {
         for p in &mut w.procs {
             p.cpu_pct = 0.0;
         }
-        let rows = app_rows(&snap, Sort::Processor);
-        let c = subs(&rows);
-        assert_eq!(c[0].name, "VS Code server");
+        let c = subs(&snap, Sort::Processor);
+        assert_eq!(c[0].name, "VS Code server \u{d7}6");
         assert!(c.iter().all(|r| r.value == "0.0%" && r.frac == 0.0));
         // A busy 2% program fills the bar by itself; 0.5% against it is a quarter.
         let w = snap.wsl.as_mut().unwrap();
         w.procs[0].cpu_pct = 2.0;
         w.procs[1].cpu_pct = 0.5;
-        let rows = app_rows(&snap, Sort::Processor);
-        let c = subs(&rows);
+        let c = subs(&snap, Sort::Processor);
         assert!((c[0].frac - 1.0).abs() < 1e-6);
         assert!((c[1].frac - 0.25).abs() < 1e-6);
     }
 
     #[test]
-    fn only_six_linux_rows_are_shown_in_either_sort() {
+    fn every_linux_program_is_a_line_of_the_card_in_either_sort() {
         let mut snap = sample();
         let w = snap.wsl.as_mut().unwrap();
         w.sessions.clear();
@@ -2182,12 +2047,13 @@ mod tests {
                 ..WslProc::default()
             });
         }
-        let mem = app_rows(&snap, Sort::Memory);
-        assert_eq!(subs(&mem).len(), SUB_ROWS);
-        assert!(subs(&mem).iter().all(|r| !r.name.starts_with("tool")));
-        let cpu = app_rows(&snap, Sort::Processor);
-        let c = subs(&cpu);
-        assert_eq!(c.len(), SUB_ROWS);
+        let n = snap.wsl.as_ref().unwrap().procs.len();
+        let mem = subs(&snap, Sort::Memory);
+        assert_eq!(mem.len(), n);
+        // The smallest in memory come last.
+        assert!(mem[n - 4..].iter().all(|r| r.name.starts_with("tool")));
+        let c = subs(&snap, Sort::Processor);
+        assert_eq!(c.len(), n);
         assert_eq!(
             c.iter()
                 .take(4)
@@ -2218,7 +2084,7 @@ mod tests {
             ..WslProc::default()
         })
         .collect();
-        let rows = app_rows(&snap, Sort::Memory);
+        let rows = subs(&snap, Sort::Memory);
         let find = |n: &str| rows.iter().find(|r| r.name == n).unwrap().clone();
         let claude = find("Claude Code");
         assert_eq!(claude.mark.map(|m| m.slug), Some("claude"));
@@ -2239,23 +2105,23 @@ mod tests {
             assert_eq!(find(name).mark.map(|m| m.slug), Some(slug), "{name}");
         }
         // Cursor's and Windsurf's server has no mark: the letter tile stays,
-        // in the hashed color. (Only the first six rows by memory are shown.)
-        snap.wsl.as_mut().unwrap().procs[0].mem_bytes = 1;
-        let rows2 = app_rows(&snap, Sort::Memory);
-        let r = rows2.iter().find(|r| r.name == "Editor server").unwrap();
+        // in the hashed color.
+        let r = find("Editor server");
         assert!(r.mark.is_none());
         assert_eq!(r.rgb, hsl_rgb(hue("Editor server"), 0.45, 0.45));
         assert_eq!(r.letter, "E");
         // App rows never carry one, and the sort does not change the marks.
         assert!(
-            rows.iter()
-                .filter(|r| r.kind != RowKind::Sub)
+            app_rows(&snap, Sort::Memory)
+                .iter()
                 .all(|r| r.mark.is_none())
         );
-        let cpu = app_rows(&snap, Sort::Processor);
         assert_eq!(
-            subs(&cpu).iter().filter(|r| r.mark.is_some()).count(),
-            subs(&rows2).iter().filter(|r| r.mark.is_some()).count()
+            subs(&snap, Sort::Processor)
+                .iter()
+                .filter(|r| r.mark.is_some())
+                .count(),
+            rows.iter().filter(|r| r.mark.is_some()).count()
         );
     }
 
@@ -2781,9 +2647,9 @@ mod tests {
         assert_eq!(heights[1], 206.0);
         let b = Bottom::all(false);
         let low = b.low_card(heights);
-        assert_eq!(compact_tiles_top(low), 339.0);
+        assert_eq!(compact_tiles_top(low, true), 339.0);
         let snap = sample();
-        let rows = compact_rows_filled(&snap, Sort::Memory, &|_| false, low);
+        let rows = compact_rows_filled(&snap, Sort::Memory, low);
         let h = compact_height(&rows, b, low, 1000.0);
         // Whole 29 px rows from y 134 to at or past 335, then 4 + 49.
         let list: f32 = rows.iter().map(|r| row_height(r.kind, true)).sum();
@@ -2796,30 +2662,39 @@ mod tests {
         // Fewer drives: a shorter card, a shorter panel, never under the
         // room the Memory card needs under the top tiles.
         let one = Bottom::all(false).low_card(detail::dense_low_heights(1, &[41.0], 1));
-        assert!(compact_tiles_top(one) < compact_tiles_top(low));
-        assert!(compact_tiles_top(0.0) >= 92.0 + detail::dense_height_max() + 12.0);
-    }
-
-    fn compact_of(snap: &Snapshot, sort: Sort, open: bool) -> Vec<AppView> {
-        compact_rows(snap, sort, &|_| open, COMPACT_APPS)
+        assert!(compact_tiles_top(one, true) < compact_tiles_top(low, true));
+        assert!(compact_tiles_top(0.0, false) >= 92.0 + detail::dense_height_max() + 12.0);
     }
 
     #[test]
-    fn compact_lists_three_apps_then_one_closed_linux_row() {
+    fn the_compact_panel_keeps_room_for_the_whole_wsl_card() {
+        // The list starts at 134; the WSL row (29) and its compact card
+        // (126), then 12 px of margin: the small tiles start at 301 at the
+        // least, past the Memory card's 290.
+        assert_eq!(compact_tiles_top(0.0, true), 301.0);
+        assert_eq!(compact_tiles_top(0.0, false), 290.0);
+        // A taller bottom card still decides when it needs more.
+        assert_eq!(compact_tiles_top(206.0, true), 339.0);
+    }
+
+    fn compact_of(snap: &Snapshot, sort: Sort) -> Vec<AppView> {
+        compact_rows(snap, sort, COMPACT_APPS)
+    }
+
+    #[test]
+    fn compact_lists_the_wsl_row_first_then_three_apps() {
         let snap = sample();
         for sort in [Sort::Memory, Sort::Processor] {
-            let rows = compact_of(&snap, sort, false);
-            assert_eq!(rows.len(), COMPACT_APPS + 1, "{sort:?}");
-            assert!(rows[..COMPACT_APPS].iter().all(|r| r.kind == RowKind::App));
-            let head = rows.last().unwrap();
+            let rows = compact_of(&snap, sort);
+            assert_eq!(rows.len(), 1 + COMPACT_APPS, "{sort:?}");
+            assert!(rows[1..].iter().all(|r| r.kind == RowKind::App));
+            let head = &rows[0];
             assert_eq!(head.kind, RowKind::Wsl);
-            assert_eq!(head.fold, Fold::Closed);
-            assert_eq!(head.group, GROUP_WSL);
             assert_eq!(head.name, "WSL (Linux)");
             assert!(head.path.as_deref().is_some_and(|p| p.ends_with("wsl.exe")));
         }
         // The apps are the biggest ones for the sort, in the sort's order.
-        let by_mem = compact_of(&snap, Sort::Memory, false);
+        let by_mem = compact_of(&snap, Sort::Memory);
         let names: Vec<&str> = snap
             .apps
             .iter()
@@ -2827,50 +2702,27 @@ mod tests {
             .map(|a| a.name.as_str())
             .collect();
         assert_eq!(
-            by_mem[..COMPACT_APPS]
+            by_mem[1..]
                 .iter()
                 .map(|r| r.name.as_str())
                 .collect::<Vec<_>>(),
             names
         );
-        let by_cpu = compact_of(&snap, Sort::Processor, false);
-        assert_eq!(by_cpu[0].name, snap.apps_by_cpu[0].name);
-        assert!(by_cpu[0].value.ends_with('%') && by_mem[0].value.ends_with('B'));
-        // The Linux row's value follows the sort too.
-        assert!(by_cpu.last().unwrap().value.ends_with('%'));
-        assert!(by_mem.last().unwrap().value.ends_with('B'));
+        let by_cpu = compact_of(&snap, Sort::Processor);
+        assert_eq!(by_cpu[1].name, snap.apps_by_cpu[0].name);
+        assert!(by_cpu[1].value.ends_with('%') && by_mem[1].value.ends_with('B'));
+        // The WSL row's value follows the sort too.
+        assert!(by_cpu[0].value.ends_with('%'));
+        assert!(by_mem[0].value.ends_with('B'));
     }
 
     #[test]
-    fn the_closed_linux_row_counts_programs_and_agents() {
+    fn the_compact_wsl_row_says_how_many_servers_as_round_11() {
         let snap = sample();
-        let w = snap.wsl.as_ref().unwrap();
-        let programs: u32 = w.procs.iter().map(|p| p.count.max(1)).sum();
-        let agents = u32::try_from(w.agent_count()).unwrap();
-        let rows = compact_of(&snap, Sort::Memory, false);
-        let head = rows.last().unwrap();
-        // The compact row has little room: the servers come first.
-        assert_eq!(
-            head.detail,
-            format!("3 dev servers \u{b7} {agents} agents \u{b7} {programs} programs")
-        );
-        // The sample: five agent sessions, and 18 processes of other programs.
-        assert_eq!((programs, agents), (18, 5));
-        // Open or closed, the compact row keeps its summary.
-        let open = compact_of(&snap, Sort::Memory, true);
-        let open_head = open.iter().find(|r| r.kind == RowKind::Wsl).unwrap();
-        assert_eq!(open_head.detail, head.detail);
-        // The expanded row keeps the long order.
-        assert_eq!(
-            wsl_summary(w),
-            "18 programs \u{b7} 5 agents \u{b7} 3 dev servers"
-        );
-    }
-
-    #[test]
-    fn the_summary_handles_one_none_and_no_agents() {
-        // Programs (by process count) and agent sessions: (counts, sessions).
-        let w = |procs: Vec<u32>, agents: u32| Wsl {
+        let rows = compact_of(&snap, Sort::Memory);
+        assert_eq!(rows[0].detail, "3 servers");
+        // No servers: the agents; no agents: the programs (by process count).
+        let w = |procs: Vec<u32>, agents: u32, servers: Option<u32>| Wsl {
             mem_bytes: 1 << 30,
             cpu_pct: 1.0,
             procs: procs
@@ -2880,52 +2732,47 @@ mod tests {
             sessions: (0..agents)
                 .map(|pid| session("Claude Code", Some("p"), 10, 0.0, false, pid))
                 .collect(),
-            dev_servers: None,
+            dev_servers: servers,
+            swap_used: None,
         };
-        assert_eq!(wsl_summary(&w(vec![], 0)), "");
-        assert_eq!(wsl_summary(&w(vec![1], 0)), "1 program");
-        assert_eq!(wsl_summary(&w(vec![1], 1)), "1 program \u{b7} 1 agent");
-        assert_eq!(wsl_summary(&w(vec![4, 2], 0)), "6 programs");
-        assert_eq!(wsl_summary(&w(vec![9], 5)), "9 programs \u{b7} 5 agents");
-        // Only agents running: no "0 programs".
-        assert_eq!(wsl_summary(&w(vec![], 3)), "3 agents");
+        assert_eq!(wsl_short(&w(vec![9], 5, Some(1))), "1 server");
+        assert_eq!(wsl_short(&w(vec![9], 5, Some(0))), "5 agents");
+        assert_eq!(wsl_short(&w(vec![9], 1, None)), "1 agent");
+        assert_eq!(wsl_short(&w(vec![4, 2], 0, None)), "6 programs");
+        assert_eq!(wsl_short(&w(vec![], 0, None)), "");
     }
 
     #[test]
-    fn the_summary_and_detail_count_dev_servers_and_omit_zero() {
+    fn the_expanded_wsl_row_counts_dev_servers_and_agents_and_omits_zero() {
         let mut w = Wsl {
             procs: vec![wsl_proc("x", false, 9, 10, 0.0)],
-            sessions: (0..5)
+            sessions: (0..4)
                 .map(|pid| session("Claude Code", Some("p"), 10, 0.0, false, pid))
                 .collect(),
             dev_servers: Some(3),
             ..Wsl::default()
         };
         assert_eq!(
-            wsl_summary(&w),
-            "9 programs \u{b7} 5 agents \u{b7} 3 dev servers"
-        );
-        assert_eq!(
             wsl_detail(Some(&w)),
-            "Linux VM \u{b7} 3 dev servers \u{b7} inside:"
+            "Linux VM \u{b7} 3 dev servers \u{b7} 4 agents"
         );
         w.dev_servers = Some(1);
+        w.sessions.truncate(1);
         assert_eq!(
-            wsl_summary(&w),
-            "9 programs \u{b7} 5 agents \u{b7} 1 dev server"
+            wsl_detail(Some(&w)),
+            "Linux VM \u{b7} 1 dev server \u{b7} 1 agent"
         );
         // Zero and unknown leave the count out.
         for none in [Some(0), None] {
             w.dev_servers = none;
-            assert_eq!(wsl_summary(&w), "9 programs \u{b7} 5 agents");
-            assert_eq!(wsl_detail(Some(&w)), "Linux virtual machine \u{b7} inside:");
+            assert_eq!(wsl_detail(Some(&w)), "Linux VM \u{b7} 1 agent");
         }
-        // Servers alone, nothing else running in Linux.
+        w.sessions.clear();
+        assert_eq!(wsl_detail(Some(&w)), "Linux virtual machine");
         let only = Wsl {
             dev_servers: Some(2),
             ..Wsl::default()
         };
-        assert_eq!(wsl_summary(&only), "2 dev servers");
         assert_eq!(wsl_detail(Some(&only)), "Linux VM \u{b7} 2 dev servers");
         assert_eq!(wsl_detail(None), "Linux virtual machine");
     }
@@ -2936,75 +2783,50 @@ mod tests {
         assert_eq!(port_text(&[3000]), ":3000");
         assert_eq!(port_text(&[8001, 8000]), ":8000 +1");
         assert_eq!(port_text(&[5173, 9229, 24678]), ":5173 +2");
-        let rows = app_rows(&sample(), Sort::Memory);
+        let rows = subs(&sample(), Sort::Memory);
         let next = rows.iter().find(|r| r.name.starts_with("next-server"));
         assert_eq!(next.map(|r| r.port.as_str()), Some(":3000"));
         let others = rows
             .iter()
-            .filter(|r| r.kind == RowKind::Sub && !r.name.starts_with("next-server"));
+            .filter(|r| !r.name.starts_with("next-server") && !r.name.starts_with("python3"));
         assert!(others.into_iter().all(|r| r.port.is_empty()));
-        // A worker with two ports, where the rows have room for it.
-        let mut snap = sample();
-        snap.wsl.as_mut().unwrap().sessions.clear();
-        let rows = app_rows(&snap, Sort::Processor);
+        // A worker with two ports.
         assert!(rows.iter().any(|r| r.port == ":8000 +1"));
     }
 
     #[test]
-    fn opening_the_linux_row_adds_its_programs_below_it() {
-        let snap = sample();
-        // The same Linux rows as the expanded view: sessions, then programs.
-        let n = SUB_ROWS;
-        let closed = compact_of(&snap, Sort::Memory, false);
-        let open = compact_of(&snap, Sort::Memory, true);
-        assert_eq!(open.len(), closed.len() + n);
-        assert_eq!(open[COMPACT_APPS].kind, RowKind::Wsl);
-        assert_eq!(open[COMPACT_APPS].fold, Fold::Open);
-        assert!(
-            open[COMPACT_APPS + 1..]
-                .iter()
-                .all(|r| r.kind == RowKind::Sub)
-        );
-        assert_eq!(open[..COMPACT_APPS], closed[..COMPACT_APPS]);
-        // No closing hairline: the Linux list is the end of the compact list.
-        assert!(open.iter().all(|r| !r.group_end));
-        // The expanded rows are not changed by any of this: its own state rules there.
-        let full = expanded_rows(&snap, Sort::Memory, &|_| true);
-        assert!(full.iter().any(|r| r.kind == RowKind::Sub));
-    }
-
-    #[test]
-    fn compact_keeps_the_linux_row_last_even_when_it_is_the_biggest() {
+    fn compact_keeps_the_wsl_row_first_even_when_it_is_the_smallest() {
         let mut snap = sample();
-        snap.wsl.as_mut().unwrap().mem_bytes = 20 << 30;
-        let rows = compact_of(&snap, Sort::Memory, false);
+        snap.wsl.as_mut().unwrap().mem_bytes = 1 << 20;
+        let rows = compact_of(&snap, Sort::Memory);
         assert_eq!(rows.len(), COMPACT_APPS + 1);
-        assert_eq!(rows.last().unwrap().fold, Fold::Closed);
-        assert!(rows[..COMPACT_APPS].iter().all(|r| r.kind == RowKind::App));
+        assert_eq!(rows[0].kind, RowKind::Wsl);
+        assert!(rows[1..].iter().all(|r| r.kind == RowKind::App));
     }
 
     #[test]
     fn compact_without_linux_or_apps() {
         let mut snap = sample();
         snap.wsl = None;
-        let rows = compact_of(&snap, Sort::Memory, true);
+        let rows = compact_of(&snap, Sort::Memory);
         assert_eq!(rows.len(), COMPACT_APPS);
         assert!(rows.iter().all(|r| r.kind == RowKind::App));
-        // A machine with nothing running inside has no chevron and no list.
+        // A machine with nothing running inside is still a row that opens
+        // its card (the limits), with no word after its name.
         snap.wsl = Some(Wsl {
             mem_bytes: 1 << 30,
             cpu_pct: 0.5,
             ..Wsl::default()
         });
-        let rows = compact_of(&snap, Sort::Memory, true);
-        assert_eq!(rows.last().unwrap().kind, RowKind::Wsl);
-        assert_eq!(rows.last().unwrap().fold, Fold::None);
+        let rows = compact_of(&snap, Sort::Memory);
+        assert_eq!(rows[0].kind, RowKind::Wsl);
+        assert_eq!(rows[0].detail, "");
         assert_eq!(rows.len(), COMPACT_APPS + 1);
         // Reading apps.
         snap.apps.clear();
         snap.apps_by_cpu.clear();
         snap.wsl = None;
-        let rows = compact_of(&snap, Sort::Memory, false);
+        let rows = compact_of(&snap, Sort::Memory);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].kind, RowKind::Reading);
     }
@@ -3012,35 +2834,35 @@ mod tests {
     #[test]
     fn the_compact_panel_keeps_room_for_a_whole_card_and_fills_it_with_rows() {
         let snap = sample();
-        // Three apps and the Linux row (116 px) would make 303 px; the panel
-        // keeps room for the Memory card under its tile: the small tiles
-        // start at 92 + 186 + 12, then their 49 px row.
-        let rows = compact_of(&snap, Sort::Memory, false);
+        // The WSL row and three apps (116 px) would make 303 px; the panel
+        // keeps room for the WSL card under its row: the small tiles start
+        // at 134 + 29 + 126 + 12, then their 49 px row.
+        let rows = compact_of(&snap, Sort::Memory);
         let h = compact_height(&rows, Bottom::all(false), 0.0, 1000.0);
-        assert!((h - 339.0).abs() < 0.5, "{h}");
+        assert!((h - 350.0).abs() < 0.5, "{h}");
         // The battery adds its own row of 40 px, 6 under the others.
         let hb = compact_height(&rows, Bottom::all(true), 0.0, 1000.0);
         assert!((hb - h - 46.0).abs() < 0.01);
-        // That room is filled with whole rows: two more apps (5 and the
-        // Linux row, 174 px, just past the 152 px band), no empty band.
-        assert!((compact_list_band(0.0) - 152.0).abs() < 0.01);
-        let filled = compact_rows_filled(&snap, Sort::Memory, &|_| false, 0.0);
-        assert_eq!(filled.len(), COMPACT_APPS + 3);
-        assert_eq!(filled.last().map(|r| r.kind), Some(RowKind::Wsl));
+        // That room is filled with whole rows: the WSL row and five apps
+        // (174 px, just past the 163 px band), no empty band.
+        assert!((compact_list_band(0.0, true) - 163.0).abs() < 0.01);
+        let filled = compact_rows_filled(&snap, Sort::Memory, 0.0);
+        assert_eq!(filled.len(), 1 + COMPACT_APPS + 2);
+        assert_eq!(filled[0].kind, RowKind::Wsl);
         let fh = compact_height(&filled, Bottom::all(false), 0.0, 1000.0);
         assert!((fh - 361.0).abs() < 0.5, "{fh}");
-        // With the Linux list open the list is long enough: no extra apps.
-        let open = compact_rows_filled(&snap, Sort::Memory, &|_| true, 0.0);
-        assert_eq!(
-            open.iter().filter(|r| r.kind == RowKind::App).count(),
-            COMPACT_APPS
-        );
+        // Without WSL the Memory card decides: 92 + 186 + 12.
+        let mut no_wsl = sample();
+        no_wsl.wsl = None;
+        let rows = compact_of(&no_wsl, Sort::Memory);
+        let h = compact_height(&rows, Bottom::all(false), 0.0, 1000.0);
+        assert!((h - 339.0).abs() < 0.5, "{h}");
     }
 
     #[test]
     fn the_compact_panel_is_shorter_with_no_small_tiles_and_the_same_with_fewer() {
         let snap = sample();
-        let rows = compact_of(&snap, Sort::Memory, false);
+        let rows = compact_of(&snap, Sort::Memory);
         let full = compact_height(&rows, Bottom::all(false), 0.0, 1000.0);
         // Fewer tiles still make one row.
         let two = compact_height(&rows, only(true, false, true, false), 0.0, 1000.0);
@@ -3057,18 +2879,13 @@ mod tests {
     }
 
     #[test]
-    fn the_compact_panel_grows_with_the_linux_list_up_to_its_cap_and_the_room() {
+    fn the_compact_panel_grows_with_a_long_list_up_to_its_cap_and_the_room() {
         let snap = sample();
         let nb = Bottom::all(false);
-        // Closed, the rows alone would make 303 px (the panel keeps 339).
-        let closed = 303.0;
-        let open_rows = compact_of(&snap, Sort::Memory, true);
-        let open = compact_height(&open_rows, nb, 0.0, 1000.0);
-        let n = snap.wsl.as_ref().unwrap().procs.len() as f32;
-        assert!((open - closed - n * row_height(RowKind::Sub, true)).abs() < 0.01);
+        let rows = compact_of(&snap, Sort::Memory);
         // A long list stops at the cap, then scrolls.
-        let mut long = open_rows.clone();
-        long.extend(open_rows.iter().cloned().cycle().take(40));
+        let mut long = rows.clone();
+        long.extend(rows.iter().cloned().cycle().take(40));
         assert_eq!(compact_height(&long, nb, 0.0, 1000.0), COMPACT_MAX_H);
         // A short screen limits it as well, but never below two rows.
         assert_eq!(compact_height(&long, nb, 0.0, 400.0), 400.0);
@@ -3080,14 +2897,14 @@ mod tests {
     #[test]
     fn each_view_has_its_own_height_and_settings_never_changes_it() {
         let snap = sample();
-        let rows = compact_of(&snap, Sort::Memory, false);
+        let rows = compact_of(&snap, Sort::Memory);
         let nb = Bottom::all(false);
         assert_eq!(
             view_height(PanelView::Expanded, &[], nb, 0.0, 1000.0),
             620.0
         );
         let c = view_height(PanelView::Compact, &rows, nb, 0.0, 1000.0);
-        assert!((c - 339.0).abs() < 0.5);
+        assert!((c - 350.0).abs() < 0.5);
         // The Settings sheet has a compact form for the compact panel, so there is
         // no separate height for it: the panel keeps the height of its view.
         // A short screen limits both.
@@ -3096,82 +2913,6 @@ mod tests {
             view_height(PanelView::Compact, &rows, nb, 0.0, 250.0),
             250.0
         );
-    }
-
-    #[test]
-    fn expanded_closed_hides_the_programs_and_says_how_many() {
-        let snap = sample();
-        let open = expanded_rows(&snap, Sort::Memory, &|_| true);
-        let closed = expanded_rows(&snap, Sort::Memory, &|_| false);
-        assert_eq!(open.len(), closed.len() + SUB_ROWS);
-        let head = |rows: &[AppView]| rows.iter().find(|r| r.kind == RowKind::Wsl).cloned();
-        let (o, c) = (head(&open).unwrap(), head(&closed).unwrap());
-        assert_eq!((o.fold, c.fold), (Fold::Open, Fold::Closed));
-        assert_eq!(o.detail, "Linux VM \u{b7} 3 dev servers \u{b7} inside:");
-        assert_eq!(c.detail, "18 programs \u{b7} 5 agents \u{b7} 3 dev servers");
-        assert!(closed.iter().all(|r| r.kind != RowKind::Sub));
-        // Every app row is still there, in the same order.
-        let apps = |rows: &[AppView]| {
-            rows.iter()
-                .filter(|r| r.kind != RowKind::Sub)
-                .map(|r| r.name.clone())
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(apps(&open), apps(&closed));
-        // The list height shrinks by exactly the Linux rows.
-        let h = |rows: &[AppView]| rows.iter().map(|r| row_height(r.kind, false)).sum::<f32>();
-        assert_eq!(h(&open) - h(&closed), SUB_ROWS as f32 * 24.0);
-    }
-
-    #[test]
-    fn a_machine_with_nothing_inside_has_no_fold_in_either_view() {
-        let mut snap = sample();
-        snap.wsl = Some(Wsl {
-            mem_bytes: 1 << 30,
-            cpu_pct: 0.5,
-            ..Wsl::default()
-        });
-        for open in [true, false] {
-            let rows = expanded_rows(&snap, Sort::Memory, &|_| open);
-            assert!(rows.iter().all(|r| r.fold == Fold::None));
-            assert!(rows.iter().all(|r| r.kind != RowKind::Sub));
-        }
-    }
-
-    #[test]
-    fn only_the_asked_group_folds() {
-        let snap = sample();
-        let rows = expanded_rows(&snap, Sort::Memory, &|id| id != "other");
-        assert!(rows.iter().any(|r| r.kind == RowKind::Sub));
-        let rows = expanded_rows(&snap, Sort::Memory, &|id| id != GROUP_WSL);
-        assert!(rows.iter().all(|r| r.kind != RowKind::Sub));
-    }
-
-    #[test]
-    fn each_view_reads_its_own_saved_state() {
-        let snap = sample();
-        let mut open = GroupsOpen::default();
-        open.set(PanelView::Compact, GROUP_WSL, true);
-        open.set(PanelView::Expanded, GROUP_WSL, false);
-        let subs = |view| {
-            let mode = Mode {
-                sort: Sort::Memory,
-                view,
-                open: open.clone(),
-                shown: TilesShown::default(),
-                picks: Picks::default(),
-                low_card: 0.0,
-            };
-            let (hist, extra) = (History::default(), Extra::default());
-            let now = Instant::now();
-            build(&snap, &extra, &hist, &mode, now)
-                .apps
-                .iter()
-                .filter(|r| r.kind == RowKind::Sub)
-                .count()
-        };
-        assert_eq!(subs(PanelView::Expanded), 0);
-        assert_eq!(subs(PanelView::Compact), SUB_ROWS);
     }
 
     #[test]
@@ -3681,13 +3422,9 @@ mod tests {
             assert_eq!(vm_row.kind, RowKind::App);
             assert_eq!(vm_row.detail, "vmmem");
             assert!(vm_row.path.is_none());
-            // Only the WSL row is followed by Linux rows.
-            let at = rows.iter().position(|r| r.kind == RowKind::Wsl).unwrap();
-            assert!(rows[at + 1].kind == RowKind::Sub);
-            assert!(
-                rows.iter().filter(|r| r.kind == RowKind::Sub).count()
-                    == snap.wsl.as_ref().unwrap().procs.len()
-            );
+            // Only the WSL row opens the WSL card.
+            let wsl_row = rows.iter().find(|r| r.kind == RowKind::Wsl).unwrap();
+            assert_eq!(wsl_row.name, "WSL (Linux)");
         }
         let mut snap = sample();
         snap.apps = vec![row("Virtual machine", "vmmem", 900, 3.0)];
@@ -3826,20 +3563,17 @@ mod tests {
             session("Claude Code", Some("pulse"), 640, 2.6, true, 1),
             session("Codex CLI", None, 236, 0.0, false, 2),
         ]);
-        let mem = app_rows(&snap, Sort::Memory);
-        let m = subs(&mem);
+        let m = subs(&snap, Sort::Memory);
         assert_eq!(m[0].name, "Claude Code \u{b7} pulse");
         assert_eq!((m[0].dot, m[0].value.as_str()), (Dot::Busy, "640 MB"));
         assert_eq!(m[0].mark.map(|x| x.slug), Some("claude"));
-        assert!(!m[0].agent && m[0].count.is_empty());
         // No readable folder: the agent's name alone.
         assert_eq!(m[1].name, "Codex CLI");
         assert_eq!((m[1].dot, m[1].value.as_str()), (Dot::Idle, "236 MB"));
         // Programs follow the sessions, with no dot.
         assert!(m[2..].iter().all(|r| r.dot == Dot::None));
-        assert_eq!(m.len(), SUB_ROWS);
-        let cpu = app_rows(&snap, Sort::Processor);
-        let c = subs(&cpu);
+        assert_eq!(m.len(), 2 + snap.wsl.as_ref().unwrap().procs.len());
+        let c = subs(&snap, Sort::Processor);
         assert_eq!(c[0].value, "2.6%");
         assert_eq!(c[1].value, "0.0%");
         assert_eq!(c[0].dot, Dot::Busy);
@@ -3852,8 +3586,7 @@ mod tests {
             session("Claude Code", Some("pulse"), 400, 0.0, false, 14),
             session("Claude Code", Some("shop-site"), 300, 0.0, false, 5),
         ]);
-        let rows = app_rows(&snap, Sort::Memory);
-        let m = subs(&rows);
+        let m = subs(&snap, Sort::Memory);
         assert_eq!(
             m.iter().take(3).map(|r| r.age.as_str()).collect::<Vec<_>>(),
             ["2h 10m", "14m", ""]
@@ -3875,11 +3608,11 @@ mod tests {
             })
             .collect();
         let snap = with_sessions(many);
+        let programs = snap.wsl.as_ref().unwrap().procs.len();
         for sort in [Sort::Memory, Sort::Processor] {
-            let rows = app_rows(&snap, sort);
-            let m = subs(&rows);
-            assert_eq!(m.len(), SUB_ROWS, "{sort:?}");
-            // Three sessions, the fold, then two programs.
+            let m = subs(&snap, sort);
+            assert_eq!(m.len(), 4 + programs, "{sort:?}");
+            // Three sessions, the fold, then every program.
             assert!(
                 m[..3]
                     .iter()
@@ -3890,19 +3623,10 @@ mod tests {
             assert!(m[3].age.is_empty());
             assert!(m[4..].iter().all(|r| r.dot == Dot::None));
         }
-        let mem = app_rows(&snap, Sort::Memory);
         // 100..=113 MB: the fold holds the 11 smallest, 100 to 110 MB.
         assert_eq!(
-            subs(&mem)[3].value,
+            subs(&snap, Sort::Memory)[3].value,
             format_bytes((100..=110u64).sum::<u64>() << 20)
-        );
-        // The group still closes after the last row.
-        assert!(
-            mem.iter()
-                .rev()
-                .find(|r| r.kind == RowKind::Sub)
-                .unwrap()
-                .group_end
         );
     }
 
@@ -3913,9 +3637,8 @@ mod tests {
         let w = snap.wsl.as_ref().unwrap();
         assert_eq!(w.agent_count(), 14);
         for sort in [Sort::Memory, Sort::Processor] {
-            let rows = app_rows(&snap, sort);
-            let m = subs(&rows);
-            assert_eq!(m.len(), SUB_ROWS);
+            let m = subs(&snap, sort);
+            assert_eq!(m.len(), 4 + w.procs.len());
             assert_eq!(m.iter().filter(|r| r.dot != Dot::None).count(), 4);
             // Busy sessions lead.
             assert_eq!(m[0].dot, Dot::Busy);
@@ -3927,8 +3650,8 @@ mod tests {
     #[test]
     fn no_sessions_leave_the_programs_alone() {
         let snap = with_sessions(Vec::new());
-        let rows = app_rows(&snap, Sort::Memory);
-        assert!(subs(&rows).iter().all(|r| r.dot == Dot::None));
-        assert_eq!(subs(&rows).len(), SUB_ROWS);
+        let rows = subs(&snap, Sort::Memory);
+        assert!(rows.iter().all(|r| r.dot == Dot::None));
+        assert_eq!(rows.len(), snap.wsl.as_ref().unwrap().procs.len());
     }
 }
