@@ -25,7 +25,10 @@
 #     tip on show one click opens the card, and a click on the footer's keys
 #     takes their tip away, leaving no focus ring;
 #   - a star in the Drives or Graphics card toggles on one click and leaves
-#     the card open, with no focus ring; the last filled star stays filled.
+#     the card open, with no focus ring; the last filled star stays filled;
+#   - one click on the WSL row opens the WSL card under it with no focus
+#     ring, its More opens and closes back to the card's top, and one more
+#     click on the row closes it.
 #
 # Writes <Out>\<case>\NN-<step>.png, <Out>\results.json and a summary; with
 # -Strict the exit code is 1 when any check failed.
@@ -727,6 +730,71 @@ function Case-SettingsExpanded {
   } finally { Stop-Panel $pn }
 }
 
+# The WSL row (round 11): one click opens the WSL card under it with no focus
+# ring, its More opens and closes back to the card's top, and one more click
+# on the row closes the card. With the sample readings the WSL row is the
+# first of "Top apps" in both panels (list from y 134 compact, 209
+# expanded). Opened, the expanded card does not fit under the tiles, so the
+# area scrolls the WSL row to its top (y 166, the tiles' bottom); the compact
+# panel keeps room for the whole card. Places from panel.slint (`WslCard`):
+# More is 8 + 60 + 18 + 6 px into the compact card, 10 + 68 + 18 + 8 + 5 x 24
+# + 6 into the full one.
+function Case-Wsl($view) {
+  $case = "$view-wsl"
+  Write-Output "$case"
+  $pn = Start-Panel $case $view
+  try {
+    $s = $pn.s
+    $compact = ($view -eq "compact")
+    $margin = $(if ($compact) { 9 } else { 11 })
+    $listY = $(if ($compact) { 134 } else { 209 })
+    $rowH = $(if ($compact) { 29 } else { 53 })
+    $openTop = $(if ($compact) { 134 } else { 166 })
+    $moreAt = $(if ($compact) { 8 + 60 + 18 + 6 + 13 } else { 10 + 68 + 18 + 8 + 120 + 6 + 13 })
+    # A point of the row's own background: above the compact row's text, or
+    # under the expanded row's detail line, left of its bar.
+    $rowPt = { param($top) if ($compact) { @([int](200 * $s), [int](($top + 2) * $s)) } else { @([int](272 * $s), [int](($top + 46) * $s)) } }
+    $isSel = { param($sh, $p) [U]::Diff($sh.At($p[0], $p[1]), $col.sel) -le 3 }
+    $rings = { param($sh, $top) [U]::Count($sh, $col.focus, 24, 0, [int](($top - 3) * $s), $sh.W - 1, [int](($top + $rowH + 3) * $s)) }
+    $shot = Shot $pn "shown"
+    Check $case "shown" "the WSL row is closed" (-not (& $isSel $shot (& $rowPt $listY))) "row color at its sample point"
+    [void][U]::Click($shot.L + [int](120 * $s), $shot.T + [int](($listY + $rowH / 2) * $s))
+    Start-Sleep -Milliseconds ($WaitMs + 300)
+    $shot = Shot $pn "click-1"
+    Check $case "click 1" "one click opens the WSL card" (& $isSel $shot (& $rowPt $openTop)) "row color at y $openTop"
+    $card = @([int](200 * $s), [int](($openTop + $rowH + 4) * $s))
+    Check $case "click 1" "the card hangs under the row" (& $isSel $shot $card) "card color under the row"
+    $r = & $rings $shot $openTop
+    Check $case "click 1" "no focus ring after a mouse click" ($r -lt 8) "$r focus-colored pixels"
+    # More, and back.
+    $mc = [int](($openTop + $rowH + $moreAt) * $s)
+    $x0 = [int](($margin + 10 + 29) * $s); $x1 = [int](($margin + 10 + 230) * $s)
+    $th = [int](18 * $s); $ty = $mc - [int]($th / 2)
+    $before = $shot
+    [void][U]::Click($shot.L + [int](($margin + 10 + 45) * $s), $shot.T + $mc)
+    Start-Sleep -Milliseconds ($WaitMs + 400)
+    $shot = Shot $pn "more-open"
+    $m = [U]::Match($before, $shot, $x0, $x1, $ty, $th, [int](40 * $s), $shot.H - $th)
+    Check $case "More opened" "the More row is found again" ($m[1] -lt 30) ("at y {0}, mean difference {1:n1}" -f $m[0], $m[1])
+    $r = [U]::Count($shot, $col.focus, 24, 0, [int](43 * $s), $shot.W - 1, $shot.H - [int](60 * $s))
+    Check $case "More opened" "no focus ring after a mouse click" ($r -lt 8) "$r focus-colored pixels"
+    [void][U]::Click($shot.L + [int](($margin + 10 + 45) * $s), $shot.T + [int]($m[0] + $th / 2))
+    Start-Sleep -Milliseconds ($WaitMs + 400)
+    $shot = Shot $pn "more-closed"
+    $m2 = [U]::Match($before, $shot, $x0, $x1, $ty, $th, [int](40 * $s), $shot.H - $th)
+    Check $case "More closed" "the card is back at its top" (& $isSel $shot (& $rowPt $openTop)) "row color at y $openTop"
+    Check $case "More closed" "the More row is back where it was" ([math]::Abs($m2[0] - $ty) -le 2) ("at y {0}, was {1}" -f $m2[0], $ty)
+    [void][U]::Click($shot.L + [int](120 * $s), $shot.T + [int](($openTop + $rowH / 2) * $s))
+    Start-Sleep -Milliseconds ($WaitMs + 300)
+    $shot = Shot $pn "click-2"
+    Check $case "click 2" "one more click closes it" (-not (& $isSel $shot $card)) "no card color under the row"
+    $r = & $rings $shot $openTop
+    Check $case "click 2" "no focus ring after a mouse click" ($r -lt 8) "$r focus-colored pixels"
+  } finally { Stop-Panel $pn }
+}
+
+Case-Wsl "expanded"
+Case-Wsl "compact"
 Case-SettingsTop
 Case-SettingsChange
 Case-SettingsEnd

@@ -41,7 +41,7 @@ Earlier notes and the 0.2.0 release said "about 1 MB hidden": that figure came f
 
 The webview shell is parked, not deleted: branch `spike/webview`, tag `parked/webview`.
 
-Two views: the expanded one (380 x 620, the "B Tighter" layout with room for a detail card) and a compact one (380 wide, about 360 to 400 tall: Processor and Memory as mini tiles, one-line apps, a collapsible Linux row with its program and agent counts, and round 11's small Graphics, Drives and Network tiles at the bottom, with the battery's on a row of its own).
+Two views: the expanded one (380 x 620, the "B Tighter" layout with room for a detail card) and a compact one (380 wide, about 360 to 400 tall: Processor and Memory as mini tiles, one-line apps under the WSL row, which opens the WSL card, and round 11's small Graphics, Drives and Network tiles at the bottom, with the battery's on a row of its own).
 The compact panel keeps room under its tiles for the tallest detail card and fills that room with app rows while no card is open.
 The Settings sheet has a one-line-per-setting form in the compact view and never changes the panel's height.
 
@@ -117,7 +117,8 @@ The open card, the "Top apps" heading and the list scroll as one area under the 
 A card opened from the bottom row (Graphics, Drives, Network) opens above that row instead, standing on its tile with the joiner under it (8 px; 6 px over the compact panel's small tiles, as round 11).
 It takes its room from the list above and never grows past the room left under the Processor and Memory tiles; past that its own content scrolls inside it, and when less than the "Top apps" line would be left of the list, the card takes the whole room.
 The compact panel is as tall as round 11 makes it: its small tiles start low enough for the Memory and Processor cards to open whole under their tiles with 12 px to spare, for the tallest bottom card on this PC (its height grows with the cards, drives and adapters, `detail::dense_low_heights`) to open whole 6 px over its small tile with the header and 84 px above it in view, and never above y 254; the list fills that room with whole rows (`view::compact_tiles_top`).
-There are five cards, one per tile: Memory, Processor, Graphics, Drives and Network (the battery strip has none).
+With WSL running, its small tiles also start low enough for the WSL row (the first of the list) and its whole compact card to show, with 12 px to spare (see "The WSL card").
+There are six cards: one per tile, Memory, Processor, Graphics, Drives and Network (the battery strip has none), and the WSL card, which the WSL row of "Top apps" opens under it.
 The hooks that picture them (`PULSE_OPEN`, `PULSE_RANGE`, `PULSE_GPUS`, `PULSE_DRIVES`, `PULSE_NET`, `PULSE_WARN`, `PULSE_STRESS`) are described in one place, the list under "Build and measure".
 
 The Graphics card shows one chart with a line per graphics card (the first in the Graphics color with its area, the others dashed in a darker or paler shade), scaled to round 11's 50% (100% when a line passes 50% over the range, so no line is cut at the top), with a legend naming the cards ("RX 7800 XT", "Built-in") when there are several.
@@ -308,9 +309,37 @@ The Graphics tile opens the Graphics card and the Drives tile the Drives card (s
 A hidden tile's reading is skipped where that is cheap and safe (`pulse_readings::Wanted`): with Graphics hidden the card counters (both PDH queries, which expand over every process) are not read; with Drive hidden the drives' speed counters are closed.
 The drives' free space is always read (the alert line reports a nearly full drive whether or not the tile is shown), and the network and battery readings are one cheap call each, kept, so the tray tooltip and the Settings row for a battery stay right.
 
-## Coding-agent sessions in the WSL list
+## The WSL card
 
-Inside "WSL (Linux)", each coding-agent session (Claude Code, Codex CLI, Gemini CLI, Cursor Agent, Aider, opencode and the other agents the labeller marks) is one row: the product mark, the agent, "·" and the name of the folder it runs in, a dot (green when busy, grey when idle) and the value of the active sort (memory in Memory sort, percent in Processor sort).
+The "WSL (Linux)" row of Top apps opens the WSL card under it (round 11), in both panels: one click opens it, a second click or Esc closes it, and Space or Enter does the same while the row has the keyboard focus.
+In the expanded panel the row sits where its sort puts it and reads "Linux VM · 3 dev servers · 4 agents" (parts that are zero, or a count that could not be read, are left out; with neither it reads "Linux virtual machine").
+In the compact panel it is always the first row, with a short word after its name: "3 servers", or with no dev servers the agents ("4 agents"), else the programs.
+Opened, the row takes the open look and the card hangs from it; the list moves down with the card, and the area scrolls just enough to show the whole card, never past the WSL row.
+The compact panel is tall enough for the WSL row and its whole compact card under the tiles.
+
+The card shows, from the top:
+
+- Memory: the VM's memory in use (the `vmmemWSL` process, the same figure as the row) against the VM's memory limit, as a bar and "11.8 GB of 16 GB".
+- Processors: how many of the PC's logical processors the VM keeps busy (its share of the whole PC times their number, "3.1 busy") against the VM's processor limit ("of 14").
+- Swap: the VM's swap limit only, "up to 4 GB" ("Off" with `swap=0`), with no bar: how much swap is in use can be read only inside the VM, and Pulse does not run anything in it for this.
+- Where the limits come from: "Limits set in .wslconfig", "No .wslconfig: WSL's defaults for this PC", ".wslconfig sets no limits: WSL's defaults for this PC", or, with some keys set, "Memory from .wslconfig, WSL's defaults for the rest".
+  When the file is there but cannot be read, the bars and the limits are left out ("... could not be read: limits not known") and only the figures in use show.
+- The Linux programs (see below): the first five, then "More" with how many more; the compact card ("Detail cards" on Compact, and the compact panel) lists them all under More ("8 Linux programs").
+  "Long cards" on Everything opens More from the start.
+  With nothing to list, the card says "No Linux programs to list right now".
+- "Open Task Manager" in the More row, or on a line of its own when there is no More, following the "Task Manager link" setting.
+
+The limits come from `%UserProfile%\.wslconfig`, its `[wsl2]` keys `memory`, `processors` and `swap` (`crates/pulse-readings/src/wslconfig.rs`).
+Reading it needs no administrator rights and never starts or wakes WSL; it is read again each time the open card is drawn, so an edit shows at once (WSL itself applies it only at its next start).
+Section names and keys are matched in any case, `#` and `;` start a comment, sizes are bytes or have a unit (`8GB`, `512MB`, binary units, as WSL reads them), the last of a repeated key wins, and a value that cannot be used counts as not set.
+A key that is not set takes WSL's documented default ("Advanced settings configuration in WSL" on learn.microsoft.com, updated 2026-10-16): memory 50% of the PC's memory, processors every logical processor of the PC, swap 25% of the PC's memory rounded up to the nearest GB.
+
+The card's program list is what the WSL row used to open in place: every coding-agent session, the idle ones folded, and every program the reader keeps (at most 12), each with its mark or letter, its dot, run time, port and the value of the active sort.
+A program of several processes says how many after its name ("VS Code server ×6", as round 11).
+
+## Coding-agent sessions in the WSL card
+
+Inside the WSL card, each coding-agent session (Claude Code, Codex CLI, Gemini CLI, Cursor Agent, Aider, opencode and the other agents the labeller marks) is one row: the product mark, the agent, "·" and the name of the folder it runs in, a dot (green when busy, grey when idle) and the value of the active sort (memory in Memory sort, percent in Processor sort).
 Programs that are not agents stay grouped by name, as before.
 Pulse reads this from outside, so it shows only what it can know: which sessions exist, the folder name (never the full path, `~` for the home folder), busy or idle, processor, memory and how long the session has run.
 It cannot know what an agent is thinking or which step it is on, and shows nothing that implies it.
@@ -330,30 +359,15 @@ A waiting session with its helper servers measured 0 to 6 percent of a core on t
 - The gap between 10 and 4 percent is the hysteresis that keeps the dot from flickering.
   The first query after WSL starts has nothing to compare with, so all sessions read idle for one round.
 
-Which rows are shown (the Linux list never grows past 6 rows, so many sessions do not push the rest out):
+Which lines are shown:
 
 1. Sessions are ordered busy first, then by the value of the active sort, then by name, folder and process id.
-2. Up to 4 sessions are one row each.
-3. With more than 4, the first 3 are rows and all the others fold into one line: "Claude Code · 9 idle" with their memory or processor summed ("9 idle agents" when they are not all one agent, "more" in place of "idle" when one of them is busy; the dot is green then).
-4. The programs fill the rows left of the 6.
+2. Up to 4 sessions are one line each.
+3. With more than 4, the first 3 are lines and all the others fold into one line: "Claude Code · 9 idle" with their memory or processor summed ("9 idle agents" when they are not all one agent, "more" in place of "idle" when one of them is busy; the dot is green then).
+4. Every program follows, by the value of the active sort.
 
-## Rows with sub items
-
-A row with sub items (today only "WSL (Linux)") has a chevron in both views: down when closed, up when open.
-Click anywhere on the row, or press Space or Enter while it has the keyboard focus (a ring shows it), to open or close it; nothing else on a row is clickable, so there is no conflict.
-A screen reader hears "Expand WSL (Linux)" or "Collapse WSL (Linux)" and the open state.
-A machine with nothing running inside has no sub items, so no chevron.
-The state is kept per view in `settings.json` under `groups_open`, keyed by a group id (`wsl`): `{"groups_open": {"expanded": {"wsl": true}, "compact": {"wsl": false}}}`.
-Expanded defaults to open, compact to closed.
-A file from before has a single `wsl_open`: the compact view takes that value, the expanded view starts open, and the next save drops the old field.
-A new row with sub items needs no new setting, only a group id.
-
-Closed, the expanded row shows the summary on its second line, where "Linux virtual machine · inside:" is when open; the apps below move up.
-In both views the closed WSL row reads "N programs · N agents · N dev servers": the programs are the processes of the Linux programs that are not coding agents, the agents are the sessions (one each, however many helper processes it has), so the two never overlap, and the dev servers are described below.
-Zero (or a count that could not be read) is left out of the line.
-Open in the expanded view, the count moves to the detail line: "Linux VM · 3 dev servers · inside:" ("VM" because the bar leaves room for about 35 characters).
-The compact row has room for about 30 characters, so there the parts come in the order "3 dev servers · 5 agents · 18 programs" (open or closed): what does not fit ends in an ellipsis at the end, and the name "WSL (Linux)" keeps its width.
-Opened, the same session rows, folding and order apply, in the compact row style.
+The agents are counted once each however many helper processes they have; the WSL row's "4 agents" is the number of sessions.
+Before round 11 the WSL row opened in place, with a saved open state per view (`groups_open` in `settings.json`); that row and the `PULSE_WSL_OPEN` hook are gone, and an old file's `groups_open` is kept but no longer read.
 
 Two sessions of the same agent in the same folder show how long each has run ("2h 10m", "14m"), small, after the name.
 Long folder names end in an ellipsis.
@@ -362,10 +376,10 @@ Without a readable folder, the row shows the agent alone.
 How it is read: the same single `wsl.exe -e sh -c "..."` call as before (WSL is never started by Pulse), now also printing the parent and start of every process (`/proc/<pid>/stat`), the working folder of every process (`ls -l /proc/[0-9]*/cwd`, at most 400 lines), the home folder and the uptime.
 The `ps` part is cut to the 120 biggest processes by memory with each line cut to 240 characters, so the output stays bounded and an agent, being big, is not cut off.
 
-## Dev servers in the WSL list
+## Dev servers in the WSL card
 
-Many agents leave dev servers running, so the WSL row counts them ("3 dev servers") and the Linux row of a program that is a dev server shows its port, small and muted, after the name: ":3000", or the lowest port and how many more (":8000 +1").
-A dev server that is not among the shown rows (the list shows at most 6) is still counted.
+Many agents leave dev servers running, so the WSL row counts them ("3 dev servers", "3 servers" in the compact panel) and the WSL card's line of a program that is a dev server shows its port, small and muted, after the name: ":3000", or the lowest port and how many more (":8000 +1").
+A dev server that is not among the programs the reader keeps (at most 12) is still counted.
 
 ### What counts
 
@@ -380,7 +394,7 @@ Not counted on purpose: databases (`postgres`, `redis-server`, `mysqld`, `mongod
 A plain script run by Node or Python needs its working folder to be known (it is read for every listening process); if it cannot be read, the whole count is dropped instead of guessing.
 
 Processes of one server count once: the same port (several workers, IPv4 and IPv6), or a parent and its child that both listen.
-Ports are attached to the Linux row of the same label as the process that holds them.
+Ports are attached to the Linux program line of the same label as the process that holds them.
 
 The table below is the one used to check the definition (program, folder, result).
 The first rows are what this PC's live list looked like when it was built; the folder names are made up.
@@ -434,7 +448,9 @@ Environment hooks, for tests and screenshots:
   It wins over the Appearance setting (System, Light, Dark, saved as `appearance` in `settings.json`; System follows the window's light or dark state, which winit reports on every platform).
 - `PULSE_VIEW=compact|expanded` starts in that view whatever `settings.json` says (the saved field is `view`, expanded by default).
   The header button switches between the views and saves the choice.
-- `PULSE_WSL_OPEN=0|1` starts both views with their Linux (WSL) list closed or open, whatever `settings.json` says (the saved state is `groups_open`, see "Rows with sub items"; without it expanded is open and compact is closed).
+- `PULSE_WSL=off|many`: WSL not running (no WSL row), or running the most Linux programs the reader keeps (12), for the WSL card's cases.
+- `PULSE_WSLCONFIG=none|unreadable|<path>`: the WSL card's `.wslconfig` is missing, cannot be read, or is that file.
+  Without it the sample run (`PULSE_SAMPLE=1`) has round 11's limits (16 GB, 14 processors, 4 GB of swap) and the real reader reads `%UserProfile%\.wslconfig`.
 - `PULSE_SELFTEST=1` with `PULSE_REPORT=<path>` opens and closes the panel five times and writes `{"shell":"native","open_ms":[...]}`.
 - `PULSE_NOTRIM=1` turns off the working-set trim on hide.
 - `PULSE_RENDERER=skia` uses the GPU renderer (about 108 MB; the default software renderer is the reason memory stays low).
@@ -448,7 +464,7 @@ Environment hooks, for tests and screenshots:
   It works with `PULSE_SAMPLE=1`, with the real reader, and with `PULSE_STRESS=1`, whose cards carry the widest figures (100% on compute, a very long name, "95.9 of 96 GB"); without it the sample and the stress data have one card.
 - `PULSE_BATTERY=<percent>,<plugged 0|1>[,<minutes left>]` replaces the battery reading (for example `12,0`, `80,1` or `64,0,185`), to see the Battery tile on a desktop PC; the minutes left count only on battery.
 - `PULSE_WORK_H=<logical px>` pretends the work area is that tall, to check the panel on a short display.
-- `PULSE_OPEN=settings|settings-mid|settings-end|alerts|memory|memory-more|processor|processor-more|graphics|drives|network` starts with the Settings screen, Settings scrolled to its middle or its end, the alert list open (when there is a problem), the Memory or Processor card open with More closed or open, or the Graphics, Drives or Network card open (none of them has More).
+- `PULSE_OPEN=settings|settings-mid|settings-end|alerts|memory|memory-more|processor|processor-more|graphics|drives|network|wsl|wsl-more` starts with the Settings screen, Settings scrolled to its middle or its end, the alert list open (when there is a problem), the Memory, Processor or WSL card open with More closed or open, or the Graphics, Drives or Network card open (none of them has More).
   With `PULSE_STRESS=1` the Graphics card's cards carry the widest rows: 100 °C with a 110 °C hotspot, and a built-in card sharing 15.9 GB.
 - `PULSE_NET=ethernet|wifi-off|wifi-weak|wifi-nosignal|none` reshapes the network adapters a shown panel's reading lists, to picture the Network card's cases on any PC (the sample has Ethernet plus a connected Wi-Fi at -58 dBm): `ethernet` keeps the Ethernet adapters only, `wifi-off` disconnects the Wi-Fi ones, `wifi-weak` and `wifi-nosignal` keep only the Wi-Fi ones, connected and carrying all the traffic, at -88 dBm or with no signal from Windows, and `none` lists no adapter.
   It works with the sample and with the real reader.
