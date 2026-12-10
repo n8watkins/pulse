@@ -5538,6 +5538,9 @@ export component PanelWindow inherits Window {
     // The open card's time range (0 3 min, 1 hour, 2 24 hours) and its More.
     in property <int> card-range: 1;
     in property <bool> card-more: false;
+    // More open from the start ("Long cards" on Everything): the card opens
+    // at its top, with no reveal of what More adds.
+    in property <bool> more-from-start: false;
     in property <MemCardData> mem-card;
     in property <[AppItem]> mem-apps;
     in property <CpuCardData> cpu-card;
@@ -5833,7 +5836,7 @@ export component PanelWindow inherits Window {
     // the card up to its More row; left there, the shrunken card showed only
     // that row under the tiles, with the list right after it.
     changed card-more => {
-        if (root.card-more && root.card != 0) {
+        if (root.card-more && root.card != 0 && !root.more-from-start) {
             reveal-timer.running = true;
         } else if (!root.card-more) {
             reveal-timer.running = false;

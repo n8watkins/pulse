@@ -961,6 +961,7 @@ impl Panel {
         *self.charted_drive.borrow_mut() = None;
         self.ui
             .set_card_range(i32::try_from(first.index()).unwrap_or(1));
+        self.ui.set_more_from_start(everything);
         self.ui.set_card_more(everything);
         // The figures first, so the card opens at its real height.
         self.apply_latest();
@@ -1010,6 +1011,8 @@ impl Panel {
     fn toggle_more(&self) {
         let open = !self.more.get();
         self.more.set(open);
+        // A More opened by hand reveals what it adds.
+        self.ui.set_more_from_start(false);
         self.ui.set_card_more(open);
     }
 
