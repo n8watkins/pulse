@@ -18,12 +18,8 @@ To remove it, use "Installed apps" in Windows Settings.
 
 ## Where Pulse runs
 
-| Windows | macOS | Linux |
-|---|---|---|
-| Native (Slint), works now | Not available | Not available |
-
-Windows only for now.
-Mac and Linux versions are made on request.
+Pulse is a Windows app, for Windows 10 and 11 (x64).
+There is no macOS or Linux version and none is planned: nearly everything Pulse reads comes from Windows itself.
 Pulse is native on Windows because it uses much less memory that way: about 7 MB hidden and 12 MB open, against about 28 MB and 100 MB for the webview build it was compared with.
 
 ## Status
@@ -104,7 +100,7 @@ Rules (the logic is `apps/native/src/alert.rs`, tested with an injected clock):
 
 The notification is the tray icon's own (`Shell_NotifyIconW`, shown by Windows 10 and 11 as a toast, silenced by Do Not Disturb), so it carries Pulse's name and icon and needs nothing from the installer.
 The alert runs on the reader that already refreshes while the panel is hidden; the per-process scan for the top app happens once, when a notification is due.
-The Windows call lives in `apps/native/src/notice.rs`, so another platform can supply its own.
+The Windows call lives in `apps/native/src/notice.rs`.
 
 ## Detail cards
 
