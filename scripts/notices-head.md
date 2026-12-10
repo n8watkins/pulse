@@ -8,7 +8,7 @@ It includes the software and fonts below.
 Pulse's interface is built with [Slint](https://slint.dev).
 Pulse uses Slint under the Slint Royalty-free Desktop, Mobile, and Web Applications License v2.0.
 The license text is at <https://slint.dev/terms-and-conditions#royalty-free> (Slint's own sources also carry it as `LICENSES/LicenseRef-Slint-Royalty-free-2.0.md`).
-Its attribution condition is met by the "About Slint" notice (the AboutSlint widget) in Pulse's Settings, and also by the #MadeWithSlint badge in the README of this repository.
+Its attribution condition is met by Slint's "Made with Slint" badge at the bottom of Pulse's Settings (Slint's own artwork, unaltered), and also by the #MadeWithSlint badge in the README of this repository.
 The badge files in `docs/media/slint/` are Slint's own, copied unchanged from <https://github.com/slint-ui/slint/tree/master/logo>; Slint licenses its logos under [CC-BY-ND-4.0](https://creativecommons.org/licenses/by-nd/4.0/) and asks that they are not modified.
 The Slint crates are dual or triple licensed (GPL-3.0-only, Slint Royalty-free, or Slint commercial); Pulse does not use the GPL option.
 
