@@ -648,11 +648,19 @@ component Scroll inherits Rectangle {
     // `settings-end` test hook; a reading that adds a row would otherwise
     // leave the view short of the end).
     in property <bool> stick-end: false;
+    // Stays scrolled that share of the way down (0.5 the middle; below 0
+    // nothing), as content comes in: the `settings-mid` test hook.
+    in property <float> hold-at: -1;
     // The thumb's distance from the right edge.
     in property <length> thumb-inset: 4px;
     clip: true;
     public function scroll-to-end() {
         fl.content-y = min(0px, root.height - root.content-h);
+    }
+    function hold() {
+        if (root.hold-at >= 0) {
+            fl.content-y = min(0px, (root.height - root.content-h) * root.hold-at);
+        }
     }
     public function to-top() {
         fl.content-y = 0px;
@@ -685,21 +693,27 @@ component Scroll inherits Rectangle {
         if (root.stick-end) {
             root.scroll-to-end();
         }
+        root.hold();
     }
     changed stick-end => {
         if (root.stick-end) {
             root.scroll-to-end();
         }
     }
+    changed hold-at => {
+        root.hold();
+    }
     changed content-h => {
         if (root.stick-end) {
             root.scroll-to-end();
         }
+        root.hold();
     }
     changed height => {
         if (root.stick-end) {
             root.scroll-to-end();
         }
+        root.hold();
     }
     fl := Flickable {
         width: root.width;
@@ -5561,8 +5575,10 @@ export component PanelWindow inherits Window {
     in property <bool> sort-cpu: false;
     // The Settings screen.
     in-out property <bool> settings-open: false;
-    // Set by the app to keep Settings scrolled to its end (`PULSE_OPEN=settings-end`).
+    // Set by the app to keep Settings scrolled to its end (`PULSE_OPEN=settings-end`)
+    // or its middle (`settings-mid`, 0.5).
     in property <bool> scroll-end: false;
+    in property <float> scroll-hold: -1;
     // The "Open or close Pulse" row: the saved keys as caps, waiting for new
     // keys (and the modifiers held so far), the keys differ from Alt, Shift,
     // P (Reset shows) or are switched off (an older Pulse's switch), the note
@@ -6745,6 +6761,7 @@ export component PanelWindow inherits Window {
 
         set-sc := Scroll {
             stick-end: root.scroll-end;
+            hold-at: root.scroll-hold;
             // A row cut by an edge fades out, never reads as a half row.
             fade-edges: true;
             x: 0;

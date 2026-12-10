@@ -2522,6 +2522,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             p.demo_shortcut(demo);
                         }
                     }
+                    Some(OpenHook::SettingsMid) => {
+                        p.open_settings();
+                        p.ui.set_scroll_hold(0.5);
+                    }
                     Some(OpenHook::SettingsEnd) => {
                         p.open_settings();
                         // The sheet stays scrolled to its end as rows come in.
