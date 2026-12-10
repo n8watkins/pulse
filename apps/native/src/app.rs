@@ -435,6 +435,32 @@ fn refresh_index(secs: u8) -> i32 {
         .map_or(0, |i| i as i32)
 }
 
+/// `PULSE_OPEN=wsl` (or `wsl-more`): opens the WSL card as a person would,
+/// once its row is on the list (the first readings may come before the app
+/// list), checking every 100 ms for up to 10 s. Without WSL nothing opens.
+fn open_wsl_when_listed(more: bool, tries: u32) {
+    with_panel(|p| {
+        let listed = p
+            .latest
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|l| l.snap.wsl.is_some());
+        if listed {
+            p.toggle_card(Card::Wsl as i32);
+            if more {
+                slint::Timer::single_shot(Duration::from_millis(400), || {
+                    with_panel(|p| p.toggle_more());
+                });
+            }
+        } else if tries < 100 {
+            slint::Timer::single_shot(Duration::from_millis(100), move || {
+                open_wsl_when_listed(more, tries + 1);
+            });
+        }
+    });
+}
+
 /// What one key press means to the recorder: the physical key (so digit rows
 /// and non-Latin layouts work) plus the layout's letter, see
 /// [`record::pressed_from_code`].
@@ -518,8 +544,10 @@ impl Panel {
         if self.card.get() == Some(Card::Network) && !bottom.net {
             self.close_card();
         }
-        // The WSL card closes when WSL stops (its row is gone).
-        if self.card.get() == Some(Card::Wsl) && l.snap.wsl.is_none() {
+        // The WSL card closes when WSL stops (its row is gone). A reading
+        // with no app list yet (the first one, taken before the panel shows)
+        // does not say WSL stopped.
+        if self.card.get() == Some(Card::Wsl) && l.snap.wsl.is_none() && !l.snap.apps.is_empty() {
             self.close_card();
         }
         // "Detail cards" on Compact: the short cards in either panel.
@@ -1040,9 +1068,11 @@ impl Panel {
             .set_card_range(i32::try_from(first.index()).unwrap_or(1));
         self.ui.set_more_from_start(everything);
         self.ui.set_card_more(everything);
-        // The figures first, so the card opens at its real height.
+        // The figures first, so the card opens at its real height. They may
+        // close it again (its tile or row is gone): the panel shows the card
+        // the reader side holds, never one it has no figures for.
         self.apply_latest();
-        self.ui.set_card(which);
+        self.ui.set_card(self.card.get().map_or(0, |c| c as i32));
     }
 
     /// The view on show: the saved one, or the expanded one while a card
@@ -2631,6 +2661,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         // The sheet stays scrolled to its end as rows come in.
                         p.ui.set_scroll_end(true);
                     }
+                    Some(OpenHook::Card {
+                        card: Card::Wsl,
+                        more,
+                    }) => open_wsl_when_listed(more, 0),
                     Some(OpenHook::Card { card, more }) => {
                         p.toggle_card(card as i32);
                         if more {

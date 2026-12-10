@@ -170,7 +170,7 @@ public static class U {
 function C($hex) { return [int]("0x" + $hex) }
 $col = @{
   cpu = C "60a5fa"; mem = C "a78bfa"; gpu = C "fbbf24"; drive = C "2dd4bf"; net = C "f472b6"
-  sel = C "262d2a"; focus = C "7dd3fc"; bg = C "0d0f0e"
+  sel = C "262d2a"; focus = C "7dd3fc"; bg = C "0d0f0e"; ink = C "f1f4f2"
 }
 # Per kind of tile, in logical px from its colored square: where the tile
 # starts, its size, where its background is sampled and where it is clicked.
@@ -776,7 +776,15 @@ function Case-Wsl($view) {
     $shot = Shot $pn "more-open"
     $m = [U]::Match($before, $shot, $x0, $x1, $ty, $th, [int](40 * $s), $shot.H - $th)
     Check $case "More opened" "the More row is found again" ($m[1] -lt 30) ("at y {0}, mean difference {1:n1}" -f $m[0], $m[1])
-    $r = [U]::Count($shot, $col.focus, 24, 0, [int](43 * $s), $shot.W - 1, $shot.H - [int](60 * $s))
+    # Opened, the next Linux program shows under More: its name in the ink
+    # color, where before there was only the card's padding and the gap.
+    $lx0 = [int](($margin + 10 + 28) * $s); $lx1 = [int](($margin + 10 + 200) * $s)
+    $ink0 = [U]::Count($before, $col.ink, 6, $lx0, $ty + $th + [int](2 * $s), $lx1, $ty + $th + [int](22 * $s))
+    $ink1 = [U]::Count($shot, $col.ink, 6, $lx0, [int]$m[0] + $th + [int](2 * $s), $lx1, [int]$m[0] + $th + [int](22 * $s))
+    Check $case "More opened" "the rest of the Linux programs show under More" ($ink1 -ge 30 -and $ink0 -lt 30) "$ink1 ink pixels under More, $ink0 before"
+    # The ring is looked for on the row that was clicked: the program list
+    # above it has app icons with edges near the focus color (VS Code's).
+    $r = [U]::Count($shot, $col.focus, 24, 0, [int]$m[0] - [int](6 * $s), $shot.W - 1, [int]$m[0] + $th + [int](4 * $s))
     Check $case "More opened" "no focus ring after a mouse click" ($r -lt 8) "$r focus-colored pixels"
     [void][U]::Click($shot.L + [int](($margin + 10 + 45) * $s), $shot.T + [int]($m[0] + $th / 2))
     Start-Sleep -Milliseconds ($WaitMs + 400)

@@ -5593,7 +5593,10 @@ component WslCard inherits Rectangle {
             more-box := Rectangle {
                 height: root.has-more ? 32px : 0px;
                 visible: root.has-more;
+                // At the card's left edge: an element with no x in a plain
+                // Rectangle is centered, which put More under the link.
                 MoreRow {
+                    x: 0;
                     y: 6px;
                     width: parent.width - (root.tm ? 130px : 0px);
                     open: root.more-open;
