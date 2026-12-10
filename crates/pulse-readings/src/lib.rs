@@ -143,9 +143,30 @@ pub struct MemDetail {
     pub commit_limit: Option<u64>,
     /// What the Memory Compression store holds in RAM. Read with the apps.
     pub compressed: Option<u64>,
+    /// How much app memory that store holds, uncompressed: the store
+    /// manager's `MemCompressionInfoRequest`, as Task Manager's tip reads it.
+    /// Read with the apps; `None` when Windows does not give it.
+    pub compressed_holds: Option<u64>,
     /// Processes and threads running. Read with the apps.
     pub processes: Option<u32>,
     pub threads: Option<u32>,
+}
+
+/// The compression store's part in RAM (`in_ram` bytes) and the app memory
+/// it holds: the store's ratio of app memory taken in (`data`) to its whole
+/// compressed size (`size`, in RAM or paged out) applied to that part.
+#[must_use]
+pub fn compressed_in_ram(in_ram: u64, data: u64, size: u64) -> (u64, u64) {
+    if size == 0 {
+        return (in_ram, in_ram);
+    }
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
+    let holds = (in_ram as f64 * (data as f64 / size as f64)).round() as u64;
+    (in_ram, holds.max(in_ram))
 }
 
 impl MemDetail {
@@ -457,6 +478,10 @@ pub struct AppRow {
     pub processes: u32,
     /// Private working set summed over the group, as Task Manager shows it.
     pub mem_bytes: u64,
+    /// The group's private memory that is not in RAM: its private commit
+    /// (`PagefileUsage`) less its private working set, summed. Pages paged
+    /// out to disk, or held compressed by the store, count here.
+    pub out_bytes: u64,
     /// The group's share of the whole machine, 0 to 100 (0 on the first read
     /// of a process).
     pub cpu_pct: f32,
@@ -706,20 +731,36 @@ impl Source for Sample {
         // Processor figures follow the same activity factor as the rest.
         let factor = 0.4 + 1.2 * busy;
         let mut apps: Vec<AppRow> = if with_apps {
+            // Name, exe, processes, in RAM, not in RAM, processor.
             [
-                ("Google Chrome", "chrome.exe", 24, 2100 * MB, 6.0),
-                ("Visual Studio Code", "Code.exe", 11, 1300 * MB, 3.4),
-                ("Discord", "Discord.exe", 6, 622 * MB, 1.8),
-                ("OBS Studio", "obs64.exe", 1, 410 * MB, 1.5),
-                ("Spotify", "Spotify.exe", 5, 329 * MB, 0.8),
-                ("Windows Explorer", "explorer.exe", 1, 184 * MB, 0.4),
+                ("Google Chrome", "chrome.exe", 24, 2100 * MB, 640 * MB, 6.0),
+                (
+                    "Visual Studio Code",
+                    "Code.exe",
+                    11,
+                    1300 * MB,
+                    380 * MB,
+                    3.4,
+                ),
+                ("Discord", "Discord.exe", 6, 622 * MB, 210 * MB, 1.8),
+                ("OBS Studio", "obs64.exe", 1, 410 * MB, 0, 1.5),
+                ("Spotify", "Spotify.exe", 5, 329 * MB, 150 * MB, 0.8),
+                (
+                    "Windows Explorer",
+                    "explorer.exe",
+                    1,
+                    184 * MB,
+                    60 * MB,
+                    0.4,
+                ),
             ]
             .into_iter()
-            .map(|(name, exe, processes, mem_bytes, cpu)| AppRow {
+            .map(|(name, exe, processes, mem_bytes, out_bytes, cpu)| AppRow {
                 name: name.into(),
                 exe: exe.into(),
                 processes,
                 mem_bytes,
+                out_bytes,
                 #[allow(clippy::cast_possible_truncation)]
                 cpu_pct: (cpu * factor) as f32,
                 path: None,
@@ -977,6 +1018,7 @@ fn sample_mem(used: u64, total: u64, with_apps: bool) -> MemDetail {
         committed: Some(used + 7 * GB + 600 * MB),
         commit_limit: Some(total + 4 * GB + 800 * MB),
         compressed: with_apps.then_some(640 * MB),
+        compressed_holds: with_apps.then_some(2 * GB + 100 * MB),
         processes: with_apps.then_some(312),
         threads: with_apps.then_some(4_870),
     }
@@ -1009,6 +1051,25 @@ fn sample_cpu(cores: u32, t: f64, busy: f64) -> CpuDetail {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_compression_store_holds_its_ratio_of_app_memory_in_ram() {
+        // As read on the owner's PC: 351 MB in RAM of a 3.7 GB store that
+        // took in 13.7 GB of app memory.
+        let (in_ram, holds) = compressed_in_ram(351_334_400, 13_690_241_024, 3_747_479_552);
+        assert_eq!(in_ram, 351_334_400);
+        assert_eq!(holds, 1_283_490_023);
+        // A store all in RAM holds what it took in.
+        assert_eq!(compressed_in_ram(100, 400, 100), (100, 400));
+        // Never less than its own size, and no division by nothing.
+        assert_eq!(compressed_in_ram(100, 50, 100), (100, 100));
+        assert_eq!(compressed_in_ram(100, 400, 0), (100, 100));
+        // The sample: 640 MB holding 2.1 GB, and each app's part out of RAM.
+        let s = Sample::default().read(true);
+        assert_eq!(s.mem.compressed_holds, Some(2 * GB + 100 * MB));
+        assert!(s.apps.iter().any(|a| a.out_bytes > 0));
+        assert!(Sample::default().read(false).mem.compressed_holds.is_none());
+    }
 
     #[test]
     fn the_sample_processor_figures_come_with_the_apps_only() {

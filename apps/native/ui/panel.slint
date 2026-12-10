@@ -1,6 +1,5 @@
 // The Pulse panel, drawn to match the `.pulse` rules in
 // docs/reference/panel-preview.html. Sizes are CSS px, which are Slint logical px.
-import { Palette, AboutSlint } from "std-widgets.slint";
 
 import "../fonts/Inter-400.ttf";
 import "../fonts/Inter-500.ttf";
@@ -24,6 +23,11 @@ export global Theme {
     out property <color> warn: dark ? #ff9b6b : #c2410c;
     out property <color> focus: dark ? #7dd3fc : #2563eb;
     out property <color> track-off: dark ? #3a423e : #c9cfcc;
+    // Switches (round 7, one look everywhere): on is green with the knob on
+    // the right; off is a muted track with a muted knob on the left.
+    out property <color> switch-on: dark ? #34d399 : #15803d;
+    out property <color> switch-off: dark ? #353c38 : #c9cfcc;
+    out property <color> knob-off: dark ? #7c8581 : #ffffff;
     // The open look: an open tile, the joiner under it and its detail card.
     out property <color> sel: dark ? #262d2a : #e8ebe9;
     // The empty part of a bar in a detail card (on `sel`): `line` is nearly
@@ -107,6 +111,8 @@ export struct AppItem {
     mark-path: string,
     mark-dark-ink: bool,
     mark-ring: bool,
+    // A second figure in a card's table: the Memory card's "Not in RAM".
+    extra: string,
 }
 
 // A keyboard-focus ring, drawn over a control while it has focus.
@@ -458,21 +464,45 @@ component PButton inherits Rectangle {
     }
 }
 
+// A switch, round 7's one look: on green with a white knob at the right, off
+// a muted track with a muted knob at the left. `small` is the Show switch of
+// Settings' "Graphics cards" (34 x 20). A switch that cannot change now
+// (`on: false`) says why in its `tip`, and an off one that cannot is faded.
 component PSwitch inherits Rectangle {
     in property <bool> checked;
     in property <bool> on: true;
+    in property <bool> small: false;
+    // The accessible name, and the tip of a switch that cannot change.
+    in property <string> label;
+    in property <string> tip;
+    in property <string> tip-key;
     callback toggled(bool);
-    width: 40px;
-    height: 24px;
-    border-radius: 12px;
-    background: root.checked ? Theme.c-cpu : (ta.has-hover ? Theme.mute : Theme.track-off);
+    property <length> knob: root.small ? 14px : 18px;
+    width: root.small ? 34px : 40px;
+    height: root.small ? 20px : 24px;
+    border-radius: root.height / 2;
+    background: root.checked ? Theme.switch-on : Theme.switch-off;
+    opacity: !root.on && !root.checked ? 0.6 : 1.0;
+    accessible-role: AccessibleRole.switch;
+    accessible-label: root.label;
+    accessible-checked: root.checked;
+    accessible-enabled: root.on;
+    accessible-description: root.on ? "" : root.tip;
+    accessible-action-default => {
+        root.press();
+    }
+    function press() {
+        if (root.on) {
+            root.toggled(!root.checked);
+        }
+    }
     Rectangle {
-        x: root.checked ? 19px : 3px;
+        x: root.checked ? root.width - 3px - root.knob : 3px;
         y: 3px;
-        width: 18px;
-        height: 18px;
-        border-radius: 9px;
-        background: #ffffff;
+        width: root.knob;
+        height: root.knob;
+        border-radius: root.knob / 2;
+        background: root.checked ? #ffffff : Theme.knob-off;
         animate x {
             duration: Theme.motion / 2;
         }
@@ -480,26 +510,34 @@ component PSwitch inherits Rectangle {
 
     fs := FocusScope {
         focus-on-click: false;
-        enabled: root.on;
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n") {
-                root.toggled(!root.checked);
+                root.press();
                 return accept;
             }
             return reject;
         }
     }
 
+    // Takes the click also while it cannot change, so the click does
+    // nothing at all rather than reaching the row under it.
     ta := TouchArea {
-        enabled: root.on;
         clicked => {
-            root.toggled(!root.checked);
+            root.press();
         }
     }
 
     Ring {
         active: fs.has-focus;
-        radius: 12px;
+        radius: root.height / 2;
+    }
+
+    Tip {
+        key: root.tip-key;
+        text: root.on ? "" : root.tip;
+        hover: ta.has-hover;
+        focused: fs.has-focus;
+        pressed: ta.pressed;
     }
 }
 
@@ -514,18 +552,26 @@ component Seg inherits Rectangle {
     in property <[image]> icons;
     // Only the icons, no labels (each segment keeps its accessible name).
     in property <bool> icon-only: false;
+    // Round 11's Settings look (`.seg`): 30 px (26 compact) with 12.5 px
+    // (12 px) words of one weight, the picked one in ink on the panel color.
+    in property <bool> r11: false;
+    // The group's accessible name (the row's name).
+    in property <string> label;
     property <length> lead: (root.icons.length > 0 && !root.icon-only) ? 18px : 0px;
+    property <length> font: root.r11 ? (root.dense ? 12px : 12.5px) : (root.dense ? 12.5px : 13px);
     callback picked(int);
     width: row.preferred-width + 4px;
-    height: root.dense ? 30px : 34px;
+    height: root.r11 ? (root.dense ? 26px : 30px) : (root.dense ? 30px : 34px);
     background: Theme.soft;
     border-radius: 8px;
+    accessible-role: AccessibleRole.groupbox;
+    accessible-label: root.label;
     row := HorizontalLayout {
         x: 2px;
         y: 2px;
-        height: root.dense ? 26px : 30px;
+        height: root.height - 4px;
         for label[i] in root.labels: Rectangle {
-            width: root.icon-only ? 34px : measure.preferred-width + root.lead + (root.icons.length > 0 ? 10px : (root.dense ? 18px : 20px));
+            width: root.icon-only ? 34px : measure.preferred-width + root.lead + (root.icons.length > 0 ? 10px : (root.r11 ? (root.dense ? 14px : 18px) : (root.dense ? 18px : 20px)));
             border-radius: 6px;
             accessible-role: radio-button;
             accessible-label: label;
@@ -537,13 +583,14 @@ component Seg inherits Rectangle {
             drop-shadow-blur: i == root.current ? 2px : 0px;
             drop-shadow-offset-y: 1px;
             drop-shadow-color: #0000001f;
-            // Sized by the bold text, so the control does not change width.
+            // Sized by the bold text, so the control does not change width
+            // (round 11's look has one weight).
             measure := Text {
                 visible: false;
                 text: label;
                 font-family: "Inter";
-                font-size: root.dense ? 12.5px : 13px;
-                font-weight: 600;
+                font-size: root.font;
+                font-weight: root.r11 ? 500 : 600;
             }
 
             if root.icons.length > 0: Image {
@@ -561,8 +608,8 @@ component Seg inherits Rectangle {
                 width: parent.width - root.lead;
                 text: label;
                 font-family: "Inter";
-                font-size: root.dense ? 12.5px : 13px;
-                font-weight: i == root.current ? 600 : 400;
+                font-size: root.font;
+                font-weight: root.r11 ? 500 : (i == root.current ? 600 : 400);
                 color: i == root.current ? Theme.ink : (ta.has-hover ? Theme.ink : Theme.mute);
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -603,11 +650,19 @@ component Scroll inherits Rectangle {
     // `settings-end` test hook; a reading that adds a row would otherwise
     // leave the view short of the end).
     in property <bool> stick-end: false;
+    // Stays scrolled that share of the way down (0.5 the middle; below 0
+    // nothing), as content comes in: the `settings-mid` test hook.
+    in property <float> hold-at: -1;
     // The thumb's distance from the right edge.
     in property <length> thumb-inset: 4px;
     clip: true;
     public function scroll-to-end() {
         fl.content-y = min(0px, root.height - root.content-h);
+    }
+    function hold() {
+        if (root.hold-at >= 0) {
+            fl.content-y = min(0px, (root.height - root.content-h) * root.hold-at);
+        }
     }
     public function to-top() {
         fl.content-y = 0px;
@@ -640,21 +695,27 @@ component Scroll inherits Rectangle {
         if (root.stick-end) {
             root.scroll-to-end();
         }
+        root.hold();
     }
     changed stick-end => {
         if (root.stick-end) {
             root.scroll-to-end();
         }
     }
+    changed hold-at => {
+        root.hold();
+    }
     changed content-h => {
         if (root.stick-end) {
             root.scroll-to-end();
         }
+        root.hold();
     }
     changed height => {
         if (root.stick-end) {
             root.scroll-to-end();
         }
+        root.hold();
     }
     fl := Flickable {
         width: root.width;
@@ -1478,24 +1539,39 @@ component Tile inherits Rectangle {
         background: root.accent;
     }
 
-    kt := Text {
+    // The title's place. A cut title (a long card name) shows whole in a
+    // tip, at once (round 11).
+    kt := Rectangle {
         x: 23px;
         y: 7px;
         width: parent.width - 18px - (14px) - (root.icon != 0 ? 19px : 0px);
         height: 19px;
-        text: root.k;
-        font-family: "Inter";
-        font-size: 13px;
-        font-weight: 500;
-        color: Theme.mute;
-        vertical-alignment: center;
-        overflow: elide;
         opacity: root.fade;
     }
 
-    // The title's whole width, measured by a see-through copy of a fixed
-    // width (a text measured against its own changing width, or a hidden
-    // one, kept the width of its first, empty text in the built app).
+    // The title itself: a `TipText`, which finds whether it is cut from its
+    // own drawn words. It is made anew for each title (an element over a
+    // one-title list), so a title that starts empty, before the first
+    // reading, never leaves its width behind: a measured text that began
+    // empty kept that width in the built app, and the tip never showed.
+    for title in [root.k]: TipText {
+        x: kt.x;
+        y: kt.y;
+        width: kt.width;
+        height: kt.height;
+        opacity: root.fade;
+        text: title;
+        key: root.k-key;
+        font-size: 13px;
+        font-weight: 500;
+        ink: Theme.mute;
+        use-host: root.button;
+        host-hover: ta.has-hover && ta.mouse-x >= kt.x && ta.mouse-x <= kt.x + kt.width && ta.mouse-y >= kt.y && ta.mouse-y <= kt.y + kt.height;
+        host-pressed: ta.pressed;
+    }
+
+    // The title's width for the icon after it ("Network", which never
+    // changes), measured by a see-through copy of a fixed width.
     k-measure := Text {
         x: 0;
         y: 0;
@@ -1507,25 +1583,6 @@ component Tile inherits Rectangle {
         font-weight: 500;
         opacity: 0;
         accessible-role: AccessibleRole.none;
-    }
-
-    // A cut title (a long card name) shows whole in a tip, at once.
-    Rectangle {
-        x: kt.x;
-        y: kt.y;
-        width: kt.width;
-        height: kt.height;
-        title-own := TouchArea {
-            enabled: !root.button && k-measure.preferred-width > kt.width + 0.5px;
-        }
-
-        Tip {
-            key: root.k-key;
-            text: k-measure.preferred-width > kt.width + 0.5px ? root.k : "";
-            at-once: true;
-            hover: root.button ? (ta.has-hover && ta.mouse-x >= parent.x && ta.mouse-x <= parent.x + parent.width && ta.mouse-y >= parent.y && ta.mouse-y <= parent.y + parent.height) : title-own.has-hover;
-            pressed: root.button ? ta.pressed : title-own.pressed;
-        }
     }
 
     if root.icon != 0: ic := NetIcon {
@@ -1713,22 +1770,33 @@ component Cell inherits Rectangle {
         opacity: root.fade;
     }
 
-    tt := Text {
+    // The title's place; the title is a `TipText` made anew for each title,
+    // as on the expanded tile (see `Tile`).
+    tt := Rectangle {
         x: 17px;
         y: 4px;
         width: root.width - self.x - 5px - (root.icon != 0 ? 17px : 0px);
         height: 15px;
-        text: root.title;
-        font-family: "Inter";
-        font-size: 11px;
-        color: Theme.mute;
-        vertical-alignment: center;
-        overflow: elide;
-        opacity: root.fade;
-        accessible-role: AccessibleRole.none;
     }
 
-    // The title's whole width, as the expanded tile measures it.
+    for title in [root.title]: TipText {
+        x: tt.x;
+        y: tt.y;
+        width: tt.width;
+        height: tt.height;
+        opacity: root.fade;
+        text: title;
+        key: root.title-key;
+        font-size: 11px;
+        ink: Theme.mute;
+        accessible-role: AccessibleRole.none;
+        use-host: root.button;
+        host-hover: ta.has-hover && ta.mouse-x >= tt.x && ta.mouse-x <= tt.x + tt.width && ta.mouse-y >= tt.y && ta.mouse-y <= tt.y + tt.height;
+        host-pressed: ta.pressed;
+    }
+
+    // The title's width for the icon after it ("Network", which never
+    // changes), measured by a see-through copy of a fixed width.
     t-measure := Text {
         x: 0;
         y: 0;
@@ -1739,25 +1807,6 @@ component Cell inherits Rectangle {
         font-size: 11px;
         opacity: 0;
         accessible-role: AccessibleRole.none;
-    }
-
-    // A cut title (a long card name) shows whole in a tip, at once.
-    Rectangle {
-        x: tt.x;
-        y: tt.y;
-        width: tt.width;
-        height: tt.height;
-        title-own := TouchArea {
-            enabled: !root.button && t-measure.preferred-width > tt.width + 0.5px;
-        }
-
-        Tip {
-            key: root.title-key;
-            text: t-measure.preferred-width > tt.width + 0.5px ? root.title : "";
-            at-once: true;
-            hover: root.button ? (ta.has-hover && ta.mouse-x >= parent.x && ta.mouse-x <= parent.x + parent.width && ta.mouse-y >= parent.y && ta.mouse-y <= parent.y + parent.height) : title-own.has-hover;
-            pressed: root.button ? ta.pressed : title-own.pressed;
-        }
     }
 
     if root.icon != 0: NetIcon {
@@ -2346,44 +2395,84 @@ component AppRow inherits Rectangle {
     }
 }
 
-// One line of the compact Settings screen: the name on the left, the control on the right.
-component CRow inherits Rectangle {
+// One row of Settings, as round 11's `.srow` in both panels: a muted icon,
+// the name (and in the expanded panel a muted note under it, which wraps),
+// and the control at the right, centered on the row; a line under it.
+// Expanded: 8 px above, 9 under, the note's lines 17 px. Compact: 32 px,
+// the name on one line, no note. `dim` is round 11's `.off` (a row that
+// cannot be used on this PC). `lines` makes room under the row's own line
+// for a part of the row's own (the Graphics cards list, the alert's levels):
+// `extra-h` tall, laid out by the caller at `extra-y`.
+component SetRow inherits Rectangle {
+    in property <bool> compact;
     in property <string> name;
+    in property <string> note;
+    in property <bool> warn: false;
+    in property <image> icon;
+    // The control's width and height (0 width: none).
     in property <length> ctl-w: 40px;
     in property <length> ctl-h: 24px;
+    in property <bool> dim: false;
     in property <bool> line: true;
-    in property <image> icon;
-    property <length> lead: root.icon.width > 0 ? 22px : 0px;
-    height: 32px;
-    if root.icon.width > 0: Image {
+    // A stacked row (round 11's `.stk`): the name and note take the whole
+    // width, and `extra-h` more room follows them.
+    in property <bool> stacked: false;
+    in property <length> extra-h: 0px;
+    out property <length> extra-y: root.top + root.text-h + 6px;
+    // The width of that part (children of the row are laid out in it, but
+    // `parent` in them is the row itself).
+    out property <length> part-w: root.width - root.lead;
+    property <length> lead: root.compact ? 22px : 24px;
+    property <length> text-w: root.width - root.lead - (root.stacked ? 0px : root.ctl-w) - 12px;
+    property <length> top: root.compact ? (root.stacked ? 6px : 0px) : 8px;
+    property <length> text-h: root.compact ? (root.stacked ? 20px : 31px) : 20px + (root.note != "" ? note-t.preferred-height : 0px);
+    property <length> body-h: root.stacked ? root.text-h + 6px + root.extra-h : max(root.text-h, root.ctl-h);
+    height: root.compact && !root.stacked ? 32px : root.top + root.body-h + (root.compact ? 7px : 9px) + 1px;
+    opacity: root.dim ? 0.55 : 1.0;
+    Image {
         x: 0;
-        y: 8px;
+        y: root.compact && !root.stacked ? (31px - 16px) / 2 : root.top + 2px;
         width: 16px;
         height: 16px;
         source: root.icon;
-        colorize: Theme.ink;
+        colorize: Theme.mute;
     }
 
     Text {
         x: root.lead;
-        y: 0;
-        width: root.width - root.ctl-w - 10px - root.lead;
-        height: 32px;
+        y: root.top;
+        width: root.text-w;
+        height: root.compact && !root.stacked ? 31px : 20px;
         text: root.name;
         font-family: "Inter";
-        font-size: 13px;
-        font-weight: 600;
+        font-size: root.compact ? 13px : 14px;
         color: Theme.ink;
         vertical-alignment: center;
         overflow: elide;
     }
 
-    HorizontalLayout {
-        x: root.width - root.ctl-w;
-        y: (32px - root.ctl-h) / 2;
-        width: root.ctl-w;
-        height: root.ctl-h;
-        alignment: end;
+    note-t := Text {
+        visible: !root.compact && root.note != "";
+        x: root.lead;
+        y: root.top + 20px;
+        width: root.text-w;
+        text: root.note;
+        wrap: word-wrap;
+        // Round 11's 17 px lines (Inter's own height is 1.21 em).
+        line-height-factor: 1.124;
+        font-family: "Inter";
+        font-size: 12.5px;
+        color: root.warn ? Theme.warn : Theme.mute;
+    }
+
+    // The control, at the right and centered on the row; in a stacked row
+    // the part under the name (from the name's column to the right edge),
+    // where a child can still reach the name's line with a negative `y`.
+    Rectangle {
+        x: root.stacked ? root.lead : root.width - root.ctl-w;
+        y: root.stacked ? root.extra-y : root.top + (root.body-h - root.ctl-h) / 2;
+        width: root.stacked ? root.width - root.lead : root.ctl-w;
+        height: root.stacked ? root.extra-h : root.ctl-h;
         @children
     }
 
@@ -2394,63 +2483,325 @@ component CRow inherits Rectangle {
     }
 }
 
-// One line of the Settings screen: bold name, muted note, a control on the right.
-component SRow inherits Rectangle {
-    in property <string> name;
+// Settings' "Open or close Pulse" row (round 11's `.krow`): the whole row is
+// a button that waits for the new keys; the keys show as caps at the right,
+// with Reset (back to Alt, Shift, P) before them once they differ. While it
+// waits the row is outlined in the focus color and shows the modifiers held
+// so far, or "Press new shortcut". Reset is a button of its own beside the
+// row's button, never inside it.
+component KeysRow inherits Rectangle {
+    in property <bool> compact;
+    in property <[string]> keys;
+    // Waiting for keys, and the modifiers held so far.
+    in property <bool> waiting;
+    in property <[string]> held;
+    // The keys differ from Alt, Shift, P (Reset shows), or are switched off.
+    in property <bool> changed;
+    in property <bool> off;
     in property <string> note;
-    in property <bool> warn: false;
-    in property <length> ctl-w: 40px;
-    in property <bool> line: true;
-    in property <image> icon;
-    property <length> lead: root.icon.width > 0 ? 24px : 0px;
-    height: 8px + 20px + 1px + note-t.preferred-height + 9px;
-    if root.icon.width > 0: Image {
+    in property <bool> warn;
+    // The row's name for assistive technology, with the keys in words.
+    in property <string> said;
+    callback clicked;
+    callback reset;
+    property <bool> show-reset: root.changed && !root.waiting;
+    property <length> caps-w: root.waiting ? (root.held.length > 0 ? held-row.preferred-width : hint.preferred-width) : caps-row.preferred-width;
+    property <length> ctl-w: root.caps-w + (root.show-reset ? reset-b.width + 6px : 0px);
+    // The compact row has room for a note only when something went wrong.
+    property <bool> note-shown: !root.compact || root.warn;
+    height: root.compact ? 32px + (root.warn ? cnote.preferred-height + 6px : 0px) : row.height;
+    // The row's button: the hover and the waiting look reach 6 px past the row.
+    Rectangle {
+        x: -6px;
+        y: 0;
+        width: root.width + 12px;
+        height: root.compact ? 31px : root.height - 1px;
+        border-radius: 8px;
+        background: root.waiting || ta.has-hover ? Theme.soft : transparent;
+        border-width: root.waiting ? 1.5px : 0px;
+        border-color: Theme.focus;
+        accessible-role: AccessibleRole.button;
+        accessible-label: root.said;
+        accessible-description: root.note;
+        accessible-checked: root.waiting;
+        accessible-action-default => {
+            root.clicked();
+        }
+        fs := FocusScope {
+            focus-on-click: false;
+            key-pressed(e) => {
+                if (e.text == " " || e.text == "\n") {
+                    root.clicked();
+                    return accept;
+                }
+                return reject;
+            }
+        }
+
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.clicked();
+            }
+        }
+
+        Ring {
+            active: fs.has-focus && !root.waiting;
+        }
+    }
+
+    row := SetRow {
         x: 0;
-        y: 10px;
-        width: 16px;
-        height: 16px;
-        source: root.icon;
-        colorize: Theme.ink;
+        y: 0;
+        width: root.width;
+        compact: root.compact;
+        name: "Open or close Pulse";
+        note: root.note;
+        warn: root.warn;
+        icon: @image-url("keyboard.svg");
+        ctl-w: root.ctl-w;
+        ctl-h: 24px;
+        line: !root.compact || !root.warn;
     }
 
-    Text {
-        x: root.lead;
-        y: 8px;
-        width: root.width - root.ctl-w - 12px - root.lead;
-        height: 20px;
-        text: root.name;
+    // The keys, the held modifiers or the hint, at the row's right end.
+    property <length> ctl-y: root.compact ? (31px - 24px) / 2 : (row.height - 1px - 24px) / 2;
+    caps-row := HorizontalLayout {
+        visible: !root.waiting;
+        x: root.width - self.preferred-width;
+        y: root.ctl-y;
+        height: 24px;
+        spacing: 3px;
+        opacity: root.off ? 0.45 : 1.0;
+        for key in root.keys: KeyCap {
+            text: key;
+            y: 2px;
+        }
+    }
+
+    held-row := HorizontalLayout {
+        visible: root.waiting && root.held.length > 0;
+        x: root.width - self.preferred-width;
+        y: root.ctl-y;
+        height: 24px;
+        spacing: 3px;
+        for key in root.held: KeyCap {
+            text: key;
+            y: 2px;
+        }
+    }
+
+    hint := Text {
+        visible: root.waiting && root.held.length == 0;
+        x: root.width - self.preferred-width;
+        y: root.ctl-y;
+        height: 24px;
+        text: "Press new shortcut";
         font-family: "Inter";
-        font-size: 14px;
+        font-size: 12.5px;
         font-weight: 600;
-        color: Theme.ink;
+        color: Theme.focus;
         vertical-alignment: center;
-        overflow: elide;
     }
 
-    note-t := Text {
-        x: root.lead;
-        y: 29px;
-        width: root.width - root.ctl-w - 12px - root.lead;
+    reset-b := Rectangle {
+        visible: root.show-reset;
+        x: root.width - root.caps-w - 6px - self.width;
+        y: root.ctl-y;
+        width: reset-t.preferred-width + 14px;
+        height: 24px;
+        border-radius: 6px;
+        background: reset-ta.has-hover ? Theme.bg : transparent;
+        accessible-role: AccessibleRole.button;
+        accessible-label: "Reset the shortcut";
+        accessible-description: "Back to Alt, Shift, P";
+        accessible-action-default => {
+            root.reset();
+        }
+        reset-t := Text {
+            text: "Reset";
+            font-family: "Inter";
+            font-size: 12px;
+            font-weight: 600;
+            color: reset-ta.has-hover ? Theme.ink : Theme.mute;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+
+        reset-fs := FocusScope {
+            focus-on-click: false;
+            enabled: root.show-reset;
+            key-pressed(e) => {
+                if (e.text == " " || e.text == "\n") {
+                    root.reset();
+                    return accept;
+                }
+                return reject;
+            }
+        }
+
+        reset-ta := TouchArea {
+            enabled: root.show-reset;
+            mouse-cursor: pointer;
+            clicked => {
+                root.reset();
+            }
+        }
+
+        Ring {
+            active: reset-fs.has-focus;
+            radius: 6px;
+        }
+
+        Tip {
+            key: "keys-reset";
+            text: root.show-reset ? "Back to Alt, Shift, P" : "";
+            hover: reset-ta.has-hover;
+            focused: reset-fs.has-focus;
+            pressed: reset-ta.pressed;
+        }
+    }
+
+    // The compact row's note, only when something went wrong.
+    cnote := Text {
+        visible: root.compact && root.warn;
+        x: 22px;
+        y: 31px;
+        width: root.width - 22px;
         text: root.note;
         wrap: word-wrap;
         font-family: "Inter";
-        font-size: 12.5px;
-        color: root.warn ? Theme.warn : Theme.mute;
+        font-size: 12px;
+        color: Theme.warn;
     }
 
-    HorizontalLayout {
-        x: root.width - root.ctl-w;
-        y: (root.height - 34px) / 2;
-        width: root.ctl-w;
-        height: 34px;
-        alignment: end;
-        @children
-    }
-
-    Rectangle {
+    if root.compact && root.warn: Rectangle {
         y: root.height - 1px;
-        height: root.line ? 1px : 0px;
+        height: 1px;
         background: Theme.line;
+    }
+}
+
+// One graphics card in Settings' "Graphics cards" row (round 11's `.ck`):
+// its star (the same as in the Graphics card; faded and inert while the card
+// is hidden), its name with "built in", and a small Show switch, which
+// cannot hide the last shown card ("At least one card stays shown").
+export struct SetCard {
+    name: string,
+    built-in: bool,
+    shown: bool,
+    star: bool,
+    // The last starred card shown (its star stays), and the last card shown.
+    star-last: bool,
+    show-last: bool,
+}
+
+// The very bottom of Settings (round 11's `.sabout`): "Pulse 0.7.1 ·", the
+// GitHub mark and link, and Slint's "Made with Slint" badge at the right
+// (the unchanged artwork, only scaled: the light badge on a light panel, the
+// dark one on a dark panel). The version names where the licenses are in
+// its tip.
+component AboutRow inherits Rectangle {
+    in property <bool> compact;
+    in property <string> version;
+    callback github;
+    property <length> badge-w: root.compact ? 62px : 96px;
+    property <length> font: root.compact ? 11.5px : 12px;
+    height: (root.compact ? 4px : 8px) + root.badge-w * 97 / 212 + 2px;
+    ver := Text {
+        x: 0;
+        y: (root.compact ? 4px : 8px) + (root.badge-w * 97 / 212 - self.height) / 2;
+        height: 18px;
+        text: "Pulse " + root.version + " \u{b7} ";
+        font-family: "Inter";
+        font-size: root.font;
+        color: Theme.mute;
+        vertical-alignment: center;
+        accessible-description: "Licenses are in the install folder.";
+        ver-ta := TouchArea { }
+
+        Tip {
+            key: "about-licenses";
+            text: "Licenses are in the install folder.";
+            hover: ver-ta.has-hover;
+            pressed: ver-ta.pressed;
+        }
+    }
+
+    gh := Rectangle {
+        x: ver.x + ver.preferred-width;
+        y: ver.y;
+        width: gh-row.preferred-width;
+        height: 18px;
+        accessible-role: AccessibleRole.button;
+        accessible-label: "Pulse on GitHub";
+        accessible-action-default => {
+            root.github();
+        }
+        gh-row := HorizontalLayout {
+            spacing: 4px;
+            Image {
+                y: (18px - self.height) / 2;
+                width: root.compact ? 12px : 13px;
+                height: self.width;
+                source: @image-url("github.svg");
+                colorize: gh-ta.has-hover ? Theme.ink : Theme.mute;
+            }
+
+            gh-t := Text {
+                text: "GitHub";
+                font-family: "Inter";
+                font-size: root.font;
+                color: gh-ta.has-hover ? Theme.ink : Theme.mute;
+                vertical-alignment: center;
+            }
+        }
+
+        // Underlined, 2 px under the words.
+        Rectangle {
+            x: gh.width - gh-t.preferred-width;
+            y: 9px + root.font / 2 + 2px;
+            width: gh-t.preferred-width;
+            height: 1px;
+            background: gh-ta.has-hover ? Theme.ink : Theme.mute;
+        }
+
+        gh-fs := FocusScope {
+            focus-on-click: false;
+            key-pressed(e) => {
+                if (e.text == " " || e.text == "\n") {
+                    root.github();
+                    return accept;
+                }
+                return reject;
+            }
+        }
+
+        gh-ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.github();
+            }
+        }
+
+        Ring {
+            x: -3px;
+            y: -2px;
+            width: parent.width + 6px;
+            height: parent.height + 4px;
+            active: gh-fs.has-focus;
+            radius: 4px;
+        }
+    }
+
+    Image {
+        x: root.width - root.badge-w;
+        y: root.compact ? 4px : 8px;
+        width: root.badge-w;
+        height: root.badge-w * 97 / 212;
+        source: Theme.dark ? @image-url("../../../docs/media/slint/MadeWithSlint-logo-dark.svg") : @image-url("../../../docs/media/slint/MadeWithSlint-logo-light.svg");
+        accessible-role: AccessibleRole.image;
+        accessible-label: "Made with Slint";
     }
 }
 
@@ -2600,6 +2951,8 @@ export struct MemCardData {
     alert: string,
     ago: string,
     used-frac: float,
+    // The compression store's part of RAM, inside in use (hatched).
+    comp-frac: float,
     cache-frac: float,
     in-use: string,
     cache: string,
@@ -2650,6 +3003,8 @@ export struct GpuCardData {
 
 // One graphics card's row in the Graphics card (`detail::GpuRow`).
 export struct GpuRowItem {
+    // The card's place in the reader's list (what a star click names).
+    at: int,
     name: string,
     built-in: bool,
     busy: string,
@@ -3005,6 +3360,10 @@ component HistoryChart inherits Rectangle {
     // The height the paths were drawn for (src/detail.rs); a taller plot
     // stretches them (a low card's chart takes the room it is given).
     in property <length> view-h: root.plot-h;
+    // The width the paths were drawn for: the compact panel's strip (342
+    // px) is narrower in the expanded panel's compact card ("Detail cards"
+    // on Compact), which draws the same paths a little narrower.
+    in property <length> view-w: root.plot-w;
     property <length> x0: root.plot-w * root.empty;
     height: root.strip ? root.plot-h : root.plot-h + 16px;
 
@@ -3040,7 +3399,7 @@ component HistoryChart inherits Rectangle {
         height: root.plot-h;
         viewbox-x: 0;
         viewbox-y: 0;
-        viewbox-width: root.plot-w / 1px;
+        viewbox-width: root.view-w / 1px;
         viewbox-height: root.view-h / 1px;
         commands: root.fill;
         fill: root.accent.with-alpha(0.16);
@@ -3053,7 +3412,7 @@ component HistoryChart inherits Rectangle {
         height: root.plot-h;
         viewbox-x: 0;
         viewbox-y: 0;
-        viewbox-width: root.plot-w / 1px;
+        viewbox-width: root.view-w / 1px;
         viewbox-height: root.view-h / 1px;
         commands: root.line;
         stroke: root.accent;
@@ -3068,7 +3427,7 @@ component HistoryChart inherits Rectangle {
         height: root.plot-h;
         viewbox-x: 0;
         viewbox-y: 0;
-        viewbox-width: root.plot-w / 1px;
+        viewbox-width: root.view-w / 1px;
         viewbox-height: root.view-h / 1px;
         commands: root.dash;
         stroke: Theme.mute;
@@ -3304,11 +3663,15 @@ component MoreRow inherits Rectangle {
     }
 }
 
-// A table of programs: icon, name, one figure at the right under `head`.
+// A table of programs: icon, name, one figure at the right under `head`; with
+// a `second` heading, a second muted figure after it (`extra`), as round
+// 11's Memory table: 18 px icon, the name, 58 px and 72 px, 8 px apart.
 component CardTable inherits VerticalLayout {
     in property <string> first;
     in property <string> head;
+    in property <string> second;
     in property <[AppItem]> items;
+    property <length> second-w: root.second != "" ? 72px + 8px : 0px;
     Rectangle {
         height: 20px;
         Text {
@@ -3322,13 +3685,26 @@ component CardTable inherits VerticalLayout {
         }
 
         Text {
-            x: parent.width - self.width;
-            width: self.preferred-width;
+            x: parent.width - root.second-w - 58px;
+            width: 58px;
             height: parent.height;
             text: root.head;
             font-family: "Inter";
             font-size: 11.5px;
             color: Theme.mute;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+
+        if root.second != "": Text {
+            x: parent.width - 72px;
+            width: 72px;
+            height: parent.height;
+            text: root.second;
+            font-family: "Inter";
+            font-size: 11.5px;
+            color: Theme.mute;
+            horizontal-alignment: right;
             vertical-alignment: center;
         }
     }
@@ -3346,7 +3722,8 @@ component CardTable inherits VerticalLayout {
 
         TipText {
             x: 26px;
-            width: parent.width - 26px - 66px;
+            // Round 11 ends a name at 132 px in the two-figure table.
+            width: root.second != "" ? min(132px, parent.width - 26px - root.second-w - 66px) : parent.width - 26px - 66px;
             height: parent.height;
             text: item.name;
             key: "name-" + item.name;
@@ -3354,13 +3731,25 @@ component CardTable inherits VerticalLayout {
         }
 
         Text {
-            x: parent.width - 58px;
+            x: parent.width - root.second-w - 58px;
             width: 58px;
             height: parent.height;
             text: item.value;
             font-family: "Inter";
             font-size: 12.5px;
             color: Theme.ink;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+
+        if root.second != "": Text {
+            x: parent.width - 72px;
+            width: 72px;
+            height: parent.height;
+            text: item.extra;
+            font-family: "Inter";
+            font-size: 12.5px;
+            color: Theme.mute;
             horizontal-alignment: right;
             vertical-alignment: center;
         }
@@ -3378,7 +3767,10 @@ component CardFrame inherits Rectangle {
     in property <bool> dense;
     in property <length> body-h;
     in property <length> join: 8px;
-    property <length> radius: root.dense ? 10px : 14px;
+    // The compact panel's corners; the expanded panel keeps its own also for
+    // a compact card ("Detail cards" on Compact), told apart by the card's
+    // width (358 px there, 362 in the compact panel).
+    property <length> radius: root.dense && root.width > 360px ? 10px : 14px;
     height: root.join + root.body-h;
     if root.join > 0px: Rectangle {
         x: root.join-x;
@@ -3403,6 +3795,8 @@ component MemoryCard inherits Rectangle {
     in property <MemCardData> d;
     in property <[AppItem]> apps;
     in property <bool> dense;
+    // "Task Manager link" on Cards: the card links to it.
+    in property <bool> tm: true;
     in property <int> range;
     in property <bool> more-open;
     in property <length> join-x;
@@ -3436,7 +3830,7 @@ component MemoryCard inherits Rectangle {
             CardHead {
                 dense: root.dense;
                 range: root.range;
-                link: "Open Task Manager";
+                link: root.tm ? "Open Task Manager" : "";
                 link-hint: "Windows' own shortcut is Ctrl+Shift+Esc";
                 range-picked(i) => {
                     root.range-picked(i);
@@ -3452,7 +3846,8 @@ component MemoryCard inherits Rectangle {
 
             HistoryChart {
                 strip: root.dense;
-                plot-w: root.dense ? 342px : 300px;
+                plot-w: root.dense ? root.width - 20px : 300px;
+                view-w: root.dense ? 342px : 300px;
                 plot-h: root.dense ? 34px : 62px;
                 line: root.d.line;
                 fill: root.d.fill;
@@ -3471,7 +3866,8 @@ component MemoryCard inherits Rectangle {
                 height: 8px;
             }
 
-            // In use, cache and free, as shares of the RAM.
+            // In use, cache and free, as shares of the RAM; the end of in use
+            // that the compression store takes is hatched (round 11).
             Rectangle {
                 height: root.dense ? 8px : 10px;
                 border-radius: 3px;
@@ -3481,6 +3877,21 @@ component MemoryCard inherits Rectangle {
                     x: 0;
                     width: parent.width * root.d.used-frac;
                     background: Theme.c-mem;
+                }
+
+                Rectangle {
+                    x: parent.width * max(0, root.d.used-frac - root.d.comp-frac);
+                    width: parent.width * min(root.d.comp-frac, root.d.used-frac);
+                    clip: true;
+                    // Round 11's hatch: light stripes 2 px wide every 5 px,
+                    // at 135 degrees, over the Memory color (`hatch.svg`).
+                    Image {
+                        x: 0;
+                        y: 0;
+                        width: 360px;
+                        height: 12px;
+                        source: @image-url("hatch.svg");
+                    }
                 }
 
                 Rectangle {
@@ -3583,6 +3994,7 @@ component MemoryCard inherits Rectangle {
                 CardTable {
                     first: "Apps";
                     head: "In RAM";
+                    second: "Not in RAM";
                     items: root.apps;
                 }
 
@@ -3627,6 +4039,8 @@ component ProcessorCard inherits Rectangle {
     in property <CpuCardData> d;
     in property <[float]> cores;
     in property <[AppItem]> apps;
+    // "Task Manager link" on Cards: the card links to it.
+    in property <bool> tm: true;
     in property <bool> dense;
     in property <int> range;
     in property <bool> more-open;
@@ -3655,7 +4069,7 @@ component ProcessorCard inherits Rectangle {
             CardHead {
                 dense: root.dense;
                 range: root.range;
-                link: "Open Task Manager";
+                link: root.tm ? "Open Task Manager" : "";
                 link-hint: "Windows' own shortcut is Ctrl+Shift+Esc";
                 range-picked(i) => {
                     root.range-picked(i);
@@ -3671,7 +4085,8 @@ component ProcessorCard inherits Rectangle {
 
             HistoryChart {
                 strip: root.dense;
-                plot-w: root.dense ? 342px : 300px;
+                plot-w: root.dense ? root.width - 20px : 300px;
+                view-w: root.dense ? 342px : 300px;
                 plot-h: root.dense ? 34px : 62px;
                 line: root.d.line;
                 fill: root.d.fill;
@@ -3855,6 +4270,73 @@ component Star inherits Rectangle {
     }
 }
 
+// One line of Settings' "Graphics cards" row (see `SetCard`).
+component SetCardLine inherits Rectangle {
+    in property <SetCard> card;
+    in property <bool> compact;
+    callback starred;
+    callback shown(bool);
+    height: root.compact ? 24px : 30px;
+    if root.card.shown: Star {
+        x: 0;
+        y: (parent.height - self.height) / 2;
+        on: root.card.star;
+        last: root.card.star-last;
+        marked: true;
+        name: root.card.name;
+        tile: "Graphics";
+        accent: Theme.c-gpu;
+        key: "set-star-" + root.card.name;
+        clicked => {
+            root.starred();
+        }
+    }
+    if !root.card.shown: Image {
+        x: 3px;
+        y: (parent.height - self.height) / 2;
+        width: 14px;
+        height: 14px;
+        source: @image-url("star.svg");
+        colorize: Theme.track-off;
+        opacity: 0.35;
+    }
+
+    name-t := TipText {
+        x: 26px;
+        width: min(self.text-width, root.width - 26px - 6px - 34px - (root.card.built-in ? bi.preferred-width + 4px : 0px) - 6px);
+        height: root.height;
+        text: root.card.name;
+        key: "set-card-" + root.card.name;
+        font-size: root.compact ? 12.5px : 13px;
+        ink: root.card.shown ? Theme.ink : Theme.mute;
+    }
+
+    bi := Text {
+        visible: root.card.built-in;
+        x: name-t.x + name-t.width + 4px;
+        height: root.height;
+        text: "built in";
+        font-family: "Inter";
+        font-size: 12px;
+        color: Theme.mute;
+        vertical-alignment: center;
+    }
+
+    PSwitch {
+        x: root.width - self.width;
+        y: (parent.height - self.height) / 2;
+        small: true;
+        checked: root.card.shown;
+        on: !root.card.show-last;
+        label: "Show " + root.card.name;
+        tip: "At least one card stays shown";
+        tip-key: "set-show-" + root.card.name;
+        toggled(v) => {
+            root.shown(v);
+        }
+    }
+}
+
 // The Graphics card: one chart with a line per graphics card (the first
 // with its area, the others dashed) and a legend naming them when there are
 // several, then a row per card with only what the PC reads: use and the
@@ -3865,6 +4347,9 @@ component GraphicsCard inherits Rectangle {
     in property <GpuCardData> d;
     in property <[string]> lines;
     in property <[string]> legend;
+    // "Task Manager link" on Cards: two links as icons (Graphics settings,
+    // Task Manager); otherwise Graphics settings alone, named (round 11).
+    in property <bool> tm: true;
     in property <[GpuRowItem]> rows;
     in property <bool> dense;
     in property <int> range;
@@ -3883,7 +4368,8 @@ component GraphicsCard inherits Rectangle {
     in property <length> extra-h: 0px;
     // The card's own height, without `extra-h`.
     out property <length> full-h: body.preferred-height;
-    property <length> plot-w: root.dense ? 342px : 290px;
+    property <length> plot-w: root.dense ? root.width - 20px : 290px;
+    property <length> view-w: root.dense ? 342px : 290px;
     property <length> plot-h: root.dense ? 34px : 40px;
     // The chart's own height: the plot, and the time labels in the full card.
     property <length> chart-h: root.dense ? root.plot-h : root.plot-h + 16px;
@@ -3906,10 +4392,12 @@ component GraphicsCard inherits Rectangle {
             head := CardHead {
                 dense: root.dense;
                 range: root.range;
+                link: root.tm ? "" : "Graphics settings";
+                link-hint: "Windows' per-app graphics settings";
                 icon1: @image-url("graphics-settings.svg");
-                name1: "Graphics settings";
+                name1: root.tm ? "Graphics settings" : "";
                 icon2: @image-url("task-manager.svg");
-                name2: "Open Task Manager";
+                name2: root.tm ? "Open Task Manager" : "";
                 hint2: "Windows' own shortcut is Ctrl+Shift+Esc";
                 key1: "graphics-settings";
                 key2: "graphics-task-manager";
@@ -3941,6 +4429,7 @@ component GraphicsCard inherits Rectangle {
                     y: 0;
                     strip: root.dense;
                     plot-w: root.plot-w;
+                    view-w: root.view-w;
                     plot-h: chart-box.height - (root.chart-h - root.plot-h);
                     view-h: root.plot-h;
                     line: root.d.line;
@@ -3961,7 +4450,7 @@ component GraphicsCard inherits Rectangle {
                     height: chart.plot-h;
                     viewbox-x: 0;
                     viewbox-y: 0;
-                    viewbox-width: root.plot-w / 1px;
+                    viewbox-width: root.view-w / 1px;
                     viewbox-height: root.plot-h / 1px;
                     commands: l;
                     stroke: Math.mod(i, 2) == 0 ? Theme.c-gpu2 : Theme.c-gpu;
@@ -4074,7 +4563,7 @@ component GraphicsCard inherits Rectangle {
                             accent: Theme.c-gpu;
                             key: "star-" + r.name;
                             clicked => {
-                                root.star-clicked(i);
+                                root.star-clicked(r.at);
                             }
                         }
                     }
@@ -4141,7 +4630,7 @@ component GraphicsCard inherits Rectangle {
                             accent: Theme.c-gpu;
                             key: "star-" + r.name;
                             clicked => {
-                                root.star-clicked(i);
+                                root.star-clicked(r.at);
                             }
                         }
 
@@ -4167,14 +4656,14 @@ component GraphicsCard inherits Rectangle {
                             }
                         }
 
+                        // Round 11: the name in the muted 12.5 px of the row.
                         nm := Text {
                             x: 0;
                             width: min(self.preferred-width, max(0px, parent.width - busy-r.width - 8px - (r.built-in ? bi.preferred-width + 5px : 0px)));
                             text: r.name;
                             font-family: "Inter";
-                            font-size: 13px;
-                            font-weight: 600;
-                            color: Theme.ink;
+                            font-size: 12.5px;
+                            color: Theme.mute;
                             vertical-alignment: center;
                             overflow: elide;
                         }
@@ -4217,6 +4706,8 @@ component GraphicsCard inherits Rectangle {
                             x: parent.width - self.preferred-width;
                             width: self.preferred-width;
                             spacing: 4px;
+                            // The hotspot, which round 11's line does not
+                            // have, is the temperature's tip.
                             if r.temp != "": Text {
                                 text: r.temp;
                                 font-family: "Inter";
@@ -4224,19 +4715,20 @@ component GraphicsCard inherits Rectangle {
                                 font-weight: 600;
                                 color: Theme.ink;
                                 vertical-alignment: center;
+                                accessible-description: r.hotspot;
+                                temp-ta := TouchArea { }
+
+                                Tip {
+                                    key: "hotspot-" + r.name;
+                                    text: r.hotspot;
+                                    hover: temp-ta.has-hover;
+                                    pressed: temp-ta.pressed;
+                                }
                             }
 
                             // Round 8 and 11: the driver gives no temperature.
                             if r.temp == "" && r.no-temp: Text {
                                 text: "Temp not available";
-                                font-family: "Inter";
-                                font-size: 12.5px;
-                                color: Theme.mute;
-                                vertical-alignment: center;
-                            }
-
-                            if r.hotspot != "": Text {
-                                text: (r.temp != "" ? "\u{b7} " : "") + r.hotspot;
                                 font-family: "Inter";
                                 font-size: 12.5px;
                                 color: Theme.mute;
@@ -4315,7 +4807,8 @@ component DrivesCard inherits Rectangle {
     property <length> name-x: root.id-x + 25px;
     property <length> bar-w: root.d.stars ? 44px : 56px;
     property <length> free-w: 68px;
-    property <length> plot-w: root.dense ? 342px : 290px;
+    property <length> plot-w: root.dense ? root.width - 20px : 290px;
+    property <length> view-w: root.dense ? 342px : 290px;
     property <length> plot-h: 34px;
     // The chart's own height: the plot, and the time labels in the full card.
     property <length> chart-h: root.dense ? root.plot-h : root.plot-h + 16px;
@@ -4373,6 +4866,7 @@ component DrivesCard inherits Rectangle {
                     y: 0;
                     strip: root.dense;
                     plot-w: root.plot-w;
+                    view-w: root.view-w;
                     plot-h: chart-box.height - (root.chart-h - root.plot-h);
                     view-h: root.plot-h;
                     line: root.d.line;
@@ -4393,7 +4887,7 @@ component DrivesCard inherits Rectangle {
                     height: chart.plot-h;
                     viewbox-x: 0;
                     viewbox-y: 0;
-                    viewbox-width: root.plot-w / 1px;
+                    viewbox-width: root.view-w / 1px;
                     viewbox-height: root.plot-h / 1px;
                     commands: root.d.write-line;
                     stroke: Theme.mute;
@@ -4893,7 +5387,8 @@ component NetworkCard inherits Rectangle {
     out property <length> full-h: body.preferred-height;
     out property <length> more-top: root.full-h;
     out property <length> prev-top: root.full-h;
-    property <length> plot-w: root.dense ? 342px : 280px;
+    property <length> plot-w: root.dense ? root.width - 20px : 280px;
+    property <length> view-w: root.dense ? 342px : 280px;
     property <length> plot-h: root.dense ? 34px : 54px;
     // The chart's own height: the plot, and the time labels in the full card.
     property <length> chart-h: root.dense ? root.plot-h : root.plot-h + 16px;
@@ -4944,6 +5439,7 @@ component NetworkCard inherits Rectangle {
                     width: parent.width;
                     strip: root.dense;
                     plot-w: root.plot-w;
+                    view-w: root.view-w;
                     plot-h: chart-box.height - (root.chart-h - root.plot-h);
                     view-h: root.plot-h;
                     line: root.d.line;
@@ -4966,7 +5462,7 @@ component NetworkCard inherits Rectangle {
                     height: chart.plot-h - 0.5px;
                     viewbox-x: 0;
                     viewbox-y: 0;
-                    viewbox-width: root.plot-w / 1px;
+                    viewbox-width: root.view-w / 1px;
                     viewbox-height: root.plot-h / 1px;
                     commands: root.d.up-line;
                     stroke: Theme.mute;
@@ -5042,6 +5538,9 @@ export component PanelWindow inherits Window {
     // The open card's time range (0 3 min, 1 hour, 2 24 hours) and its More.
     in property <int> card-range: 1;
     in property <bool> card-more: false;
+    // More open from the start ("Long cards" on Everything): the card opens
+    // at its top, with no reveal of what More adds.
+    in property <bool> more-from-start: false;
     in property <MemCardData> mem-card;
     in property <[AppItem]> mem-apps;
     in property <CpuCardData> cpu-card;
@@ -5130,16 +5629,23 @@ export component PanelWindow inherits Window {
     in property <bool> sort-cpu: false;
     // The Settings screen.
     in-out property <bool> settings-open: false;
-    // Set by the app to keep Settings scrolled to its end (`PULSE_OPEN=settings-end`).
+    // Set by the app to keep Settings scrolled to its end (`PULSE_OPEN=settings-end`)
+    // or its middle (`settings-mid`, 0.5).
     in property <bool> scroll-end: false;
-    // The shortcut switch, the field and the line under it. `field-state`: 0 works,
-    // 1 switched off (dimmed), 2 waiting for keys, 3 did not register.
-    in property <bool> shortcut-on: true;
-    in property <string> key-text: "";
-    in property <int> field-state: 0;
-    in property <string> key-hint: "";
+    in property <float> scroll-hold: -1;
+    // The "Open or close Pulse" row: the saved keys as caps, waiting for new
+    // keys (and the modifiers held so far), the keys differ from Alt, Shift,
+    // P (Reset shows) or are switched off (an older Pulse's switch), the note
+    // under the name and whether it is a warning, and all of it in words.
+    in property <[string]> set-keys;
+    in property <bool> keys-waiting: false;
+    in property <[string]> keys-held;
+    in property <bool> keys-changed: false;
+    in property <bool> keys-off: false;
+    in property <string> keys-row-said: "";
     in property <string> hotkey-note: "";
     in property <bool> hotkey-warn: false;
+    callback keys-reset;
     in property <bool> keep-open: false;
     in property <bool> autostart: false;
     // The Run value starts another copy of Pulse.
@@ -5152,14 +5658,39 @@ export component PanelWindow inherits Window {
     in property <int> low-mem-level: 2;
     callback low-mem-toggled(bool);
     callback low-mem-level-picked(int);
-    // "Detail cards": off, the tiles open no card (they are not buttons).
-    in property <bool> detail-cards: true;
-    callback detail-cards-toggled(bool);
-    // "History opens on": 0 3 minutes, 1 an hour, 2 a day.
+    // Round 11's rows of words, each the place of its choice: "Detail cards"
+    // (0 Full, 1 Compact), "Long cards" (0 Essentials, 1 Everything),
+    // "Compact panel taps" (0 Open there, 1 Expand), "Task Manager link" (0
+    // Header, 1 Cards, 2 Hidden) and "History opens on" (0 3 minutes, 1 an
+    // hour, 2 a day).
+    in property <int> card-detail: 0;
+    callback card-detail-picked(int);
+    in property <int> long-cards: 0;
+    callback long-cards-picked(int);
+    in property <int> compact-taps: 0;
+    callback compact-taps-picked(int);
+    in property <int> task-manager: 1;
+    callback task-manager-picked(int);
     in property <int> history-range: 1;
     callback history-range-picked(int);
+    // "Graphics cards": every card the PC has (listed with more than one), a
+    // star was clicked, a Show switch was flipped (the card's place).
+    in property <[SetCard]> set-cards;
+    callback set-card-starred(int);
+    callback set-card-shown(int, bool);
+    // "Graphics temperature".
+    in property <bool> gpu-temp: true;
+    callback gpu-temp-toggled(bool);
+    // The GitHub link at the bottom of Settings, and the header's Task
+    // Manager icon (with "Task Manager link" on Header).
+    callback github-clicked;
+    callback task-manager-clicked;
+    // Detail cards on Compact: the expanded panel's cards are the short ones.
+    property <bool> dense-cards: root.compact || root.card-detail == 1;
+    property <bool> tm-header: root.task-manager == 0;
+    property <bool> tm-cards: root.task-manager == 1;
     // Whether the tiles (and the compact footer figures) open their cards.
-    property <bool> cards-tappable: root.detail-cards && !root.settings-open;
+    property <bool> cards-tappable: !root.settings-open;
     in property <string> version: "";
     // The updater (src/app/update_ui.rs): 0 nothing to show, 1 a newer
     // version, 2 downloading or installing, 3 failed.
@@ -5169,15 +5700,12 @@ export component PanelWindow inherits Window {
     in property <string> update-button;
     in property <string> update-short;
     callback update-clicked;
-    // The compact Settings line's link: Install, or Try again.
-    property <bool> update-link: root.update-state == 1 || root.update-state == 3;
     callback close-clicked;
     callback sort-picked(int);
     callback keep-toggled(bool);
     callback autostart-toggled(bool);
     callback refresh-picked(int);
     callback field-clicked;
-    callback shortcut-toggled(bool);
     callback settings-shown;
     // Appearance: 0 System, 1 Light, 2 Dark.
     callback appearance-picked(int);
@@ -5187,15 +5715,6 @@ export component PanelWindow inherits Window {
     callback view-toggled;
     // A row with sub items (its group id): open or close its list.
     callback group-toggled(string);
-
-    // The standard widgets (the About Slint badge) follow the panel's theme.
-    property <bool> is-dark: Theme.dark;
-    changed is-dark => {
-        Palette.color-scheme = root.is-dark ? ColorScheme.dark : ColorScheme.light;
-    }
-    init => {
-        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
-    }
 
     title: "Pulse";
     width: 380px;
@@ -5228,7 +5747,9 @@ export component PanelWindow inherits Window {
     property <bool> alert-fading: false;
     property <length> alert-x: root.compact ? 87px : 95px;
     property <length> alert-y: root.compact ? 9px : 11px;
-    property <length> alert-max: root.width - (root.compact ? 100px : 108px) - root.alert-x;
+    // Round 11: the line ends before the buttons, which start one button
+    // earlier with Task Manager in the header.
+    property <length> alert-max: root.width - (root.tm-header ? (root.compact ? 127px : 140px) : (root.compact ? 100px : 108px)) - root.alert-x;
     property <length> alert-list-y: root.compact ? 37px : 43px;
     alert-turn := Timer {
         interval: 5s;
@@ -5315,7 +5836,7 @@ export component PanelWindow inherits Window {
     // the card up to its More row; left there, the shrunken card showed only
     // that row under the tiles, with the list right after it.
     changed card-more => {
-        if (root.card-more && root.card != 0) {
+        if (root.card-more && root.card != 0 && !root.more-from-start) {
             reveal-timer.running = true;
         } else if (!root.card-more) {
             reveal-timer.running = false;
@@ -5522,6 +6043,22 @@ export component PanelWindow inherits Window {
         }
     }
 
+    // "Task Manager link" on Header (round 11): its icon, which names itself
+    // in a tip, before the view button.
+    if root.tm-header: IconBtn {
+        x: root.close-x - 6px - 3 * root.ib;
+        y: 9px;
+        size: root.ib;
+        source: @image-url("task-manager.svg");
+        label: "Open Task Manager";
+        tip: "Open Task Manager";
+        tip-key: "header-task-manager";
+        on: !root.settings-open;
+        clicked => {
+            root.task-manager-clicked();
+        }
+    }
+
     IconBtn {
         x: root.close-x - 4px - 2 * root.ib;
         y: 9px;
@@ -5717,7 +6254,8 @@ export component PanelWindow inherits Window {
                 y: 0;
                 width: parent.width;
                 visible: root.shown-card == 1;
-                dense: root.compact;
+                dense: root.dense-cards;
+                tm: root.tm-cards;
                 d: root.mem-card;
                 apps: root.mem-apps;
                 range: root.card-range;
@@ -5740,7 +6278,8 @@ export component PanelWindow inherits Window {
                 y: 0;
                 width: parent.width;
                 visible: root.shown-card == 2;
-                dense: root.compact;
+                dense: root.dense-cards;
+                tm: root.tm-cards;
                 d: root.cpu-card;
                 cores: root.cpu-cores;
                 apps: root.cpu-apps;
@@ -6051,7 +6590,8 @@ export component PanelWindow inherits Window {
                 y: 0;
                 width: parent.width;
                 visible: root.shown-card == 3;
-                dense: root.compact;
+                dense: root.dense-cards;
+                tm: root.tm-cards;
                 extra-h: root.low-extra;
                 d: root.gpu-card;
                 lines: root.gpu-lines;
@@ -6079,7 +6619,7 @@ export component PanelWindow inherits Window {
                 y: 0;
                 width: parent.width;
                 visible: root.shown-card == 4;
-                dense: root.compact;
+                dense: root.dense-cards;
                 extra-h: root.low-extra;
                 d: root.drives-card;
                 drives: root.drives-rows;
@@ -6108,7 +6648,7 @@ export component PanelWindow inherits Window {
                 y: 0;
                 width: parent.width;
                 visible: root.shown-card == 5;
-                dense: root.compact;
+                dense: root.dense-cards;
                 extra-h: root.low-extra;
                 d: root.net-card;
                 adapters: root.net-adapters;
@@ -6220,8 +6760,13 @@ export component PanelWindow inherits Window {
         }
     }
 
-    // The Settings screen, a layer over the whole panel.
-    if root.settings-open && !root.compact: Rectangle {
+    // The Settings screen (round 11), a layer over the whole panel, the same
+    // rows in both panels: the expanded one with a note under each name and
+    // Done at the bottom, the compact one a line per row. Round 11's rows
+    // first, in its order; then Pulse's own rows that round 11 does not
+    // have (the low memory alert, the bottom tiles, an update); at the very
+    // bottom the version, GitHub and Slint's badge.
+    if root.settings-open: Rectangle {
         width: root.width;
         height: root.height;
         background: Theme.bg;
@@ -6232,12 +6777,12 @@ export component PanelWindow inherits Window {
         TouchArea { }
 
         Text {
-            x: 17px;
-            y: 19px;
-            height: 22px;
+            x: root.compact ? 13px : 17px;
+            y: root.compact ? 12px : 19px;
+            height: root.compact ? 20px : 22px;
             text: "Settings";
             font-family: "Space Grotesk";
-            font-size: 19px;
+            font-size: root.compact ? 15px : 19px;
             font-weight: 700;
             color: Theme.ink;
             vertical-alignment: center;
@@ -6268,158 +6813,49 @@ export component PanelWindow inherits Window {
             }
         }
 
-        sc := Scroll {
+        set-sc := Scroll {
             stick-end: root.scroll-end;
+            hold-at: root.scroll-hold;
             // A row cut by an edge fades out, never reads as a half row.
             fade-edges: true;
-            x: 17px;
-            y: 54px;
-            width: root.width - 34px;
-            height: root.height - 54px - 62px;
-            content-h: rows.preferred-height;
-            rows := VerticalLayout {
+            x: 0;
+            y: root.compact ? 43px : 54px;
+            width: root.width;
+            height: root.height - self.y - (root.compact ? 0px : 62px);
+            thumb-inset: 7px;
+            content-h: set-rows.preferred-height + (root.compact ? 4px : 0px);
+            set-rows := VerticalLayout {
+                x: root.compact ? 13px : 17px;
                 y: 0px;
-                width: sc.width - 10px;
+                width: root.width - (root.compact ? 22px : 34px);
                 alignment: start;
                 // Shown only after a save failed twice.
                 if root.save-failed: Rectangle {
-                    height: save-note.preferred-height + 22px;
+                    height: save-note.preferred-height + (root.compact ? 12px : 22px);
                     save-note := Text {
                         x: 0;
-                        y: 12px;
+                        y: root.compact ? 6px : 12px;
                         width: parent.width;
                         text: "Couldn't save settings. Changes will be lost when Pulse closes.";
                         wrap: word-wrap;
                         font-family: "Inter";
-                        font-size: 13px;
+                        font-size: root.compact ? 12px : 13px;
                         font-weight: 600;
                         color: Theme.warn;
                     }
-
-                    Rectangle {
-                        y: parent.height - 1px;
-                        height: 1px;
-                        background: Theme.line;
-                    }
-                }
-                // Shortcut: name and switch on one line, the field under it
-                // (click it to record), then one line of help.
-                Rectangle {
-                    height: 8px + 24px + 6px + 34px + 6px + shortcut-note.preferred-height + 9px;
-                    Image {
-                        x: 0;
-                        y: 12px;
-                        width: 16px;
-                        height: 16px;
-                        source: @image-url("keyboard.svg");
-                        colorize: Theme.ink;
-                    }
-
-                    Text {
-                        x: 24px;
-                        y: 8px;
-                        width: parent.width - 52px - 24px;
-                        height: 24px;
-                        horizontal-alignment: left;
-                        text: "Open and close shortcut";
-                        font-family: "Inter";
-                        font-size: 14px;
-                        font-weight: 600;
-                        color: Theme.ink;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-
-                    Rectangle {
-                        x: parent.width - 40px;
-                        y: 8px;
-                        width: 40px;
-                        height: 24px;
-                        PSwitch {
-                            checked: root.shortcut-on;
-                            toggled(v) => {
-                                root.shortcut-toggled(v);
-                            }
-                        }
-                    }
-
-                    field := Rectangle {
-                        x: 0;
-                        y: 38px;
-                        width: parent.width;
-                        height: 34px;
-                        border-radius: 8px;
-                        border-width: root.field-state == 2 ? 2px : 1px;
-                        background: root.field-state == 2 ? Theme.c-cpu.with-alpha(0.14) : (root.field-state == 3 ? Theme.warn.with-alpha(0.08) : (field-ta.has-hover ? Theme.line : Theme.soft));
-                        border-color: root.field-state == 2 ? Theme.c-cpu : (root.field-state == 3 ? Theme.warn : (field-ta.has-hover ? Theme.mute : Theme.line));
-                        Text {
-                            x: 12px;
-                            width: parent.width - 24px - hint-t.preferred-width - 8px;
-                            text: root.key-text;
-                            font-family: "Inter";
-                            font-size: 14px;
-                            font-weight: 600;
-                            color: root.field-state == 3 ? Theme.warn : (root.field-state == 1 ? Theme.mute : Theme.ink);
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-
-                        hint-t := Text {
-                            x: parent.width - self.preferred-width - 12px;
-                            text: root.key-hint;
-                            font-family: "Inter";
-                            font-size: 12px;
-                            color: Theme.mute;
-                            vertical-alignment: center;
-                        }
-
-                        field-fs := FocusScope {
-                            focus-on-click: false;
-                            key-pressed(e) => {
-                                if (e.text == " " || e.text == "\n") {
-                                    root.field-clicked();
-                                    return accept;
-                                }
-                                return reject;
-                            }
-                        }
-
-                        field-ta := TouchArea {
-                            clicked => {
-                                root.field-clicked();
-                            }
-                        }
-
-                        Ring {
-                            active: field-fs.has-focus;
-                        }
-                    }
-
-                    shortcut-note := Text {
-                        x: 0;
-                        y: 78px;
-                        width: parent.width;
-                        text: root.hotkey-note;
-                        wrap: word-wrap;
-                        font-family: "Inter";
-                        font-size: 12.5px;
-                        color: root.hotkey-warn ? Theme.warn : Theme.mute;
-                    }
-
-                    Rectangle {
-                        y: parent.height - 1px;
-                        height: 1px;
-                        background: Theme.line;
-                    }
                 }
 
-                SRow {
+                SetRow {
+                    compact: root.compact;
                     name: "Appearance";
                     note: "Light or dark.";
                     icon: @image-url("sun.svg");
-                    ctl-w: 204px;
-                    Seg {
-                        icons: [@image-url("monitor.svg"), @image-url("sun.svg"), @image-url("moon.svg")];
+                    ctl-w: ap-seg.width;
+                    ctl-h: ap-seg.height;
+                    ap-seg := Seg {
+                        r11: true;
+                        dense: root.compact;
+                        label: "Appearance";
                         labels: ["System", "Light", "Dark"];
                         current: root.appearance;
                         picked(i) => {
@@ -6428,11 +6864,13 @@ export component PanelWindow inherits Window {
                     }
                 }
 
-                SRow {
+                SetRow {
+                    compact: root.compact;
                     name: "Keep open when I click away";
-                    icon: @image-url("pin.svg");
                     note: "Stays open until you press Esc or the x.";
+                    icon: @image-url("pin.svg");
                     PSwitch {
+                        label: "Keep open when I click away";
                         checked: root.keep-open;
                         toggled(v) => {
                             root.keep-toggled(v);
@@ -6440,11 +6878,13 @@ export component PanelWindow inherits Window {
                     }
                 }
 
-                SRow {
+                SetRow {
+                    compact: root.compact;
                     name: "Start with Windows";
-                    icon: @image-url("power.svg");
                     note: root.autostart-other ? "Another copy of Pulse starts with Windows." : "Opens in the tray when you sign in.";
+                    icon: @image-url("power.svg");
                     PSwitch {
+                        label: "Start with Windows";
                         checked: root.autostart;
                         toggled(v) => {
                             root.autostart-toggled(v);
@@ -6452,12 +6892,35 @@ export component PanelWindow inherits Window {
                     }
                 }
 
-                SRow {
+                KeysRow {
+                    compact: root.compact;
+                    keys: root.set-keys;
+                    waiting: root.keys-waiting;
+                    held: root.keys-held;
+                    changed: root.keys-changed;
+                    off: root.keys-off;
+                    note: root.hotkey-note;
+                    warn: root.hotkey-warn;
+                    said: root.keys-row-said;
+                    clicked => {
+                        root.field-clicked();
+                    }
+                    reset => {
+                        root.keys-reset();
+                    }
+                }
+
+                SetRow {
+                    compact: root.compact;
                     name: "Refresh while hidden";
-                    icon: @image-url("refresh.svg");
                     note: "Always 2 s while open.";
-                    ctl-w: 136px;
-                    Seg {
+                    icon: @image-url("refresh.svg");
+                    ctl-w: rf-seg.width;
+                    ctl-h: rf-seg.height;
+                    rf-seg := Seg {
+                        r11: true;
+                        dense: root.compact;
+                        label: "Refresh while hidden";
                         labels: ["2 s", "5 s", "10 s"];
                         current: root.refresh;
                         picked(i) => {
@@ -6466,139 +6929,197 @@ export component PanelWindow inherits Window {
                     }
                 }
 
-                SRow {
+                SetRow {
+                    compact: root.compact;
                     name: "Detail cards";
+                    note: "How much an open tile shows.";
                     icon: @image-url("panel-top.svg");
-                    note: root.detail-cards ? "Tapping a tile opens its chart and figures." : "Tiles open nothing when tapped.";
-                    PSwitch {
-                        checked: root.detail-cards;
-                        toggled(v) => {
-                            root.detail-cards-toggled(v);
+                    ctl-w: cd-seg.width;
+                    ctl-h: cd-seg.height;
+                    cd-seg := Seg {
+                        r11: true;
+                        dense: root.compact;
+                        label: "Detail cards";
+                        labels: ["Full", "Compact"];
+                        current: root.card-detail;
+                        picked(i) => {
+                            root.card-detail-picked(i);
                         }
                     }
                 }
 
-                // History opens on: the name on one line, the ranges and a
-                // note on a second (as the low memory alert's levels).
-                Rectangle {
-                    height: 36px + 34px + 8px;
-                    Image {
-                        x: 0;
-                        y: 12px;
-                        width: 16px;
-                        height: 16px;
-                        source: @image-url("clock.svg");
-                        colorize: Theme.ink;
+                SetRow {
+                    compact: root.compact;
+                    name: "Long cards";
+                    note: "More holds the rest.";
+                    icon: @image-url("list.svg");
+                    ctl-w: lc-seg.width;
+                    ctl-h: lc-seg.height;
+                    lc-seg := Seg {
+                        r11: true;
+                        dense: root.compact;
+                        label: "Long cards";
+                        labels: ["Essentials", "Everything"];
+                        current: root.long-cards;
+                        picked(i) => {
+                            root.long-cards-picked(i);
+                        }
                     }
+                }
 
-                    Text {
-                        x: 24px;
-                        y: 8px;
-                        width: parent.width - 24px;
-                        height: 24px;
-                        horizontal-alignment: left;
-                        text: "History opens on";
-                        font-family: "Inter";
-                        font-size: 14px;
-                        font-weight: 600;
-                        color: Theme.ink;
-                        vertical-alignment: center;
-                        overflow: elide;
+                SetRow {
+                    compact: root.compact;
+                    name: "Compact panel taps";
+                    note: "Open there, or switch panels.";
+                    icon: @image-url("panel-taps.svg");
+                    ctl-w: ct-seg.width;
+                    ctl-h: ct-seg.height;
+                    ct-seg := Seg {
+                        r11: true;
+                        dense: root.compact;
+                        label: "Compact panel taps";
+                        labels: ["Open there", "Expand"];
+                        current: root.compact-taps;
+                        picked(i) => {
+                            root.compact-taps-picked(i);
+                        }
                     }
+                }
 
-                    hist-seg := Seg {
-                        x: 24px;
-                        y: 36px;
+                SetRow {
+                    compact: root.compact;
+                    name: "Task Manager link";
+                    note: "In each open card, or the header.";
+                    icon: @image-url("task-manager.svg");
+                    ctl-w: tm-seg.width;
+                    ctl-h: tm-seg.height;
+                    tm-seg := Seg {
+                        r11: true;
+                        dense: root.compact;
+                        label: "Task Manager link";
+                        labels: ["Header", "Cards", "Hidden"];
+                        current: root.task-manager;
+                        picked(i) => {
+                            root.task-manager-picked(i);
+                        }
+                    }
+                }
+
+                SetRow {
+                    compact: root.compact;
+                    name: "History opens on";
+                    note: "Each graph starts here.";
+                    icon: @image-url("clock.svg");
+                    ctl-w: hr-seg.width;
+                    ctl-h: hr-seg.height;
+                    hr-seg := Seg {
+                        r11: true;
+                        dense: root.compact;
+                        label: "History opens on";
                         labels: ["3 min", "1 hour", "24 hours"];
                         current: root.history-range;
                         picked(i) => {
                             root.history-range-picked(i);
                         }
                     }
+                }
 
+                // Only with more than one card, as round 11.
+                if root.set-cards.length > 1: gc-row := SetRow {
+                    property <length> line-h: root.compact ? 24px : 30px;
+                    compact: root.compact;
+                    stacked: true;
+                    name: "Graphics cards";
+                    note: "Show hides a card everywhere. Starred cards are on the tile, taking turns.";
+                    icon: @image-url("chip.svg");
+                    ctl-w: 0px;
+                    // "Show" over the switches, then a line per card, 2 px
+                    // apart (round 11's `.cks`, 3 px left of the name).
+                    extra-h: (root.compact ? 0px : 2px) + 14px + root.set-cards.length * (self.line-h + 2px);
                     Text {
-                        x: 24px + hist-seg.width + 12px;
-                        y: 36px;
-                        width: parent.width - self.x;
-                        height: 34px;
-                        text: "Each card's chart starts here.";
-                        wrap: word-wrap;
+                        x: gc-row.part-w - self.width;
+                        y: root.compact ? 0px : 2px;
+                        width: 34px;
+                        height: 14px;
+                        text: "Show";
                         font-family: "Inter";
-                        font-size: 12.5px;
+                        font-size: 11.5px;
                         color: Theme.mute;
+                        horizontal-alignment: center;
                         vertical-alignment: center;
                     }
 
-                    Rectangle {
-                        y: parent.height - 1px;
-                        height: 1px;
-                        background: Theme.line;
+                    for c[i] in root.set-cards: SetCardLine {
+                        x: -3px;
+                        y: (root.compact ? 0px : 2px) + 14px + i * (gc-row.line-h + 2px);
+                        width: gc-row.part-w + 3px;
+                        compact: root.compact;
+                        card: c;
+                        starred => {
+                            root.set-card-starred(i);
+                        }
+                        shown(v) => {
+                            root.set-card-shown(i, v);
+                        }
                     }
                 }
 
-                // Low memory alert: name and switch on one line, then the level and a note.
-                Rectangle {
-                    height: 36px + 34px + 8px;
-                    Image {
-                        x: 0;
-                        y: 12px;
-                        width: 16px;
-                        height: 16px;
-                        source: @image-url("bell.svg");
-                        colorize: Theme.ink;
-                    }
-
-                    Text {
-                        x: 24px;
-                        y: 8px;
-                        width: parent.width - 52px - 24px;
-                        height: 24px;
-                        horizontal-alignment: left;
-                        text: "Low memory alert";
-                        font-family: "Inter";
-                        font-size: 14px;
-                        font-weight: 600;
-                        color: Theme.ink;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-
-                    Rectangle {
-                        x: parent.width - 40px;
-                        y: 8px;
-                        width: 40px;
-                        height: 24px;
-                        PSwitch {
-                            checked: root.low-mem;
-                            toggled(v) => {
-                                root.low-mem-toggled(v);
-                            }
+                SetRow {
+                    compact: root.compact;
+                    name: "Graphics temperature";
+                    note: "On the Graphics tile and in its card.";
+                    icon: @image-url("thermometer.svg");
+                    PSwitch {
+                        label: "Graphics temperature";
+                        checked: root.gpu-temp;
+                        toggled(v) => {
+                            root.gpu-temp-toggled(v);
                         }
                     }
+                }
 
-                    lm-note := Text {
-                        x: 24px + lm-seg-x.width + 12px;
-                        y: 36px;
-                        width: parent.width - self.x;
-                        height: 34px;
-                        text: "When memory stays this full.";
-                        wrap: word-wrap;
-                        font-family: "Inter";
-                        font-size: 12.5px;
-                        color: Theme.mute;
-                        vertical-alignment: center;
+                // Always listed; dimmed on a PC without a battery.
+                SetRow {
+                    compact: root.compact;
+                    name: root.has-battery || !root.compact ? "Show battery" : "Show battery \u{b7} none found";
+                    note: root.has-battery ? "A row at the bottom of the panel." : "No battery found on this PC.";
+                    icon: @image-url("battery.svg");
+                    dim: !root.has-battery;
+                    PSwitch {
+                        label: "Show battery";
+                        checked: root.has-battery && root.tile-bat;
+                        on: root.has-battery;
+                        toggled(v) => {
+                            root.tile-toggled(3, v);
+                        }
                     }
+                }
 
-                    lm-seg-x := Rectangle {
-                        x: 24px;
-                        y: 36px;
-                        width: lm-levels.width;
-                        height: 34px;
+                // Pulse's own rows, which round 11 does not have.
+                // The low memory alert: a switch, and its level under the name.
+                lm-row := SetRow {
+                    compact: root.compact;
+                    stacked: !root.compact;
+                    name: "Low memory alert";
+                    note: "A notice when memory stays this full.";
+                    icon: @image-url("bell.svg");
+                    ctl-w: root.compact ? lm-seg.width + 8px + 40px : 40px;
+                    ctl-h: lm-seg.height;
+                    extra-h: root.compact ? 0px : lm-seg.height;
+                    // The level: under the name (expanded), before the switch (compact).
+                    Rectangle {
+                        x: 0;
+                        y: 0;
+                        width: lm-seg.width;
+                        height: lm-seg.height;
                         opacity: root.low-mem ? 1.0 : 0.45;
-                        lm-levels := Seg {
-                            x: 0;
+                        lm-seg := Seg {
+                            r11: true;
+                            dense: root.compact;
                             on: root.low-mem;
-                            labels: ["80%", "85%", "90%", "95%"];
+                            label: "Low memory alert level";
+                            // The compact row has room for the numbers only.
+                            labels: root.compact ? ["80", "85", "90", "95"] : ["80%", "85%", "90%", "95%"];
                             current: root.low-mem-level;
                             picked(i) => {
                                 root.low-mem-level-picked(i);
@@ -6606,46 +7127,30 @@ export component PanelWindow inherits Window {
                         }
                     }
 
-                    Rectangle {
-                        y: parent.height - 1px;
-                        height: 1px;
-                        background: Theme.line;
+                    // The switch: on the name's line at the right (expanded).
+                    PSwitch {
+                        x: root.compact ? lm-seg.width + 8px : lm-row.part-w - self.width;
+                        y: root.compact ? (lm-seg.height - self.height) / 2 : 8px - lm-row.extra-y + (lm-row.extra-y - 8px - 6px - self.height) / 2;
+                        label: "Low memory alert";
+                        checked: root.low-mem;
+                        toggled(v) => {
+                            root.low-mem-toggled(v);
+                        }
                     }
                 }
 
-                // The bottom tiles: which ones show, and (with more than one
-                // drive or card) which one the tile shows.
-                // Name on one line, the labeled pills on a second line (like
-                // the levels of the low memory alert).
-                Rectangle {
-                    height: 8px + 24px + 6px + 32px + 10px;
-                    Image {
-                        x: 0;
-                        y: 12px;
-                        width: 16px;
-                        height: 16px;
-                        source: @image-url("eye.svg");
-                        colorize: Theme.ink;
-                    }
-
-                    Text {
-                        x: 24px;
-                        y: 8px;
-                        width: parent.width - 24px;
-                        height: 24px;
-                        text: "Show";
-                        font-family: "Inter";
-                        font-size: 14px;
-                        font-weight: 600;
-                        color: Theme.ink;
-                        vertical-alignment: center;
-                    }
-
-                    HorizontalLayout {
-                        x: 0;
-                        y: 38px;
-                        width: parent.width;
-                        height: 32px;
+                // The bottom tiles: which ones show. Expanded: labeled pills
+                // under the name; compact: three small icon toggles.
+                show-row := SetRow {
+                    compact: root.compact;
+                    stacked: !root.compact;
+                    name: "Show";
+                    note: "Tiles at the bottom of the panel.";
+                    icon: @image-url("eye.svg");
+                    ctl-w: root.compact ? 3 * 30px + 2 * 4px : 0px;
+                    ctl-h: root.compact ? 30px : 0px;
+                    extra-h: root.compact ? 0px : 32px;
+                    if !root.compact: HorizontalLayout {
                         spacing: 4px;
                         alignment: start;
                         Pill {
@@ -6677,387 +7182,9 @@ export component PanelWindow inherits Window {
                                 root.tile-toggled(2, v);
                             }
                         }
-
-                        if root.has-battery: Pill {
-                            source: @image-url("battery-full.svg");
-                            text: "Battery";
-                            label: "Battery tile";
-                            on: root.tile-bat;
-                            toggled(v) => {
-                                root.tile-toggled(3, v);
-                            }
-                        }
                     }
 
-                    Rectangle {
-                        y: parent.height - 1px;
-                        height: 1px;
-                        background: Theme.line;
-                    }
-                }
-
-                // A newer version: install it, how it goes, or why it failed.
-                if root.update-state > 0: SRow {
-                    name: root.update-title;
-                    note: root.update-note;
-                    warn: root.update-state == 3;
-                    icon: @image-url("download.svg");
-                    ctl-w: 96px;
-                    if root.update-state != 2: PButton {
-                        text: root.update-button;
-                        primary: root.update-state == 1;
-                        clicked => {
-                            root.update-clicked();
-                        }
-                    }
-                }
-
-                // About: the version, and Slint's own attribution widget (its
-                // Royalty-free license asks for it on an About screen), scaled down.
-                Rectangle {
-                    height: 62px;
-                    Image {
-                        x: 0;
-                        y: 23px;
-                        width: 16px;
-                        height: 16px;
-                        source: @image-url("info.svg");
-                        colorize: Theme.ink;
-                    }
-
-                    Text {
-                        x: 24px;
-                        y: 0;
-                        width: parent.width - 112px - 24px;
-                        height: parent.height;
-                        horizontal-alignment: left;
-                        text: "Pulse " + root.version + "\nLicenses are in the install folder.";
-                        font-family: "Inter";
-                        font-size: 12px;
-                        color: Theme.mute;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-
-                    Rectangle {
-                        // The widget centers its logo in 128 px; push that box
-                        // right so the logo ends near the switches' edge.
-                        x: parent.width - 92px;
-                        y: 4px;
-                        width: 128px;
-                        height: 54px;
-                        clip: true;
-                        AboutSlint {
-                            x: 0;
-                            y: 0;
-                            width: 256px;
-                            height: 108px;
-                            transform-scale: 0.5;
-                            transform-origin: { x: 0px, y: 0px };
-                        }
-                    }
-                }
-            }
-        }
-
-        PButton {
-            x: 17px;
-            y: root.height - 52px;
-            width: root.width - 34px;
-            height: 40px;
-            text: "Done";
-            primary: true;
-            clicked => {
-                root.settings-hidden();
-            }
-        }
-    }
-
-    // The Settings screen in the compact view: the same width and height as the
-    // compact panel, one line per setting, no help notes (a note shows only
-    // while recording or when something went wrong), a back button in the
-    // header instead of Done, and a small About line at the bottom.
-    if root.settings-open && root.compact: Rectangle {
-        width: root.width;
-        height: root.height;
-        background: Theme.bg;
-        border-radius: 14px;
-        border-width: 1px;
-        border-color: Theme.line;
-        // Swallow clicks so nothing underneath reacts.
-        TouchArea { }
-
-        IconBtn {
-            x: 7px;
-            y: 7px;
-            size: 28px;
-            source: @image-url("back.svg");
-            label: "Close settings";
-            clicked => {
-                root.settings-hidden();
-            }
-        }
-
-        Text {
-            x: 42px;
-            y: 7px;
-            height: 28px;
-            text: "Settings";
-            font-family: "Space Grotesk";
-            font-size: 15px;
-            font-weight: 700;
-            color: Theme.ink;
-            vertical-alignment: center;
-        }
-
-        // The same two buttons as the expanded sheet, where the pointer is.
-        IconBtn {
-            x: root.close-x - 2px - root.ib;
-            y: 9px;
-            size: root.ib;
-            source: @image-url("settings.svg");
-            label: "Close settings";
-            active: true;
-            clicked => {
-                root.settings-hidden();
-            }
-        }
-
-        IconBtn {
-            x: root.close-x;
-            y: 9px;
-            size: root.ib;
-            source: @image-url("close.svg");
-            label: "Close settings";
-            clicked => {
-                root.settings-hidden();
-            }
-        }
-
-        Rectangle {
-            x: 1px;
-            y: 42px;
-            width: root.width - 2px;
-            height: 1px;
-            background: Theme.line;
-        }
-
-        csc := Scroll {
-            stick-end: root.scroll-end;
-            // A row cut by an edge fades out, never reads as a half row.
-            fade-edges: true;
-            x: 14px;
-            y: 43px;
-            width: root.width - 28px;
-            height: root.height - 43px - 29px;
-            content-h: crows.preferred-height;
-            crows := VerticalLayout {
-                y: 0px;
-                width: csc.width - 10px;
-                alignment: start;
-                if root.save-failed: Rectangle {
-                    height: csave.preferred-height + 12px;
-                    csave := Text {
-                        x: 0;
-                        y: 6px;
-                        width: parent.width;
-                        text: "Couldn't save settings. Changes will be lost when Pulse closes.";
-                        wrap: word-wrap;
-                        font-family: "Inter";
-                        font-size: 12px;
-                        font-weight: 600;
-                        color: Theme.warn;
-                    }
-                }
-                // Shortcut: name, the field that records, the switch.
-                Rectangle {
-                    height: 32px + (root.hotkey-warn || root.field-state == 2 ? cnote.preferred-height + 6px : 0px);
-                    Image {
-                        x: 0;
-                        y: 8px;
-                        width: 16px;
-                        height: 16px;
-                        source: @image-url("keyboard.svg");
-                        colorize: Theme.ink;
-                    }
-
-                    Text {
-                        x: 22px;
-                        y: 0;
-                        width: 60px;
-                        height: 32px;
-                        text: "Shortcut";
-                        font-family: "Inter";
-                        font-size: 13px;
-                        font-weight: 600;
-                        color: Theme.ink;
-                        vertical-alignment: center;
-                    }
-
-                    cfield := Rectangle {
-                        x: 86px;
-                        y: 3px;
-                        width: parent.width - 86px - 48px;
-                        height: 26px;
-                        border-radius: 8px;
-                        border-width: root.field-state == 2 ? 2px : 1px;
-                        background: root.field-state == 2 ? Theme.c-cpu.with-alpha(0.14) : (root.field-state == 3 ? Theme.warn.with-alpha(0.08) : (cfield-ta.has-hover ? Theme.line : Theme.soft));
-                        border-color: root.field-state == 2 ? Theme.c-cpu : (root.field-state == 3 ? Theme.warn : (cfield-ta.has-hover ? Theme.mute : Theme.line));
-                        Text {
-                            x: 10px;
-                            width: parent.width - 20px - chint.preferred-width - 8px;
-                            text: root.key-text;
-                            font-family: "Inter";
-                            font-size: 13px;
-                            font-weight: 600;
-                            color: root.field-state == 3 ? Theme.warn : (root.field-state == 1 ? Theme.mute : Theme.ink);
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-
-                        chint := Text {
-                            x: parent.width - self.preferred-width - 10px;
-                            text: root.key-hint;
-                            font-family: "Inter";
-                            font-size: 11.5px;
-                            color: Theme.mute;
-                            vertical-alignment: center;
-                        }
-
-                        cfield-fs := FocusScope {
-                            focus-on-click: false;
-                            key-pressed(e) => {
-                                if (e.text == " " || e.text == "\n") {
-                                    root.field-clicked();
-                                    return accept;
-                                }
-                                return reject;
-                            }
-                        }
-
-                        cfield-ta := TouchArea {
-                            clicked => {
-                                root.field-clicked();
-                            }
-                        }
-
-                        Ring {
-                            active: cfield-fs.has-focus;
-                        }
-                    }
-
-                    Rectangle {
-                        x: parent.width - 40px;
-                        y: 4px;
-                        width: 40px;
-                        height: 24px;
-                        PSwitch {
-                            checked: root.shortcut-on;
-                            toggled(v) => {
-                                root.shortcut-toggled(v);
-                            }
-                        }
-                    }
-
-                    cnote := Text {
-                        visible: root.hotkey-warn || root.field-state == 2;
-                        x: 0;
-                        y: 32px;
-                        width: parent.width;
-                        text: root.hotkey-note;
-                        wrap: word-wrap;
-                        font-family: "Inter";
-                        font-size: 12px;
-                        color: root.hotkey-warn ? Theme.warn : Theme.mute;
-                    }
-
-                    Rectangle {
-                        y: parent.height - 1px;
-                        height: 1px;
-                        background: Theme.line;
-                    }
-                }
-
-                CRow {
-                    name: "Appearance";
-                    icon: @image-url("sun.svg");
-                    ctl-w: 108px;
-                    ctl-h: 30px;
-                    Seg {
-                        dense: true;
-                        icon-only: true;
-                        icons: [@image-url("monitor.svg"), @image-url("sun.svg"), @image-url("moon.svg")];
-                        labels: ["System", "Light", "Dark"];
-                        current: root.appearance;
-                        picked(i) => {
-                            root.appearance-picked(i);
-                        }
-                    }
-                }
-
-                CRow {
-                    name: "Keep open when I click away";
-                    icon: @image-url("pin.svg");
-                    PSwitch {
-                        checked: root.keep-open;
-                        toggled(v) => {
-                            root.keep-toggled(v);
-                        }
-                    }
-                }
-
-                CRow {
-                    name: "Start with Windows";
-                    icon: @image-url("power.svg");
-                    PSwitch {
-                        checked: root.autostart;
-                        toggled(v) => {
-                            root.autostart-toggled(v);
-                        }
-                    }
-                }
-
-                CRow {
-                    name: "Low memory alert";
-                    icon: @image-url("bell.svg");
-                    ctl-w: 190px;
-                    ctl-h: 30px;
-                    HorizontalLayout {
-                        spacing: 8px;
-                        alignment: end;
-                        Rectangle {
-                            width: lm-seg.width;
-                            opacity: root.low-mem ? 1.0 : 0.45;
-                            lm-seg := Seg {
-                                dense: true;
-                                on: root.low-mem;
-                                labels: ["80", "85", "90", "95"];
-                                current: root.low-mem-level;
-                                picked(i) => {
-                                    root.low-mem-level-picked(i);
-                                }
-                            }
-                        }
-
-                        Rectangle {
-                            width: 40px;
-                            PSwitch {
-                                y: 3px;
-                                checked: root.low-mem;
-                                toggled(v) => {
-                                    root.low-mem-toggled(v);
-                                }
-                            }
-                        }
-                    }
-                }
-
-                CRow {
-                    name: "Show";
-                    icon: @image-url("eye.svg");
-                    ctl-w: root.has-battery ? 4 * 30px + 3 * 4px : 3 * 30px + 2 * 4px;
-                    ctl-h: 30px;
-                    HorizontalLayout {
+                    if root.compact: HorizontalLayout {
                         spacing: 4px;
                         alignment: end;
                         IconToggle {
@@ -7089,152 +7216,48 @@ export component PanelWindow inherits Window {
                                 root.tile-toggled(2, v);
                             }
                         }
+                    }
+                }
 
-                        if root.has-battery: IconToggle {
-                            size: 30px;
-                            source: @image-url("battery-full.svg");
-                            label: "Battery tile";
-                            on: root.tile-bat;
-                            toggled(v) => {
-                                root.tile-toggled(3, v);
-                            }
+                // A newer version: install it, how it goes, or why it failed.
+                if root.update-state > 0: SetRow {
+                    compact: root.compact;
+                    name: root.compact ? root.update-short : root.update-title;
+                    note: root.update-note;
+                    warn: root.update-state == 3;
+                    icon: @image-url("download.svg");
+                    ctl-w: root.update-state != 2 ? up-b.width : 0px;
+                    ctl-h: 32px;
+                    up-b := PButton {
+                        visible: root.update-state != 2;
+                        text: root.update-button;
+                        primary: root.update-state == 1;
+                        clicked => {
+                            root.update-clicked();
                         }
                     }
                 }
 
-                CRow {
-                    name: "Refresh while hidden";
-                    icon: @image-url("refresh.svg");
-                    ctl-w: 124px;
-                    ctl-h: 30px;
-                    Seg {
-                        dense: true;
-                        labels: ["2 s", "5 s", "10 s"];
-                        current: root.refresh;
-                        picked(i) => {
-                            root.refresh-picked(i);
-                        }
-                    }
-                }
-
-                CRow {
-                    name: "Detail cards";
-                    icon: @image-url("panel-top.svg");
-                    PSwitch {
-                        checked: root.detail-cards;
-                        toggled(v) => {
-                            root.detail-cards-toggled(v);
-                        }
-                    }
-                }
-
-                CRow {
-                    name: "History opens on";
-                    icon: @image-url("clock.svg");
-                    ctl-w: chist.width;
-                    ctl-h: 30px;
-                    line: false;
-                    chist := Seg {
-                        dense: true;
-                        labels: ["3 min", "1 hour", "24 hours"];
-                        current: root.history-range;
-                        picked(i) => {
-                            root.history-range-picked(i);
-                        }
+                AboutRow {
+                    compact: root.compact;
+                    version: root.version;
+                    github => {
+                        root.github-clicked();
                     }
                 }
             }
+
         }
 
-        // About: the version and Slint's own attribution widget, small, on one line.
-        Rectangle {
-            x: 1px;
-            y: root.height - 29px;
-            width: root.width - 2px;
-            height: 1px;
-            background: Theme.line;
-        }
-
-        Image {
-            x: 14px;
-            y: root.height - 28px + 5.5px;
-            width: 16px;
-            height: 16px;
-            source: @image-url("info.svg");
-            colorize: Theme.ink;
-        }
-
-        // A newer version takes the line: what it is or how it goes, and a
-        // link that installs it (or tries again).
-        Text {
-            x: 36px;
-            y: root.height - 28px;
-            width: root.width - 36px - 14px - 70px - (root.update-link ? link-t.preferred-width + 10px : 0px);
-            height: 27px;
-            text: root.update-state > 0 ? root.update-short : "Pulse " + root.version + " · Licenses are in the install folder.";
-            font-family: "Inter";
-            font-size: 11.5px;
-            color: root.update-state == 3 ? Theme.warn : Theme.mute;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-
-        Rectangle {
-            visible: root.update-link;
-            x: root.width - 14px - 70px - self.width;
-            y: root.height - 28px;
-            width: root.update-link ? link-t.preferred-width + 6px : 0px;
-            height: 27px;
-            accessible-role: button;
-            accessible-label: link-t.text;
-            accessible-action-default => {
-                root.update-clicked();
-            }
-            link-t := Text {
-                text: root.update-button;
-                font-family: "Inter";
-                font-size: 11.5px;
-                font-weight: 600;
-                color: link-ta.has-hover ? Theme.ink : Theme.c-cpu;
-                vertical-alignment: center;
-            }
-
-            link-fs := FocusScope {
-                focus-on-click: false;
-                key-pressed(e) => {
-                    if (e.text == " " || e.text == "\n") {
-                        root.update-clicked();
-                        return accept;
-                    }
-                    return reject;
-                }
-            }
-
-            link-ta := TouchArea {
-                mouse-cursor: pointer;
-                clicked => {
-                    root.update-clicked();
-                }
-            }
-
-            Ring {
-                active: link-fs.has-focus;
-            }
-        }
-
-        Rectangle {
-            x: root.width - 14px - 67px;
-            y: root.height - 28px;
-            width: 67px;
-            height: 27px;
-            clip: true;
-            AboutSlint {
-                x: 0;
-                y: 0;
-                width: 256px;
-                height: 108px;
-                transform-scale: 0.26;
-                transform-origin: { x: 0px, y: 0px };
+        if !root.compact: PButton {
+            x: 17px;
+            y: root.height - 52px;
+            width: root.width - 34px;
+            height: 40px;
+            text: "Done";
+            primary: true;
+            clicked => {
+                root.settings-hidden();
             }
         }
     }

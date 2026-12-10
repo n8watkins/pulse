@@ -38,19 +38,67 @@ pub fn card_id(gpus: &[Gpu], index: usize) -> Option<CardChoice> {
     })
 }
 
-/// The cards the Graphics tile shows in turn, in the reader's order: a lone
-/// card always; else the starred ones on the PC, else the default card.
-pub fn shown_cards<'a>(gpus: &'a [Gpu], stars: &[CardChoice]) -> Vec<&'a Gpu> {
-    let starred: Vec<&Gpu> = (0..gpus.len())
+/// The cards the panel shows (their places in `gpus`): every card that
+/// Settings has not switched off ("Graphics cards", Show). A card switched
+/// off leaves the tile, its turns and the Graphics card. At least one card
+/// always stays: should every card on the PC be switched off (a card that
+/// was shown went away), they all show.
+pub fn visible_cards(gpus: &[Gpu], hidden: &[CardChoice]) -> Vec<usize> {
+    let on: Vec<usize> = (0..gpus.len())
+        .filter(|&i| card_id(gpus, i).is_none_or(|id| !hidden.contains(&id)))
+        .collect();
+    if on.is_empty() {
+        (0..gpus.len()).collect()
+    } else {
+        on
+    }
+}
+
+/// The cards the Graphics tile shows in turn, in the reader's order, among
+/// the visible ones (see [`visible_cards`]): a lone card always; else the
+/// starred ones, else the default card.
+pub fn shown_cards<'a>(
+    gpus: &'a [Gpu],
+    stars: &[CardChoice],
+    hidden: &[CardChoice],
+) -> Vec<&'a Gpu> {
+    let visible = visible_cards(gpus, hidden);
+    let starred: Vec<&Gpu> = visible
+        .iter()
+        .copied()
         .filter(|&i| card_id(gpus, i).is_some_and(|id| stars.contains(&id)))
         .map(|i| &gpus[i])
         .collect();
     if starred.is_empty() {
-        pulse_readings::favorite_gpu(gpus, None)
+        let pool: Vec<Gpu> = visible.iter().map(|&i| gpus[i].clone()).collect();
+        // The default among the visible cards, found by its place.
+        pulse_readings::favorite_gpu(&pool, None)
+            .and_then(|f| pool.iter().position(|g| std::ptr::eq(g, f)))
+            .map(|p| &gpus[visible[p]])
             .into_iter()
             .collect()
     } else {
         starred
+    }
+}
+
+/// A card's Show switch in Settings was clicked (its place in `gpus`): the
+/// saved list of switched-off cards after it, or `None` when the click
+/// changes nothing (the card is the last one shown). Switched-off cards that
+/// are away stay saved.
+pub fn toggle_hidden(gpus: &[Gpu], hidden: &[CardChoice], index: usize) -> Option<Vec<CardChoice>> {
+    let id = card_id(gpus, index)?;
+    let visible = visible_cards(gpus, hidden);
+    let shown = visible.contains(&index) && !hidden.contains(&id);
+    if shown {
+        if visible.len() <= 1 {
+            return None;
+        }
+        let mut out = hidden.to_vec();
+        out.push(id);
+        Some(out)
+    } else {
+        Some(hidden.iter().filter(|h| **h != id).cloned().collect())
     }
 }
 
@@ -157,7 +205,7 @@ mod tests {
     #[test]
     fn no_star_shows_the_card_with_the_most_memory_and_a_lone_card_always() {
         let g = [card("Built-in", 1), card("Big", 16), card("Big", 16)];
-        assert_eq!(ids(&shown_cards(&g, &[])), ["Big"]);
+        assert_eq!(ids(&shown_cards(&g, &[], &[])), ["Big"]);
         let both = [
             CardChoice {
                 name: "Big".into(),
@@ -168,7 +216,7 @@ mod tests {
                 nth: 0,
             },
         ];
-        let shown = shown_cards(&g, &both);
+        let shown = shown_cards(&g, &both, &[]);
         assert_eq!(ids(&shown), ["Built-in", "Big"]);
         // The second card of that name, not the first.
         assert_eq!(shown[1].luid, g[2].luid);
@@ -179,8 +227,8 @@ mod tests {
             name: "Gone".into(),
             nth: 0,
         }];
-        assert_eq!(ids(&shown_cards(&one, &other)), ["Only"]);
-        assert!(shown_cards(&[], &other).is_empty());
+        assert_eq!(ids(&shown_cards(&one, &other, &[])), ["Only"]);
+        assert!(shown_cards(&[], &other, &[]).is_empty());
         assert_eq!(
             card_id(&g, 2),
             Some(CardChoice {
@@ -189,6 +237,46 @@ mod tests {
             })
         );
         assert_eq!(card_id(&g, 3), None);
+    }
+
+    #[test]
+    fn a_card_switched_off_leaves_the_tile_and_one_always_stays() {
+        let id = |n: &str, nth: u32| CardChoice {
+            name: n.into(),
+            nth,
+        };
+        let g = [card("Built-in", 1), card("RX", 16)];
+        // Nothing switched off: both visible, the big card on the tile.
+        assert_eq!(visible_cards(&g, &[]), [0, 1]);
+        assert_eq!(ids(&shown_cards(&g, &[], &[])), ["RX"]);
+        // The big card off: the built-in one is the default and the only one.
+        let off = [id("RX", 0)];
+        assert_eq!(visible_cards(&g, &off), [0]);
+        assert_eq!(ids(&shown_cards(&g, &[], &off)), ["Built-in"]);
+        // A star on a card that is off does not show it.
+        assert_eq!(
+            ids(&shown_cards(&g, &[id("RX", 0), id("Built-in", 0)], &off)),
+            ["Built-in"]
+        );
+        // Switching off: the last shown card cannot go.
+        assert_eq!(toggle_hidden(&g, &[], 0), Some(vec![id("Built-in", 0)]));
+        assert_eq!(toggle_hidden(&g, &off, 0), None);
+        // Switching on again takes it off the list, and away cards stay.
+        let away = [id("Gone", 0), id("RX", 0)];
+        assert_eq!(toggle_hidden(&g, &away, 1), Some(vec![id("Gone", 0)]));
+        assert_eq!(toggle_hidden(&g, &away, 5), None);
+        // Every card on the PC off (one went away): all of them show again,
+        // and any switch puts that card back.
+        let all = [id("RX", 0), id("Built-in", 0)];
+        assert_eq!(visible_cards(&g, &all), [0, 1]);
+        assert_eq!(toggle_hidden(&g, &all, 1), Some(vec![id("Built-in", 0)]));
+        // Two cards of one name are told apart by their order.
+        let twins = [card("Twin", 8), card("Twin", 8)];
+        assert_eq!(visible_cards(&twins, &[id("Twin", 1)]), [0]);
+        assert!(std::ptr::eq(
+            shown_cards(&twins, &[], &[id("Twin", 0)])[0],
+            &twins[1]
+        ));
     }
 
     #[test]

@@ -321,8 +321,10 @@ pub struct MemoryCard {
     pub alert: String,
     /// The label at the chart's left end ("1 hour ago").
     pub ago: String,
-    /// The bar: in use and cache as shares of the total (free is the rest).
+    /// The bar: in use and cache as shares of the total (free is the rest),
+    /// and the compression store's part of RAM (inside in use, hatched).
     pub used_frac: f32,
+    pub comp_frac: f32,
     pub cache_frac: f32,
     /// The legend's figures: "27.9 GB", "2.4", "0.7". Cache and free are
     /// empty when the free list could not be read; `avail` then says
@@ -331,8 +333,9 @@ pub struct MemoryCard {
     pub cache: String,
     pub free: String,
     pub avail: String,
-    /// "Committed 30.1 of 47 GB · compressed 1.6 GB": under the legend in
-    /// the full card, in More in the compact one. Empty when unknown.
+    /// "Compressed 1.6 GB, holding 5.2 GB of app memory" (round 11): under
+    /// the legend in the full card, in More in the compact one. Empty when
+    /// unknown.
     pub note: String,
     /// "Grew most, last hour" over the growth line (full card only).
     pub grew_head: String,
@@ -349,8 +352,10 @@ pub struct MemoryCard {
     pub grew2_when: String,
     /// The More row's muted words.
     pub more_label: String,
-    /// Under More: the top programs by memory, and the counts.
+    /// Under More: the top programs by memory, each one's memory not in RAM
+    /// ("1.3 GB", "-"), and the counts.
     pub apps: Vec<AppView>,
+    pub out: Vec<String>,
     pub counts: String,
 }
 
@@ -394,25 +399,18 @@ pub fn memory(snap: &Snapshot, store: &Store, now: Instant, ask: MemoryAsk) -> M
             format!("Available {:.1} GB", gb(m.available)),
         ),
     };
-    let mut note = String::new();
-    if let (Some(c), Some(l)) = (m.committed, m.commit_limit) {
-        let _ = write!(note, "Committed {:.1} of {:.1} GB", gb(c), gb(l));
-    }
-    if let Some(c) = m.compressed.filter(|&c| c > 0) {
-        if !note.is_empty() {
-            note.push_str(" \u{b7} ");
-        }
-        let _ = write!(
-            note,
-            "{} {}",
-            if note.is_empty() {
-                "Compressed"
-            } else {
-                "compressed"
-            },
-            view::format_bytes(c)
-        );
-    }
+    // Round 11's line: the compression store's part of RAM and the app
+    // memory it holds; the first alone when Windows gives only that.
+    let compressed = m.compressed.filter(|&c| c > 0);
+    let note = match (compressed, m.compressed_holds) {
+        (Some(c), Some(h)) => format!(
+            "Compressed {}, holding {} of app memory",
+            view::format_bytes(c),
+            view::format_bytes(h)
+        ),
+        (Some(c), None) => format!("Compressed {}", view::format_bytes(c)),
+        _ => String::new(),
+    };
     let covered = store.apps.covered_s();
     let young = covered < 3_540.0;
     let grew_head = if young {
@@ -444,12 +442,6 @@ pub fn memory(snap: &Snapshot, store: &Store, now: Instant, ask: MemoryAsk) -> M
             let (name, val, when) = line(g);
             (name, val, when, String::new())
         }
-        None if covered < 120.0 => (
-            String::new(),
-            String::new(),
-            String::new(),
-            "Pulse just started: growth shows in a few minutes.".to_owned(),
-        ),
         None => (
             String::new(),
             String::new(),
@@ -470,6 +462,18 @@ pub fn memory(snap: &Snapshot, store: &Store, now: Instant, ask: MemoryAsk) -> M
         .iter()
         .map(|a| view::app_view(a, Sort::Memory, snap.wsl.as_ref(), max))
         .collect();
+    // "Not in RAM" beside each (round 11), "-" for none.
+    let out: Vec<String> = snap
+        .apps
+        .iter()
+        .map(|a| {
+            if a.out_bytes == 0 {
+                "-".to_owned()
+            } else {
+                view::format_bytes(a.out_bytes)
+            }
+        })
+        .collect();
     let counts = match (m.processes, m.threads) {
         (Some(p), Some(t)) => format!(
             "{} processes \u{b7} {} threads",
@@ -486,6 +490,7 @@ pub fn memory(snap: &Snapshot, store: &Store, now: Instant, ask: MemoryAsk) -> M
             .map_or_else(String::new, |l| format!("{l}%")),
         ago: ask.range.ago().to_owned(),
         used_frac: share(snap.mem_used),
+        comp_frac: compressed.map_or(0.0, share),
         cache_frac: standby.filter(|_| m.free.is_some()).map_or(0.0, share),
         in_use: format!("{:.1} GB", gb(snap.mem_used)),
         cache,
@@ -501,11 +506,12 @@ pub fn memory(snap: &Snapshot, store: &Store, now: Instant, ask: MemoryAsk) -> M
         grew2_val,
         grew2_when,
         more_label: if ask.dense {
-            "apps in RAM".to_owned()
+            "apps in and out of RAM".to_owned()
         } else {
-            "apps in RAM, processes".to_owned()
+            "apps in and out of RAM, processes".to_owned()
         },
         apps,
+        out,
         counts,
     }
 }
@@ -1124,6 +1130,9 @@ pub const GPU_CHART_LINES: usize = history::GPU_LINES;
 /// One graphics card's row in the Graphics card.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GpuRow {
+    /// The card's place in the reader's list (a hidden card has no row, so
+    /// a row's place in the card is not always the card's).
+    pub at: usize,
     /// As the driver names it ("AMD Radeon RX 7800 XT").
     pub name: String,
     /// Built into the processor: AMD's library says so (`integrated`).
@@ -1139,9 +1148,10 @@ pub struct GpuRow {
     /// compact row's "8.3/16 GB" or "0.4 GB". Empty when unknown.
     pub mem: String,
     pub mem_short: String,
-    /// "54 °C" and "hotspot 69 °C", each empty when the driver gives none;
-    /// `no_temp` when the driver gives no temperature at all (the full card
-    /// says "Temp not available").
+    /// "54 °C" and "Hotspot 69 °C" (the temperature's tip), each empty when
+    /// the driver gives none or "Graphics temperature" is off; `no_temp` when
+    /// the driver gives no temperature at all (the full card says "Temp not
+    /// available"), never while the setting is off.
     pub temp: String,
     pub hotspot: String,
     pub no_temp: bool,
@@ -1181,6 +1191,10 @@ pub struct GraphicsAsk<'a> {
     pub dense: bool,
     /// The saved stars, as the tile reads them.
     pub stars: &'a [CardChoice],
+    /// The cards switched off in Settings: no line, no row.
+    pub hidden: &'a [CardChoice],
+    /// "Graphics temperature" in Settings: off, no temperature at all.
+    pub temp: bool,
 }
 
 /// A polyline as dashes, 5 px on and 3 px off along its length (the chart
@@ -1246,24 +1260,25 @@ pub fn graphics(
 ) -> GraphicsCard {
     let plot = if ask.dense { PLOT_STRIP } else { PLOT_GPU };
     let t = store.t(now);
-    let cards: Vec<&pulse_readings::Gpu> = snap.gpus.iter().take(GPU_CHART_LINES).collect();
-    let points: Vec<Vec<Point>> = (0..cards.len())
-        .map(|i| {
+    // Only the cards Settings shows, in the reader's order, each with its
+    // place in the full list (stars and history go by that place).
+    let visible = stars::visible_cards(&snap.gpus, ask.hidden);
+    let charted: Vec<usize> = visible.iter().copied().take(GPU_CHART_LINES).collect();
+    let cards: Vec<&pulse_readings::Gpu> = charted.iter().map(|&i| &snap.gpus[i]).collect();
+    let points: Vec<Vec<Point>> = charted
+        .iter()
+        .map(|&i| {
             let nth = pulse_readings::gpu_ordinal(&snap.gpus, i);
             store
                 .gpus
-                .get(&history::gpu_key(&cards[i].name, nth))
+                .get(&history::gpu_key(&snap.gpus[i].name, nth))
                 .map_or_else(Vec::new, |s| s.points(ask.range, t))
         })
         .collect();
+    // Round 11's scale is 50%; a line that passes it gets 100% rather than
+    // being cut at the top.
     let peak = points.iter().flatten().map(|p| p.mean).fold(0.0, f32::max);
-    let max = if peak <= 24.0 {
-        25.0
-    } else if peak <= 48.0 {
-        50.0
-    } else {
-        100.0
-    };
+    let max = if peak <= 50.0 { 50.0 } else { 100.0 };
     let chart = chart_of(
         points.first().map_or(&[][..], Vec::as_slice),
         ask.range,
@@ -1293,12 +1308,12 @@ pub fn graphics(
     } else {
         Vec::new()
     };
-    let many = snap.gpus.len() > 1;
-    let shown = stars::shown_cards(&snap.gpus, ask.stars);
-    let rows = snap
-        .gpus
+    let many = visible.len() > 1;
+    let shown = stars::shown_cards(&snap.gpus, ask.stars, ask.hidden);
+    let rows = visible
         .iter()
-        .map(|g| {
+        .map(|&at| {
+            let g = &snap.gpus[at];
             let star = many && shown.iter().any(|s| std::ptr::eq(*s, g));
             let d = detail(g);
             let built = built_in(g);
@@ -1315,8 +1330,12 @@ pub fn graphics(
                     (long, short)
                 }
             };
-            let deg = |c: Option<f32>| c.map_or_else(String::new, |c| format!("{c:.0} \u{b0}C"));
+            let deg = |c: Option<f32>| match c {
+                Some(c) if ask.temp => format!("{c:.0} \u{b0}C"),
+                _ => String::new(),
+            };
             GpuRow {
+                at,
                 name: if g.name.is_empty() {
                     "Graphics card".to_owned()
                 } else {
@@ -1332,10 +1351,12 @@ pub fn graphics(
                 mem,
                 mem_short,
                 temp: deg(d.and_then(|d| d.temp_c)),
+                // Round 11 has no hotspot on the line; it is the temperature's tip.
                 hotspot: d
                     .and_then(|d| d.hotspot_c)
-                    .map_or_else(String::new, |h| format!("hotspot {h:.0} \u{b0}C")),
-                no_temp: d.and_then(|d| d.temp_c).is_none(),
+                    .filter(|_| ask.temp)
+                    .map_or_else(String::new, |h| format!("Hotspot {h:.0} \u{b0}C")),
+                no_temp: ask.temp && d.and_then(|d| d.temp_c).is_none(),
                 star,
                 last: star && shown.len() == 1,
             }
@@ -1586,6 +1607,9 @@ pub const NETWORK_SETTINGS: &str = "ms-settings:network";
 /// it on a chosen page; Ctrl+Shift+Esc is its own shortcut.
 pub const TASK_MANAGER: &str = "taskmgr.exe";
 
+/// Pulse on GitHub, the link at the bottom of Settings (round 8).
+pub const GITHUB: &str = "https://github.com/n8watkins/pulse";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1602,6 +1626,7 @@ mod tests {
                 committed: Some(30 << 30),
                 commit_limit: Some(47 << 30),
                 compressed: Some(1600 << 20),
+                compressed_holds: Some(5300 << 20),
                 processes: Some(312),
                 threads: Some(4870),
             },
@@ -1706,9 +1731,42 @@ mod tests {
         assert!(c.avail.is_empty());
         assert!((c.used_frac - 0.875).abs() < 1e-6);
         assert!((c.cache_frac - 3.0 / 32.0).abs() < 1e-6);
-        assert_eq!(c.note, "Committed 30.0 of 47.0 GB \u{b7} compressed 1.6 GB");
+        // The compression store: a share of RAM inside in use (hatched), and
+        // round 11's line.
+        assert!((c.comp_frac - 1600.0 / 1024.0 / 32.0).abs() < 1e-6);
+        assert_eq!(c.note, "Compressed 1.6 GB, holding 5.2 GB of app memory");
         assert_eq!(c.counts, "312 processes \u{b7} 4,870 threads");
-        assert_eq!(c.more_label, "apps in RAM, processes");
+        assert_eq!(c.more_label, "apps in and out of RAM, processes");
+        let dense = memory(
+            &snap(28),
+            &store,
+            Instant::now(),
+            MemoryAsk { dense: true, ..ASK },
+        );
+        assert_eq!(dense.more_label, "apps in and out of RAM");
+        // Without the held figure, the store's size alone.
+        let mut s = snap(28);
+        s.mem.compressed_holds = None;
+        let c = memory(&s, &store, Instant::now(), ASK);
+        assert_eq!(c.note, "Compressed 1.6 GB");
+    }
+
+    #[test]
+    fn each_app_says_how_much_of_it_is_not_in_ram() {
+        let mut s = snap(20);
+        let row = |exe: &str, out: u64| pulse_readings::AppRow {
+            name: exe.into(),
+            exe: exe.into(),
+            processes: 1,
+            mem_bytes: 1 << 30,
+            out_bytes: out,
+            cpu_pct: 0.0,
+            path: None,
+        };
+        s.apps = vec![row("chrome.exe", 1300 << 20), row("vmmemWSL", 0)];
+        let c = memory(&s, &Store::new(Instant::now()), Instant::now(), ASK);
+        assert_eq!(c.out, ["1.3 GB", "-"]);
+        assert_eq!(c.apps.len(), c.out.len());
     }
 
     #[test]
@@ -1741,10 +1799,11 @@ mod tests {
         let mut store = Store::new(start);
         let s = snap(20);
         let c = memory(&s, &store, start, ASK);
+        // Just after the start, round 11's words: nothing has grown since.
         assert_eq!(c.grew_head, "Grew most since Pulse started");
         assert_eq!(
             c.grew_note,
-            "Pulse just started: growth shows in a few minutes."
+            "No app grew by more than 100 MB since Pulse started."
         );
         let total = |mb: u64| {
             vec![AppTotal {
@@ -2045,7 +2104,7 @@ mod tests {
         assert!(a.last && !b.last);
         assert_eq!(a.free, "296 GB");
         assert!((a.used_frac - 635.0 / 931.0).abs() < 1e-4);
-        assert!(!a.low && b.low, "38 of 931 GB is under 8% free");
+        assert!(!a.low && b.low, "38 of 931 GB is under 5% free");
         assert_eq!(a.health, HealthLine::Good);
         assert_eq!(
             (a.life.as_str(), a.temp.as_str(), a.status.as_str()),
@@ -2582,6 +2641,8 @@ mod tests {
         range: Range::Hour1,
         dense: false,
         stars: &[],
+        hidden: &[],
+        temp: true,
     };
 
     #[test]
@@ -2598,10 +2659,9 @@ mod tests {
         // The second card is dashed: many short pieces across the plot.
         assert_eq!(c.more_lines.len(), 1);
         assert!(c.more_lines[0].matches('M').count() > 30);
-        // Both lines under 24%: the scale stops at 25%; 17% sits 39 px down
-        // the 57 px of the plot's height that it uses.
-        assert_eq!(c.scale, "25%");
-        let y = plot_y(17.0, 25.0, PLOT_GPU);
+        // Round 11's scale: 50%, where 17% sits a third of the way up.
+        assert_eq!(c.scale, "50%");
+        let y = plot_y(17.0, 50.0, PLOT_GPU);
         assert!(
             c.chart.line.contains(&format!(" {y:.1}")),
             "{}",
@@ -2609,14 +2669,14 @@ mod tests {
         );
         assert_eq!(c.legend, vec!["RX 7800 XT", "Built-in"]);
         assert_eq!(c.ago, "1 hour ago");
-        // A busier card takes the scale to 50% or 100%.
+        // Up to 50% the scale stays; past it, 100% (a line is never cut).
         let mut busy = Store::new(start);
         for i in 0..=100u64 {
-            busy.push(&gpu_snap(40.0, 2.0), start + Duration::from_secs(i * 2));
+            busy.push(&gpu_snap(50.0, 2.0), start + Duration::from_secs(i * 2));
         }
         let at = start + Duration::from_secs(200);
         assert_eq!(
-            graphics(&gpu_snap(40.0, 2.0), &busy, at, GPU_ASK).scale,
+            graphics(&gpu_snap(50.0, 2.0), &busy, at, GPU_ASK).scale,
             "50%"
         );
         for i in 101..=200u64 {
@@ -2657,7 +2717,8 @@ mod tests {
         assert_eq!(rx.mem, "8.7 of 16 GB");
         assert_eq!(rx.mem_short, "8.7/16 GB");
         assert_eq!(rx.temp, "54 \u{b0}C");
-        assert_eq!(rx.hotspot, "hotspot 69 \u{b0}C");
+        assert_eq!(rx.hotspot, "Hotspot 69 \u{b0}C");
+        assert_eq!((rx.at, igp.at), (0, 1));
         // Built in: the shared memory, and no hotspot where none is read.
         assert!(igp.built_in);
         assert_eq!(igp.mem, "0.4 GB shared");
@@ -2732,6 +2793,58 @@ mod tests {
         let c = graphics(&cold, &store, now, GPU_ASK);
         assert!(!c.rows[0].no_temp && c.rows[1].no_temp);
         assert!(c.rows[1].temp.is_empty());
+    }
+
+    #[test]
+    fn a_card_switched_off_has_no_line_no_row_and_no_star() {
+        let s = gpu_snap(17.0, 2.0);
+        let start = Instant::now();
+        let mut store = Store::new(start);
+        for i in 0..=60u64 {
+            store.push(&s, start + Duration::from_secs(i * 2));
+        }
+        let now = start + Duration::from_secs(120);
+        let off = [CardChoice {
+            name: "AMD Radeon RX 7800 XT".into(),
+            nth: 0,
+        }];
+        let ask = GraphicsAsk {
+            hidden: &off,
+            ..GPU_ASK
+        };
+        let c = graphics(&s, &store, now, ask);
+        // One card left: one line, no legend, no stars, its row keeps its
+        // place in the reader's list for the star and the history.
+        assert!(c.more_lines.is_empty() && c.legend.is_empty());
+        assert!(!c.stars && !c.turns);
+        assert_eq!(c.rows.len(), 1);
+        assert_eq!(c.rows[0].name, "AMD Radeon(TM) Graphics");
+        assert_eq!(c.rows[0].at, 1);
+        // Its own history is charted, not the hidden card's.
+        let y = plot_y(2.0, 50.0, PLOT_GPU);
+        assert!(
+            c.chart.line.contains(&format!(" {y:.1}")),
+            "{}",
+            c.chart.line
+        );
+    }
+
+    #[test]
+    fn graphics_temperature_off_leaves_out_every_temperature() {
+        let ask = GraphicsAsk {
+            temp: false,
+            ..GPU_ASK
+        };
+        let mut s = gpu_snap(17.0, 2.0);
+        s.gpu_detail[1].temp_c = None;
+        let c = graphics(&s, &Store::new(Instant::now()), Instant::now(), ask);
+        for r in &c.rows {
+            // No figure, no hotspot, and no "Temp not available" either.
+            assert!(
+                r.temp.is_empty() && r.hotspot.is_empty() && !r.no_temp,
+                "{r:?}"
+            );
+        }
     }
 
     #[test]

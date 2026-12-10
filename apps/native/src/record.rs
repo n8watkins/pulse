@@ -4,24 +4,19 @@
 
 use pulse_platform::hotkey::{Combo, HotkeyError, Key};
 
-/// The field's text while recording and no modifier is held.
-pub const PRESS_KEYS: &str = "Press keys\u{2026}";
-/// The help line while recording (the field itself says what is happening).
-pub const RECORDING: &str = "Hold two of Ctrl, Alt, Shift and press a key.";
-pub const IDLE_NOTE: &str = "Press it anywhere to open or close Pulse.";
-pub const OFF_NOTE: &str = "Off. Switch on to use the shortcut.";
+/// The "Open or close Pulse" row's note while it waits for keys (round 11).
+pub const RECORDING: &str = "Press the new keys together. Esc cancels.";
+/// The row's note otherwise (round 11).
+pub const IDLE_NOTE: &str = "Works from anywhere in Windows. Click to change.";
+/// A shortcut switched off in an older Pulse (round 11 has no switch).
+pub const OFF_NOTE: &str = "Off. Click to set new keys, or Reset.";
 pub const HOLD_TWO: &str = "Hold two of Ctrl, Alt and Shift, then a key.";
 pub const BAD_KEY: &str = "Use a letter, digit, F-key, Space or an arrow.";
 
 pub const CTRL_ALT: &str = "Ctrl+Alt is AltGr on some keyboards. Add Shift.";
 
-/// The hint inside the field: what clicking it does now.
-pub const HINT_IDLE: &str = "Click to change";
-pub const HINT_RECORDING: &str = "Esc to cancel";
-
-/// The field's text while recording: the modifiers held so far, then an
-/// ellipsis, or a prompt when none is held.
-pub fn preview(mods: Mods) -> String {
+/// The modifiers held so far while the row waits, as key caps in combo order.
+pub fn held(mods: Mods) -> Vec<&'static str> {
     let mut parts = Vec::new();
     if mods.ctrl {
         parts.push("Ctrl");
@@ -32,41 +27,10 @@ pub fn preview(mods: Mods) -> String {
     if mods.shift {
         parts.push("Shift");
     }
-    if parts.is_empty() {
-        PRESS_KEYS.to_owned()
-    } else {
-        format!("{}+\u{2026}", parts.join("+"))
-    }
+    parts
 }
 
-/// How the shortcut field looks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Field {
-    /// A shortcut that works.
-    Idle,
-    /// The shortcut is switched off: the remembered keys are dimmed.
-    Off,
-    /// Waiting for keys.
-    Recording,
-    /// The last attempt, or the saved shortcut, did not register.
-    Error,
-}
-
-/// `error` is a note that is showing because a shortcut did not register or a
-/// key did not fit; recording wins over everything, then the error.
-pub fn field(on: bool, recording: bool, error: bool) -> Field {
-    if recording {
-        Field::Recording
-    } else if error {
-        Field::Error
-    } else if on {
-        Field::Idle
-    } else {
-        Field::Off
-    }
-}
-
-/// What a click or Space on the field does: start recording, or (while
+/// What a click or Space on the row does: start recording, or (while
 /// recording) cancel it, the same toggle as Scribe's.
 pub fn click(recording: bool) -> Click {
     if recording {
@@ -423,31 +387,19 @@ mod tests {
     }
 
     #[test]
-    fn preview_lists_the_held_modifiers_in_combo_order() {
-        assert_eq!(preview(Mods::default()), PRESS_KEYS);
-        assert_eq!(preview(ALT_SHIFT), "Alt+Shift+\u{2026}");
+    fn the_held_modifiers_are_caps_in_combo_order() {
+        assert!(held(Mods::default()).is_empty());
+        assert_eq!(held(ALT_SHIFT), ["Alt", "Shift"]);
         let all = Mods {
             ctrl: true,
             ..ALT_SHIFT
         };
-        assert_eq!(preview(all), "Ctrl+Alt+Shift+\u{2026}");
+        assert_eq!(held(all), ["Ctrl", "Alt", "Shift"]);
         let ctrl = Mods {
             ctrl: true,
             ..Mods::default()
         };
-        assert_eq!(preview(ctrl), "Ctrl+\u{2026}");
-    }
-
-    #[test]
-    fn the_field_state_follows_recording_then_error_then_switch() {
-        assert_eq!(field(true, false, false), Field::Idle);
-        assert_eq!(field(false, false, false), Field::Off);
-        assert_eq!(field(true, true, false), Field::Recording);
-        // Recording wins over an old error and over the switch being off.
-        assert_eq!(field(true, true, true), Field::Recording);
-        assert_eq!(field(false, true, false), Field::Recording);
-        assert_eq!(field(true, false, true), Field::Error);
-        assert_eq!(field(false, false, true), Field::Error);
+        assert_eq!(held(ctrl), ["Ctrl"]);
     }
 
     #[test]
@@ -472,7 +424,7 @@ mod tests {
         let mut recording = click(false) == Click::Start;
         assert!(recording);
         assert_eq!(step(Mods::default(), Pressed::Modifier), Step::Ignore);
-        assert_eq!(preview(ALT_SHIFT), "Alt+Shift+\u{2026}");
+        assert_eq!(held(ALT_SHIFT), ["Alt", "Shift"]);
         assert_eq!(
             step(Mods::default(), Pressed::Main(Key::Letter('A'))),
             Step::NeedTwo
@@ -483,9 +435,9 @@ mod tests {
         assert_eq!(c.to_string(), "Alt+Shift+F20");
         // A refused try ends the recording and shows the error.
         recording = false;
-        assert_eq!(field(true, recording, true), Field::Error);
-        // Clicking again starts over and clears the error look.
+        assert_eq!(note(true, recording, FAILED), FAILED);
+        // Clicking again starts over, and the row asks for the keys.
         assert_eq!(click(recording), Click::Start);
-        assert_eq!(field(true, true, false), Field::Recording);
+        assert_eq!(note(true, true, ""), RECORDING);
     }
 }

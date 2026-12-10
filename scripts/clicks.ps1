@@ -527,6 +527,210 @@ function Case-Star($view, $name) {
   } finally { Stop-Panel $pn }
 }
 
+# Settings (round 11). The compact sheet's rows are 32 px each with no notes,
+# so their places are known exactly: from the top with Settings just opened
+# (PULSE_OPEN=settings), from the bottom with it at its end
+# (PULSE_OPEN=settings-end). Each control must act on one click (the saved
+# settings.json says so), leave no focus ring, and the change must show in
+# the panel.
+function Saved($pn) {
+  $f = Join-Path $out "settings\$($pn.case)\settings.json"
+  if (-not (Test-Path $f)) { return $null }
+  return (Get-Content -Raw $f | ConvertFrom-Json)
+}
+function ClickAt($pn, $shot, $lx, $ly) {
+  [void][U]::Click($shot.L + [int]($lx * $pn.s), $shot.T + [int]($ly * $pn.s))
+  Start-Sleep -Milliseconds $WaitMs
+}
+function Rings($pn, $shot) {
+  return [U]::Count($shot, $col.focus, 24, 0, [int](43 * $pn.s), $shot.W - 1, $shot.H - 1)
+}
+# Pixels of `ink` in a box (logical px), for what a change draws.
+function InkIn($pn, $shot, $color, $tol, $x0, $y0, $x1, $y1) {
+  $s = $pn.s
+  return [U]::Count($shot, $color, $tol, [int]($x0 * $s), [int]($y0 * $s), [int]($x1 * $s), [int]($y1 * $s))
+}
+# The rows of the compact sheet from its top: their vertical middles.
+function RowY($i) { return 43 + 32 * $i + 15.5 }
+# A segment of a row's choice, by its place from the row's right end (the
+# sheet's content ends at x 371): the last segment, or the first of three.
+$lastSeg = 371 - 22
+
+function Case-SettingsTop {
+  $case = "compact-settings-top"
+  Write-Output "$case"
+  $pn = Start-Panel $case "compact" @{ PULSE_OPEN = "settings" }
+  try {
+    $shot = Shot $pn "shown"
+    # Detail cards (row 5): Compact.
+    ClickAt $pn $shot $lastSeg (RowY 5)
+    $shot = Shot $pn "detail-cards"
+    $v = Saved $pn
+    Check $case "Detail cards" "one click picks Compact" ($v.card_detail -eq "compact") "saved $($v.card_detail)"
+    Check $case "Detail cards" "no focus ring after a mouse click" ((Rings $pn $shot) -lt 8) "$(Rings $pn $shot) focus-colored pixels"
+    # Long cards (row 6): Everything.
+    ClickAt $pn $shot $lastSeg (RowY 6)
+    $shot = Shot $pn "long-cards"
+    $v = Saved $pn
+    Check $case "Long cards" "one click picks Everything" ($v.long_cards -eq "everything") "saved $($v.long_cards)"
+    Check $case "Long cards" "no focus ring after a mouse click" ((Rings $pn $shot) -lt 8) "$(Rings $pn $shot) focus-colored pixels"
+    # Task Manager link (row 8): Header, the first of three.
+    ClickAt $pn $shot (371 - 160 + 28) (RowY 8)
+    $shot = Shot $pn "task-manager-header"
+    $v = Saved $pn
+    Check $case "Task Manager link" "one click picks Header" ($v.task_manager -eq "header") "saved $($v.task_manager)"
+    Check $case "Task Manager link" "no focus ring after a mouse click" ((Rings $pn $shot) -lt 8) "$(Rings $pn $shot) focus-colored pixels"
+    # The shortcut's row (row 3): one click waits for keys (the row is
+    # outlined in the focus color), one more stops waiting.
+    ClickAt $pn $shot 120 (RowY 3)
+    $shot = Shot $pn "keys-waiting"
+    $band = InkIn $pn $shot $col.focus 24 4 (43 + 32 * 3 - 2) 376 (43 + 32 * 4 + 1)
+    Check $case "Open or close Pulse" "one click waits for the new keys" ($band -ge 200) "$band focus-colored pixels on the row"
+    ClickAt $pn $shot 120 (RowY 3)
+    $shot = Shot $pn "keys-stopped"
+    Check $case "Open or close Pulse" "one more click stops waiting, no ring left" ((Rings $pn $shot) -lt 8) "$(Rings $pn $shot) focus-colored pixels"
+    # The header's Task Manager icon shows once Settings closes (the x).
+    $before = InkIn $pn $shot (C "98a19d") 40 255 9 283 37
+    ClickAt $pn $shot 359 23
+    $shot = Shot $pn "settings-closed"
+    $after = InkIn $pn $shot (C "98a19d") 40 255 9 283 37
+    Check $case "closed" "Task Manager is an icon in the header" (($after - $before) -ge 25) "$before muted pixels where it goes in Settings, $after after"
+  } finally { Stop-Panel $pn }
+}
+
+# Task Manager link: Hidden takes the link out of the Memory card, and
+# Compact panel taps on Expand opens a card in the expanded panel and goes
+# back on the next click.
+function Case-SettingsChange {
+  $case = "compact-settings-change"
+  Write-Output "$case"
+  $pn = Start-Panel $case "compact"
+  try {
+    $shot = Shot $pn "shown"
+    $t = Locate $pn $shot "mem" "mini"
+    if ($null -eq $t) { Check $case "shown" "the mem tile is on the panel" $false "no square"; return }
+    # The Memory card's link, at its top right (under the tiles, x 250 on).
+    $link = { param($sh) [U]::Count($sh, (C "f1f4f2"), 40, [int](250 * $pn.s), [int](($t.y / $pn.s + 49 + 8 + 8) * $pn.s), [int](370 * $pn.s), [int](($t.y / $pn.s + 49 + 8 + 32) * $pn.s)) }
+    $o = OpenWith $pn $shot $t "cards"
+    $withLink = & $link $o.shot
+    Check $case "Cards" "the Memory card has its Task Manager link" ($withLink -ge 30) "$withLink light pixels where it goes"
+    [void](ClickTile $pn $o.shot $t)
+    # Settings by the gear, then Task Manager link: Hidden, and Compact
+    # panel taps: Expand.
+    $shot = Shot $pn "card-closed"
+    ClickAt $pn $shot (380 - 7 - 28 - 2 - 14) 23
+    $shot = Shot $pn "settings"
+    ClickAt $pn $shot $lastSeg (RowY 8)
+    ClickAt $pn $shot $lastSeg (RowY 7)
+    $shot = Shot $pn "hidden-expand"
+    $v = Saved $pn
+    Check $case "Settings" "Hidden and Expand saved, one click each" (($v.task_manager -eq "hidden") -and ($v.compact_taps -eq "expand")) "saved $($v.task_manager), $($v.compact_taps)"
+    Check $case "Settings" "no focus ring after a mouse click" ((Rings $pn $shot) -lt 8) "$(Rings $pn $shot) focus-colored pixels"
+    ClickAt $pn $shot 359 23
+    $shot = Shot $pn "back"
+    $h0 = $shot.H
+    # A tap on the Memory tile: the expanded panel, with the card.
+    [void](ClickTile $pn $shot $t)
+    $shot = Shot $pn "tap-expands"
+    Check $case "Expand" "a tap in the compact panel shows the expanded one" ($shot.H -ge $h0 + [int](150 * $pn.s)) "height $h0 then $($shot.H)"
+    $hero = Locate $pn $shot "mem" "hero"
+    if ($null -ne $hero) {
+      Check $case "Expand" "with the Memory card open" (IsOpen $pn $shot $hero) "tile color"
+      $noLink = [U]::Count($shot, (C "f1f4f2"), 40, [int](250 * $pn.s), [int](($hero.y / $pn.s + 118 + 8 + 10) * $pn.s), [int](370 * $pn.s), [int](($hero.y / $pn.s + 118 + 8 + 36) * $pn.s))
+      Check $case "Hidden" "the card has no Task Manager link" ($noLink -lt 10) "$noLink light pixels where it went"
+      [void](ClickTile $pn $shot $hero)
+      $shot = Shot $pn "tap-back"
+      Check $case "Expand" "the next tap closes the card and goes back" ($shot.H -le $h0 + 2) "height $($shot.H), was $h0"
+    } else { Check $case "Expand" "the Memory tile is found in the expanded panel" $false "no square" }
+  } finally { Stop-Panel $pn }
+}
+
+# The sheet's end (two graphics cards, a battery): a star, a Show switch,
+# the last shown card's switch (which stays), Graphics temperature and
+# Show battery, one click each; the card left out leaves the tile's title.
+function Case-SettingsEnd {
+  $case = "compact-settings-end"
+  Write-Output "$case"
+  $pn = Start-Panel $case "compact" @{ PULSE_OPEN = "settings-end"; PULSE_GPUS = "2"; PULSE_BATTERY = "64,0" }
+  try {
+    $shot = Shot $pn "shown"
+    $H = $shot.H / $pn.s
+    # From the bottom: About (34.4 and 4 under it), Show, Low memory alert,
+    # Show battery, Graphics temperature, then Graphics cards (106), whose
+    # card lines start 46 px into it, 26 apart.
+    $about = $H - 4 - 34.4
+    $batY = $about - 3 * 32 + 15.5
+    $tempY = $about - 4 * 32 + 15.5
+    $gc = $about - 4 * 32 - 106
+    $line1 = $gc + 46 + 12; $line2 = $line1 + 26
+    # The first card's star (AMD; the NVIDIA card has more memory and is on
+    # the tile): both starred.
+    ClickAt $pn $shot 42 $line1
+    $shot = Shot $pn "star"
+    $v = Saved $pn
+    Check $case "Graphics cards" "one click stars the first card too" (@($v.card_stars).Count -eq 2) "$(@($v.card_stars).Count) saved stars"
+    Check $case "Graphics cards" "no focus ring after a mouse click" ((Rings $pn $shot) -lt 8) "$(Rings $pn $shot) focus-colored pixels"
+    # The first card's Show switch: hidden.
+    ClickAt $pn $shot 354 $line1
+    $shot = Shot $pn "show-off"
+    $v = Saved $pn
+    Check $case "Graphics cards" "one click hides the first card" (@($v.cards_hidden).Count -eq 1) "$(@($v.cards_hidden).Count) hidden"
+    # The last shown card's switch stays on.
+    ClickAt $pn $shot 354 $line2
+    $shot = Shot $pn "last-shown"
+    $v = Saved $pn
+    Check $case "Graphics cards" "the last shown card stays shown" (@($v.cards_hidden).Count -eq 1) "$(@($v.cards_hidden).Count) hidden"
+    Check $case "Graphics cards" "no focus ring after a mouse click" ((Rings $pn $shot) -lt 8) "$(Rings $pn $shot) focus-colored pixels"
+    ClickAt $pn $shot 351 $tempY
+    $shot = Shot $pn "temperature-off"
+    $v = Saved $pn
+    Check $case "Graphics temperature" "one click switches it off" ($v.gpu_temp -eq $false) "saved $($v.gpu_temp)"
+    ClickAt $pn $shot 351 $batY
+    $shot = Shot $pn "battery-off"
+    $v = Saved $pn
+    Check $case "Show battery" "one click switches it off" ($v.tiles.battery -eq $false) "saved $($v.tiles.battery)"
+    Check $case "Show battery" "no focus ring after a mouse click" ((Rings $pn $shot) -lt 8) "$(Rings $pn $shot) focus-colored pixels"
+    ClickAt $pn $shot 359 23
+    $shot = Shot $pn "closed"
+    # The battery's tile is gone: its muted square (x 15, 8 px into the last
+    # row) is now the Graphics tile's colored one.
+    $bat = [U]::Count($shot, (C "98a19d"), 12, [int](13 * $pn.s), $shot.H - [int](44 * $pn.s), [int](23 * $pn.s), $shot.H - [int](30 * $pn.s))
+    Check $case "closed" "the battery's tile is gone" ($bat -lt 10) "$bat muted pixels where its square was"
+  } finally { Stop-Panel $pn }
+}
+
+# The expanded sheet: Reset brings back Alt, Shift, P in one click (a saved
+# shortcut of other keys shows it), and Detail cards' Compact acts on one.
+function Case-SettingsExpanded {
+  $case = "expanded-settings"
+  Write-Output "$case"
+  $dir = Join-Path $out "settings\$case"
+  New-Item -ItemType Directory -Force $dir | Out-Null
+  '{"hotkey":"Ctrl+Shift+F19","hotkey_last":"Ctrl+Shift+F19"}' | Set-Content (Join-Path $dir "settings.json")
+  $pn = Start-Panel $case "expanded" @{ PULSE_OPEN = "settings" }
+  try {
+    $shot = Shot $pn "shown"
+    # Detail cards: the row from y 363 (the shortcut's note takes three
+    # lines beside Reset), 55 tall, its choice from 375 to 405; Compact is
+    # the last segment.
+    ClickAt $pn $shot (363 - 22) 390
+    $shot = Shot $pn "detail-cards"
+    $v = Saved $pn
+    Check $case "Detail cards" "one click picks Compact" ($v.card_detail -eq "compact") "saved $($v.card_detail)"
+    # Reset, left of the keys (Ctrl, Shift, F19 from x 252): x 200 to 245
+    # on the row from y 219 to 291.
+    ClickAt $pn $shot 222 255
+    $shot = Shot $pn "reset"
+    $v = Saved $pn
+    Check $case "Reset" "one click goes back to Alt, Shift, P" ($v.hotkey -eq "Alt+Shift+P") "saved $($v.hotkey)"
+    Check $case "Reset" "no focus ring after a mouse click" ((Rings $pn $shot) -lt 8) "$(Rings $pn $shot) focus-colored pixels"
+  } finally { Stop-Panel $pn }
+}
+
+Case-SettingsTop
+Case-SettingsChange
+Case-SettingsEnd
+Case-SettingsExpanded
 Case-TipClick
 foreach ($v in @("expanded", "compact")) {
   Case-Star $v "drive"

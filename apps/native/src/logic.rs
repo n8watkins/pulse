@@ -189,6 +189,8 @@ pub fn parse_battery(v: &str) -> Option<pulse_readings::Battery> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpenHook {
     Settings,
+    /// Settings, scrolled to its middle.
+    SettingsMid,
     /// Settings, scrolled to its end.
     SettingsEnd,
     /// A detail card, More closed or (`memory-more`, `processor-more`) open.
@@ -200,7 +202,7 @@ pub enum OpenHook {
     Alerts,
 }
 
-/// `PULSE_OPEN=settings|settings-end|alerts|memory|memory-more|processor|processor-more|graphics|drives|network`
+/// `PULSE_OPEN=settings|settings-mid|settings-end|alerts|memory|memory-more|processor|processor-more|graphics|drives|network`
 /// (any case); anything else opens nothing. The Graphics, Drives and Network
 /// cards have no More.
 pub fn parse_open(v: &str) -> Option<OpenHook> {
@@ -208,6 +210,7 @@ pub fn parse_open(v: &str) -> Option<OpenHook> {
     let card = |card, more| Some(OpenHook::Card { card, more });
     match v.trim().to_ascii_lowercase().as_str() {
         "settings" => Some(OpenHook::Settings),
+        "settings-mid" => Some(OpenHook::SettingsMid),
         "settings-end" => Some(OpenHook::SettingsEnd),
         "alerts" => Some(OpenHook::Alerts),
         "memory" => card(Card::Memory, false),
@@ -338,6 +341,7 @@ mod tests {
     fn the_open_hook_parses() {
         assert_eq!(parse_open("settings"), Some(OpenHook::Settings));
         assert_eq!(parse_open("Settings-End"), Some(OpenHook::SettingsEnd));
+        assert_eq!(parse_open("settings-mid"), Some(OpenHook::SettingsMid));
         use crate::detail::Card;
         let card = |card, more| Some(OpenHook::Card { card, more });
         assert_eq!(parse_open(" Drives "), card(Card::Drives, false));
