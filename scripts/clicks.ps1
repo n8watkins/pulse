@@ -710,8 +710,10 @@ function Case-SettingsExpanded {
   $pn = Start-Panel $case "expanded" @{ PULSE_OPEN = "settings" }
   try {
     $shot = Shot $pn "shown"
-    # Detail cards: the row from y 346, 55 tall; Compact is its last segment.
-    ClickAt $pn $shot (363 - 22) 373
+    # Detail cards: the row from y 363 (the shortcut's note takes three
+    # lines beside Reset), 55 tall, its choice from 375 to 405; Compact is
+    # the last segment.
+    ClickAt $pn $shot (363 - 22) 390
     $shot = Shot $pn "detail-cards"
     $v = Saved $pn
     Check $case "Detail cards" "one click picks Compact" ($v.card_detail -eq "compact") "saved $($v.card_detail)"
