@@ -81,13 +81,9 @@ export struct DriveTurn {
 }
 
 export struct AppItem {
-    // 0 app, 1 head of a group (WSL), 2 sub item of a group (Linux program),
-    // 3 "Reading apps..." placeholder.
+    // 0 app, 1 the WSL machine (its row opens the WSL card), 2 a Linux
+    // program (a line of the WSL card), 3 "Reading apps..." placeholder.
     kind: int,
-    // A head with sub items: the group's id, and 0 no sub items (no chevron),
-    // 1 closed, 2 open.
-    group: string,
-    fold: int,
     letter: string,
     color: color,
     name: string,
@@ -96,15 +92,12 @@ export struct AppItem {
     frac: float,
     icon: image,
     has-icon: bool,
-    agent: bool,
-    count: string,
     // A coding-agent session (kind 2): 0 no dot, 1 idle, 2 busy; and how long
     // it has run, shown only when another session looks the same.
     state: int,
     age: string,
     // A Linux program that is a dev server: its port (":3000", ":3000 +1").
     port: string,
-    group-end: bool,
     // A Linux program with a product mark: the glyph path (24 x 24) replaces
     // the letter on a tile in the brand color (`color`).
     has-mark: bool,
@@ -1931,46 +1924,32 @@ component AppIcon inherits Rectangle {
     }
 }
 
-// The chevron of a row with sub items: down when closed, up when open. The
-// box is 28 px; the whole row is the hit area.
-component FoldChevron inherits Rectangle {
-    in property <bool> open;
-    width: 28px;
-    height: 28px;
-    Path {
-        x: 7px;
-        y: 7px;
-        width: 14px;
-        height: 14px;
-        viewbox-x: 0;
-        viewbox-y: 0;
-        viewbox-width: 24;
-        viewbox-height: 24;
-        commands: root.open ? "M6 15 L12 9 L18 15" : "M6 9 L12 15 L18 9";
-        stroke: Theme.mute;
-        stroke-width: 1.6px;
-        stroke-line-cap: round;
-        stroke-line-join: round;
-    }
-}
-
+// One row of "Top apps". The WSL row (kind 1) is a button that opens the WSL
+// card under it (round 11's `.row.tap` and `.crow.tap`): a chevron after its
+// name, the hover look, and while the card is `open` the open look with its
+// bottom corners square (the card hangs from it).
 component AppRow inherits Rectangle {
     in property <AppItem> item;
     in property <bool> last;
     in property <color> bar;
     // The compact view's rows are one line high.
     in property <bool> compact;
-    // A row with sub items was clicked (or Space or Enter pressed): its group id.
-    callback toggled(string);
-    // A group head with sub items: chevron, summary when closed, the toggle.
-    property <bool> foldable: root.item.kind == 1 && root.item.fold != 0;
-    property <bool> is-open: root.item.fold == 2;
+    in property <bool> open;
+    // Whether a click may open the card now (not under Settings).
+    in property <bool> tappable: true;
+    callback clicked;
+    property <bool> opens: root.item.kind == 1 && root.tappable;
+    property <bool> is-open: root.item.kind == 1 && root.open;
     // The row's button has the pointer over a part of it (row px): a cut
     // name on a row that opens shows its tip from the row's own pointer.
     pure function over(x: length, y: length, w: length, h: length) -> bool {
         return ta.has-hover && ta.mouse-x >= x && ta.mouse-x < x + w && ta.mouse-y >= y && ta.mouse-y < y + h;
     }
     height: Metrics.row-h(root.item.kind, root.compact);
+    background: root.is-open ? Theme.sel : (root.opens && ta.has-hover ? Theme.tap-hover : transparent);
+    border-radius: root.item.kind == 1 ? 10px : 0px;
+    border-bottom-left-radius: root.is-open ? 0px : self.border-radius;
+    border-bottom-right-radius: root.is-open ? 0px : self.border-radius;
 
     // Before the first scan of the apps has finished.
     if root.item.kind == 3: Text {
@@ -1983,15 +1962,6 @@ component AppRow inherits Rectangle {
         font-size: 13px;
         color: Theme.mute;
         vertical-alignment: center;
-    }
-
-    // Pointer over a row that opens and closes.
-    Rectangle {
-        visible: root.foldable && ta.has-hover;
-        y: 1px;
-        height: root.height - 2px;
-        border-radius: 6px;
-        background: Theme.soft;
     }
 
     // Expanded view: apps and the WSL machine, two lines.
@@ -2008,22 +1978,23 @@ component AppRow inherits Rectangle {
         nm := TipText {
             x: 36px;
             y: 5px;
-            width: root.foldable
-                ? min(self.text-width, root.width - 36px - 2px - val.preferred-width - 10px - 28px)
+            // The WSL row's name ends at 150 px (round 11), its chevron 4 px after.
+            width: root.item.kind == 1
+                ? min(self.text-width, 150px, root.width - 36px - 2px - val.preferred-width - 10px - 18px)
                 : root.width - 36px - 2px - val.preferred-width - 10px;
             height: 20px;
             text: root.item.name;
             key: "name-" + root.item.name;
             font-size: 13.5px;
             font-weight: 500;
-            use-host: root.foldable;
+            use-host: root.opens;
             host-hover: root.over(self.x, self.y, self.width, self.height);
             host-pressed: ta.pressed;
         }
 
-        if root.foldable: FoldChevron {
-            x: 36px + nm.width - 3px;
-            y: 1px;
+        if root.item.kind == 1: Chevron {
+            x: 36px + nm.width + 4px;
+            y: 8px;
             open: root.is-open;
         }
 
@@ -2082,8 +2053,10 @@ component AppRow inherits Rectangle {
     }
 
     // Compact view: an app on one line, name, thin bar, figure. The figure
-    // column has one width, so the bars line up.
-    if root.compact && root.item.kind == 0: Rectangle {
+    // column has one width, so the bars line up. The WSL row (round 11's
+    // `.crow.tap`) has its short word ("3 servers") and a chevron after the
+    // name.
+    if root.compact && root.item.kind <= 1: Rectangle {
         AppIcon {
             x: 2px;
             y: 4px;
@@ -2093,7 +2066,7 @@ component AppRow inherits Rectangle {
             img: 18px;
         }
 
-        TipText {
+        if root.item.kind == 0: TipText {
             x: 30px;
             y: 5px;
             width: root.width - 2px - 54px - 8px - 56px - 8px - 30px;
@@ -2102,6 +2075,43 @@ component AppRow inherits Rectangle {
             key: "name-" + root.item.name;
             font-size: 13px;
             font-weight: 500;
+        }
+
+        if root.item.kind == 1: HorizontalLayout {
+            x: 30px;
+            y: 5px;
+            width: root.width - 2px - 54px - 8px - 56px - 8px - 30px;
+            height: 19px;
+            alignment: start;
+            spacing: 4px;
+            Text {
+                text: root.item.name;
+                font-family: "Inter";
+                font-size: 13px;
+                font-weight: 500;
+                color: Theme.ink;
+                vertical-alignment: center;
+                min-width: self.preferred-width;
+            }
+
+            if root.item.detail != "": Text {
+                text: root.item.detail;
+                font-family: "Inter";
+                font-size: 12.5px;
+                color: Theme.mute;
+                vertical-alignment: center;
+                overflow: elide;
+                min-width: 0px;
+            }
+
+            Rectangle {
+                width: 12px;
+                Chevron {
+                    y: 3.5px;
+                    size: 12px;
+                    open: root.is-open;
+                }
+            }
         }
 
         Rectangle {
@@ -2141,85 +2151,54 @@ component AppRow inherits Rectangle {
 
         Rectangle {
             y: 28px;
-            height: root.last ? 0px : 1px;
+            height: (root.last || root.is-open) ? 0px : 1px;
             background: Theme.line;
         }
     }
 
-    // Compact view: a group head (the Linux row). With sub items it opens and
-    // closes them (chevron on the right); a bare machine is a plain row.
-    if root.compact && root.item.kind == 1: Rectangle {
-        property <length> tail: root.foldable ? 26px : 0px;
-
-        AppIcon {
-            x: 2px;
-            y: 4px;
-            width: 20px;
-            height: 20px;
-            item: root.item;
-            img: 18px;
+    // The keyboard and the pointer: the WSL row is one button.
+    fs := FocusScope {
+        focus-on-click: false;
+        enabled: root.opens;
+        accessible-role: button;
+        accessible-label: root.item.name + " details";
+        accessible-description: root.item.detail;
+        accessible-expandable: true;
+        accessible-expanded: root.is-open;
+        accessible-action-default => {
+            root.clicked();
         }
-
-        HorizontalLayout {
-            x: 30px;
-            y: 5px;
-            height: 19px;
-            width: root.width - 30px - 2px - tail - val-c.preferred-width - 8px;
-            alignment: start;
-            spacing: 6px;
-            // The name keeps its width: a long summary (with the dev server
-            // count) is the text that ends in an ellipsis.
-            Text {
-                text: root.item.name;
-                font-family: "Inter";
-                font-size: 13px;
-                font-weight: 500;
-                color: Theme.ink;
-                vertical-alignment: center;
-                overflow: elide;
-                min-width: self.preferred-width;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") {
+                root.clicked();
+                return accept;
             }
-
-            if root.item.detail != "": Text {
-                text: "· " + root.item.detail;
-                font-family: "Inter";
-                font-size: 12.5px;
-                color: Theme.mute;
-                vertical-alignment: center;
-                overflow: elide;
-                min-width: 0px;
-            }
-        }
-
-        val-c := Text {
-            x: root.width - 2px - tail - self.preferred-width;
-            y: 5px;
-            height: 19px;
-            text: root.item.value;
-            font-family: "Inter";
-            font-size: 13px;
-            font-weight: 600;
-            color: Theme.ink;
-            horizontal-alignment: right;
-            vertical-alignment: center;
-        }
-
-        if root.foldable: FoldChevron {
-            x: root.width - 28px;
-            y: 0.5px;
-            open: root.is-open;
-        }
-
-        Rectangle {
-            y: 28px;
-            height: root.last ? 0px : 1px;
-            background: Theme.line;
+            return reject;
         }
     }
 
-    // A Linux program inside WSL: indented, smaller.
-    if root.item.kind == 2: Rectangle {
-        property <length> pad: root.compact ? 4px : 8px;
+    ta := TouchArea {
+        enabled: root.opens;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    Ring {
+        active: root.opens && fs.has-focus;
+        radius: 10px;
+    }
+}
+
+// A Linux program in the WSL card (round 11's `.pr`): its 18 px icon or
+// product mark, a dot for a coding-agent session (green busy, grey idle),
+// the name (cut at 150 px, whole in a tip), the run time or port small and
+// muted, and the figure at the right.
+component LinuxLine inherits Rectangle {
+    in property <AppItem> item;
+    height: 24px;
+    Rectangle {
+        property <length> pad: 0px;
         property <length> ic: 18px;
         property <length> top: (root.height - self.ic) / 2;
         Rectangle {
@@ -2232,7 +2211,7 @@ component AppRow inherits Rectangle {
             if !root.item.has-mark: Text {
                 text: root.item.letter;
                 font-family: "Inter";
-                font-size: 10.5px;
+                font-size: 9.5px;
                 font-weight: 700;
                 color: #ffffff;
                 horizontal-alignment: center;
@@ -2259,23 +2238,21 @@ component AppRow inherits Rectangle {
         }
 
         HorizontalLayout {
-            x: parent.pad + parent.ic + 8px;
+            x: parent.pad + parent.ic + 6px;
             y: parent.top;
             height: parent.ic;
-            width: root.width - self.x - 2px - sub-val.preferred-width - 8px;
+            width: root.width - self.x - sub-val.preferred-width - 6px;
             alignment: start;
-            spacing: 0px;
+            spacing: 5px;
             // Busy or idle: a green dot, or a grey one.
             if root.item.state > 0: Rectangle {
-                width: 13px;
+                width: 7px;
                 Rectangle {
                     y: 5.5px; // centered in the 18 px row
                     width: 7px;
                     height: 7px;
                     border-radius: 3.5px;
-                    background: root.item.state == 2
-                        ? (Theme.dark ? #4ade80 : #1f9d5c)
-                        : (Theme.dark ? #5d6662 : #9aa39f);
+                    background: root.item.state == 2 ? Theme.dot : Theme.mute;
                 }
             }
             TipText {
@@ -2283,9 +2260,7 @@ component AppRow inherits Rectangle {
                 key: "name-" + root.item.name;
                 font-size: 12.5px;
                 min-width: 0px;
-            }
-            if root.item.age != "": Rectangle {
-                width: 6px;
+                max-width: 150px;
             }
             if root.item.age != "": Text {
                 text: root.item.age;
@@ -2295,9 +2270,6 @@ component AppRow inherits Rectangle {
                 vertical-alignment: center;
             }
 
-            if root.item.port != "": Rectangle {
-                width: 5px;
-            }
             if root.item.port != "": Text {
                 text: root.item.port;
                 font-family: "Inter";
@@ -2305,93 +2277,19 @@ component AppRow inherits Rectangle {
                 color: Theme.mute;
                 vertical-alignment: center;
             }
-
-            if root.item.agent: Rectangle {
-                width: 6px;
-            }
-            if root.item.agent: Rectangle {
-                width: badge-t.preferred-width + 10px;
-                height: 17px;
-                y: 0.5px;
-                border-radius: 4px;
-                background: Theme.c-cpu;
-                badge-t := Text {
-                    text: "agent";
-                    font-family: "Inter";
-                    font-size: 11.5px;
-                    font-weight: 600;
-                    color: Theme.bg;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-            }
-            if root.item.count != "": Rectangle {
-                width: 5px;
-            }
-            if root.item.count != "": Text {
-                text: root.item.count;
-                font-family: "Inter";
-                font-size: 12.5px;
-                color: Theme.mute;
-                vertical-alignment: center;
-            }
         }
 
         sub-val := Text {
-            x: root.width - 2px - self.preferred-width;
+            x: root.width - self.preferred-width;
             y: parent.top;
             height: parent.ic;
             text: root.item.value;
             font-family: "Inter";
             font-size: 12.5px;
-            font-weight: 500;
             color: Theme.mute;
             horizontal-alignment: right;
             vertical-alignment: center;
         }
-
-        Rectangle {
-            y: root.height - 1px;
-            height: (root.item.group-end && !root.compact) ? 1px : 0px;
-            background: Theme.line;
-        }
-    }
-
-    // A row with sub items is one button: click anywhere on it, or Space or
-    // Enter while it has the keyboard focus, opens or closes the list. Nothing
-    // else on a row is clickable, so the whole row can be the target.
-    fs := FocusScope {
-        focus-on-click: false;
-        enabled: root.foldable;
-        accessible-role: button;
-        accessible-label: (root.is-open ? "Collapse " : "Expand ") + root.item.name;
-        accessible-description: root.item.detail;
-        accessible-expandable: true;
-        accessible-expanded: root.is-open;
-        accessible-action-default => {
-            root.toggled(root.item.group);
-        }
-        key-pressed(e) => {
-            if (e.text == " " || e.text == "\n") {
-                root.toggled(root.item.group);
-                return accept;
-            }
-            return reject;
-        }
-    }
-
-    ta := TouchArea {
-        enabled: root.foldable;
-        clicked => {
-            root.toggled(root.item.group);
-        }
-    }
-
-    Ring {
-        y: 1px;
-        height: root.height - 2px;
-        active: root.foldable && fs.has-focus;
-        radius: 6px;
     }
 }
 
@@ -3767,10 +3665,13 @@ component CardFrame inherits Rectangle {
     in property <bool> dense;
     in property <length> body-h;
     in property <length> join: 8px;
+    // A card that hangs from a list row of its own width (the WSL card,
+    // round 11's `.lst .db`): no joiner, square top corners, 10 px below.
+    in property <bool> under-row: false;
     // The compact panel's corners; the expanded panel keeps its own also for
     // a compact card ("Detail cards" on Compact), told apart by the card's
     // width (358 px there, 362 in the compact panel).
-    property <length> radius: root.dense && root.width > 360px ? 10px : 14px;
+    property <length> radius: root.under-row ? 10px : (root.dense && root.width > 360px ? 10px : 14px);
     height: root.join + root.body-h;
     if root.join > 0px: Rectangle {
         x: root.join-x;
@@ -3784,8 +3685,8 @@ component CardFrame inherits Rectangle {
         height: root.body-h;
         background: Theme.sel;
         border-radius: root.radius;
-        border-top-left-radius: root.join > 0px && root.join-x <= 0.5px ? 0px : root.radius;
-        border-top-right-radius: root.join > 0px && root.join-x + root.join-w >= root.width - 0.5px ? 0px : root.radius;
+        border-top-left-radius: root.under-row || (root.join > 0px && root.join-x <= 0.5px) ? 0px : root.radius;
+        border-top-right-radius: root.under-row || (root.join > 0px && root.join-x + root.join-w >= root.width - 0.5px) ? 0px : root.radius;
         @children
     }
 }
@@ -5511,6 +5412,313 @@ component NetworkCard inherits Rectangle {
     }
 }
 
+// One bar of the WSL card (`wslcard::LimitRow`): its name, the bar (none when
+// `bar` is false) and the figure at the right: a small word before it, the
+// figure in bold and a small part after it ("11.8 GB" "of 16 GB").
+export struct WslLimit {
+    name: string,
+    frac: float,
+    bar: bool,
+    lead: string,
+    big: string,
+    tail: string,
+}
+
+// The WSL card's words (`wslcard::WslCard`): the line under the bars in three
+// parts (the middle one, ".wslconfig", in a code font), More's label (empty:
+// no More) and what it says with no Linux programs to list.
+export struct WslCardData {
+    source-a: string,
+    source-code: string,
+    source-b: string,
+    more-label: string,
+    none: string,
+}
+
+// The WSL card (round 11): Memory, Processors and Swap against the VM's
+// limits, where the limits come from, the Linux programs (five, then More;
+// the compact card has them all under More) and its Task Manager link in the
+// More row, or on a line of its own at the end when there is no More. It
+// hangs from the WSL row: no joiner, the row's width, square top corners.
+// The sizes add up to `wslcard::DENSE_H` (compact, More closed).
+component WslCard inherits Rectangle {
+    in property <WslCardData> d;
+    in property <[WslLimit]> limits;
+    // The lines before More, and the ones under it.
+    in property <[AppItem]> top;
+    in property <[AppItem]> rest;
+    in property <bool> dense;
+    // "Task Manager link" on Cards: the card links to it.
+    in property <bool> tm: true;
+    in property <bool> more-open;
+    callback link-clicked;
+    callback more-toggled;
+    // The card's whole height, and where its More row starts (from its top).
+    out property <length> full-h: frame.height;
+    out property <length> more-top: more-box.y + 6px;
+    out property <length> pad: root.dense ? 8px : 10px;
+    property <bool> has-more: root.d.more-label != "";
+    height: frame.height;
+    frame := CardFrame {
+        join: 0px;
+        under-row: true;
+        dense: root.dense;
+        body-h: body.preferred-height;
+        body := VerticalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            padding-top: root.pad;
+            padding-bottom: root.pad;
+            alignment: start;
+            // Round 11's `.lim`: the name in 72 px, the bar, the figure in
+            // 112 px at the right, 10 px apart; rows 4 px apart (none in the
+            // compact card).
+            VerticalLayout {
+                spacing: root.dense ? 0px : 4px;
+                for l in root.limits: Rectangle {
+                    height: 20px;
+                    Text {
+                        x: 0;
+                        width: 72px;
+                        text: l.name;
+                        font-family: "Inter";
+                        font-size: 12.5px;
+                        color: Theme.mute;
+                        vertical-alignment: center;
+                    }
+
+                    if l.bar: Rectangle {
+                        x: 82px;
+                        y: 7.5px;
+                        width: parent.width - 82px - 10px - 112px;
+                        height: 5px;
+                        border-radius: 3px;
+                        background: Theme.track;
+                        clip: true;
+                        Rectangle {
+                            x: 0;
+                            width: parent.width * l.frac;
+                            height: parent.height;
+                            border-radius: 3px;
+                            background: Theme.c-mem;
+                            animate width {
+                                duration: Theme.motion;
+                                easing: cubic-bezier(0.25, 0.1, 0.25, 1);
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        x: parent.width - 112px;
+                        width: 112px;
+                        alignment: end;
+                        spacing: 4px;
+                        if l.lead != "": Text {
+                            text: l.lead;
+                            font-family: "Inter";
+                            font-size: 12.5px;
+                            color: Theme.mute;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: l.big;
+                            font-family: "Inter";
+                            font-size: 12.5px;
+                            font-weight: 600;
+                            color: Theme.ink;
+                            vertical-alignment: center;
+                        }
+
+                        if l.tail != "": Text {
+                            text: l.tail;
+                            font-family: "Inter";
+                            font-size: 12.5px;
+                            color: Theme.mute;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            // "Limits set in .wslconfig", the file's name in a code font.
+            Rectangle {
+                height: 18px;
+                HorizontalLayout {
+                    alignment: start;
+                    if root.d.source-a != "": Text {
+                        text: root.d.source-a;
+                        font-family: "Inter";
+                        font-size: 12px;
+                        color: Theme.mute;
+                        vertical-alignment: center;
+                        min-width: self.preferred-width;
+                    }
+                    Text {
+                        text: root.d.source-code;
+                        font-family: "Consolas";
+                        font-size: 11.5px;
+                        color: Theme.mute;
+                        vertical-alignment: center;
+                        min-width: self.preferred-width;
+                    }
+
+                    Text {
+                        text: root.d.source-b;
+                        font-family: "Inter";
+                        font-size: 12px;
+                        color: Theme.mute;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        min-width: 0px;
+                    }
+                }
+            }
+
+            if root.d.none != "": Rectangle {
+                height: 8px;
+            }
+            if root.d.none != "": CardCaption {
+                text: root.d.none;
+            }
+
+            if root.top.length > 0: Rectangle {
+                height: 8px;
+            }
+            for line in root.top: LinuxLine {
+                item: line;
+            }
+
+            // More, with the Task Manager link at its right (round 11 keeps
+            // the WSL card's link there).
+            more-box := Rectangle {
+                height: root.has-more ? 32px : 0px;
+                visible: root.has-more;
+                MoreRow {
+                    y: 6px;
+                    width: parent.width - (root.tm ? 130px : 0px);
+                    open: root.more-open;
+                    label: root.d.more-label;
+                    toggled => {
+                        root.more-toggled();
+                    }
+                }
+
+                if root.tm && root.has-more: CardLink {
+                    x: parent.width - self.width + 4px;
+                    y: 7px;
+                    text: "Open Task Manager";
+                    hint: "Windows' own shortcut is Ctrl+Shift+Esc";
+                    clicked => {
+                        root.link-clicked();
+                    }
+                }
+            }
+
+            if root.more-open && root.has-more: VerticalLayout {
+                for line in root.rest: LinuxLine {
+                    item: line;
+                }
+            }
+
+            // No More: the link on a line of its own (round 11's `.tmrow`).
+            if root.tm && !root.has-more: Rectangle {
+                height: 28px;
+                CardLink {
+                    x: parent.width - self.width + 4px;
+                    y: 4px;
+                    text: "Open Task Manager";
+                    hint: "Windows' own shortcut is Ctrl+Shift+Esc";
+                    clicked => {
+                        root.link-clicked();
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The WSL row of "Top apps" and the WSL card that opens under it, in both
+// panels (round 11's `.row.tap` or `.crow.tap` and its `.lst` card). The card
+// grows from the row (the list below moves with it) and leaves 6 px under
+// it. `sized` tells the panel the row's whole height with the card open and
+// where More starts, from the row's top, for scrolling it into view.
+component WslRow inherits Rectangle {
+    in property <AppItem> item;
+    in property <bool> last;
+    in property <color> bar;
+    in property <bool> compact;
+    in property <bool> open;
+    in property <bool> tappable;
+    in property <WslCardData> d;
+    in property <[WslLimit]> limits;
+    in property <[AppItem]> top;
+    in property <[AppItem]> rest;
+    in property <bool> dense;
+    in property <bool> tm;
+    in property <bool> more-open;
+    callback clicked;
+    callback link-clicked;
+    callback more-toggled;
+    callback sized(length, length);
+    property <length> row-h: Metrics.row-h(1, root.compact);
+    property <length> target: root.open ? card.full-h + 6px : 0px;
+    property <length> card-h: root.target;
+    property <length> whole: root.row-h + card.full-h + 6px;
+    property <length> more-at: root.row-h + card.more-top;
+    animate card-h {
+        duration: Theme.card-motion;
+        easing: cubic-bezier(0.33, 1, 0.68, 1);
+    }
+    height: root.row-h + root.card-h;
+    init => {
+        root.sized(root.whole, root.more-at);
+    }
+    changed whole => {
+        root.sized(root.whole, root.more-at);
+    }
+    changed more-at => {
+        root.sized(root.whole, root.more-at);
+    }
+    AppRow {
+        y: 0;
+        width: root.width;
+        item: root.item;
+        last: root.last;
+        bar: root.bar;
+        compact: root.compact;
+        open: root.open;
+        tappable: root.tappable;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    Rectangle {
+        y: root.row-h;
+        width: root.width;
+        height: root.card-h;
+        clip: true;
+        visible: root.card-h > 0.5px;
+        card := WslCard {
+            y: 0;
+            width: parent.width;
+            d: root.d;
+            limits: root.limits;
+            top: root.top;
+            rest: root.rest;
+            dense: root.dense;
+            tm: root.tm;
+            more-open: root.more-open;
+            link-clicked => {
+                root.link-clicked();
+            }
+            more-toggled => {
+                root.more-toggled();
+            }
+        }
+    }
+}
+
 export component PanelWindow inherits Window {
     // The current problems, for the alert line on the title row (empty: no
     // line, the title row has only "Pulse" and its buttons).
@@ -5713,8 +5921,18 @@ export component PanelWindow inherits Window {
     callback settings-hidden;
     // The header button: switch between the expanded and the compact view.
     callback view-toggled;
-    // A row with sub items (its group id): open or close its list.
-    callback group-toggled(string);
+    // The WSL card (6, `card`): its words, bars and Linux programs (before
+    // More and under it), and the WSL row's place in the list (the rows
+    // above it are apps, one row height each).
+    in property <WslCardData> wsl-card;
+    in property <[WslLimit]> wsl-limits;
+    in property <[AppItem]> wsl-top;
+    in property <[AppItem]> wsl-rest;
+    in property <int> wsl-at: 0;
+    // From the WSL row: its whole height with the card open, and where More
+    // starts, from the row's top.
+    property <length> wsl-whole: 0px;
+    property <length> wsl-more-at: 0px;
 
     title: "Pulse";
     width: 380px;
@@ -5814,9 +6032,15 @@ export component PanelWindow inherits Window {
     // The card being shown: the open one, and while one closes, that one.
     property <int> shown-card: 0;
     changed card => {
-        if (root.card != 0) {
+        if (root.card == 6) {
+            // The WSL card opens at its top: once it has grown, the list
+            // scrolls just enough to show it whole, never past the WSL row.
             root.shown-card = root.card;
-            if (root.card >= 3) {
+            wsl-timer.more = false;
+            wsl-timer.running = true;
+        } else if (root.card != 0) {
+            root.shown-card = root.card;
+            if (root.card >= 3 && root.card <= 5) {
                 // A low card opens showing its top, and the list over it
                 // from its heading, ending on a whole row (`low-target`).
                 low-scroll.to-top();
@@ -5836,7 +6060,15 @@ export component PanelWindow inherits Window {
     // the card up to its More row; left there, the shrunken card showed only
     // that row under the tiles, with the list right after it.
     changed card-more => {
-        if (root.card-more && root.card != 0 && !root.more-from-start) {
+        if (root.shown-card == 6) {
+            // The WSL card: More opened shows what it adds (More at the top
+            // at most); More closed takes the card back to its top. Closing
+            // the card leaves the list where it is.
+            if (root.card == 6 && !(root.card-more && root.more-from-start)) {
+                wsl-timer.more = root.card-more;
+                wsl-timer.running = true;
+            }
+        } else if (root.card-more && root.card != 0 && !root.more-from-start) {
             reveal-timer.running = true;
         } else if (!root.card-more) {
             reveal-timer.running = false;
@@ -5845,6 +6077,27 @@ export component PanelWindow inherits Window {
             }
             main.to-top();
         }
+    }
+    // The WSL card in view, once it has grown: the WSL row at the top at most
+    // (or with `more`, its More row), else just enough to show the card's end.
+    wsl-timer := Timer {
+        in-out property <bool> more: false;
+        interval: Theme.card-motion + 30ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if (root.card == 6) {
+                root.wsl-reveal(self.more);
+            }
+        }
+    }
+    function wsl-reveal(more: bool) {
+        let list-y = root.card-h + root.head-gap + 34px;
+        let top = list-y + root.wsl-at * Metrics.row-h(0, root.compact);
+        let bottom = top + root.wsl-whole;
+        let stop = more ? top + root.wsl-more-at - (root.dense-cards ? 8px : 10px) : top;
+        let x = max(0px, min(bottom - main.height, stop));
+        main.reveal(x, x, bottom);
     }
     reveal-timer := Timer {
         interval: Theme.card-motion + 30ms;
@@ -5881,7 +6134,7 @@ export component PanelWindow inherits Window {
     // its own block below, gated by its number (for example `full: root.card
     // == 4 ? drv.full-h : 0px`); the blocks are apart so that each card's
     // change merges alone.
-    property <bool> low-open: root.card >= 3;
+    property <bool> low-open: root.card >= 3 && root.card <= 5;
     // Graphics (3): its whole height (More as it is), where its More row
     // starts and where the row above More starts; 0 when it is not open.
     property <length> gpu-low-full: root.card == 3 ? gpu.full-h : 0px;
@@ -6331,13 +6584,41 @@ export component PanelWindow inherits Window {
             width: root.width - 2 * root.px;
             alignment: start;
             spacing: 0px;
-            for item[i] in root.apps: AppRow {
-                item: item;
-                last: i == root.apps.length - 1;
-                bar: root.bar;
-                compact: root.compact;
-                toggled(group) => {
-                    root.group-toggled(group);
+            for item[i] in root.apps: VerticalLayout {
+                if item.kind != 1: AppRow {
+                    item: item;
+                    last: i == root.apps.length - 1;
+                    bar: root.bar;
+                    compact: root.compact;
+                }
+                // The WSL row, and its card under it (round 11).
+                if item.kind == 1: WslRow {
+                    item: item;
+                    last: i == root.apps.length - 1;
+                    bar: root.bar;
+                    compact: root.compact;
+                    open: root.card == 6;
+                    tappable: root.cards-tappable;
+                    d: root.wsl-card;
+                    limits: root.wsl-limits;
+                    top: root.wsl-top;
+                    rest: root.wsl-rest;
+                    dense: root.dense-cards;
+                    tm: root.tm-cards;
+                    more-open: root.card == 6 && root.card-more;
+                    clicked => {
+                        root.card-toggled(6);
+                    }
+                    link-clicked => {
+                        root.card-link(6);
+                    }
+                    more-toggled => {
+                        root.card-more-toggled();
+                    }
+                    sized(whole, more-at) => {
+                        root.wsl-whole = whole;
+                        root.wsl-more-at = more-at;
+                    }
                 }
             }
         }

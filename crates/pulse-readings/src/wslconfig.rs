@@ -193,7 +193,16 @@ mod tests {
 
     #[test]
     fn bad_sizes_are_none() {
-        for bad in ["", "GB", "8.5GB", "-1GB", "8 gigs", "8PB", "lots", "99999999999999999999"] {
+        for bad in [
+            "",
+            "GB",
+            "8.5GB",
+            "-1GB",
+            "8 gigs",
+            "8PB",
+            "lots",
+            "99999999999999999999",
+        ] {
             assert_eq!(parse_size(bad), None, "{bad:?}");
         }
         assert_eq!(parse_size("18446744073709551615TB"), None);

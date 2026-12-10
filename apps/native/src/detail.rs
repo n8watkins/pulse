@@ -23,16 +23,19 @@ pub enum Card {
     Graphics = 3,
     Drives = 4,
     Network = 5,
+    /// The WSL card, opened by the WSL row of "Top apps" (see `wslcard`).
+    Wsl = 6,
 }
 
 impl Card {
     /// Every card, for what must hold for all of them.
-    pub const ALL: [Card; 5] = [
+    pub const ALL: [Card; 6] = [
         Card::Memory,
         Card::Processor,
         Card::Graphics,
         Card::Drives,
         Card::Network,
+        Card::Wsl,
     ];
 
     pub fn from_index(i: i32) -> Option<Self> {
@@ -42,6 +45,7 @@ impl Card {
             3 => Some(Card::Graphics),
             4 => Some(Card::Drives),
             5 => Some(Card::Network),
+            6 => Some(Card::Wsl),
             _ => None,
         }
     }
@@ -78,6 +82,9 @@ pub fn dense_height(card: Card) -> f32 {
         // room under the top tiles: the room it needs over the row grows
         // with what the PC has (see [`dense_low_heights`]).
         Card::Graphics | Card::Drives | Card::Network => 0.0,
+        // The WSL card opens under the WSL row, the first of the compact
+        // list: `view::compact_tiles_top` keeps room for it there.
+        Card::Wsl => 0.0,
     }
 }
 
@@ -2899,7 +2906,8 @@ mod tests {
         assert_eq!(Card::from_index(0), None);
         assert_eq!(Card::from_index(3), Some(Card::Graphics));
         assert_eq!(Card::from_index(4), Some(Card::Drives));
-        assert_eq!(Card::from_index(6), None);
+        assert_eq!(Card::from_index(6), Some(Card::Wsl));
+        assert_eq!(Card::from_index(7), None);
         assert_eq!(Card::from_index(5), Some(Card::Network));
         assert_eq!(ghz(3_800), "3.8 GHz");
     }

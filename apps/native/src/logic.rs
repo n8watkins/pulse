@@ -202,7 +202,7 @@ pub enum OpenHook {
     Alerts,
 }
 
-/// `PULSE_OPEN=settings|settings-mid|settings-end|alerts|memory|memory-more|processor|processor-more|graphics|drives|network`
+/// `PULSE_OPEN=settings|settings-mid|settings-end|alerts|memory|memory-more|processor|processor-more|graphics|drives|network|wsl|wsl-more`
 /// (any case); anything else opens nothing. The Graphics, Drives and Network
 /// cards have no More.
 pub fn parse_open(v: &str) -> Option<OpenHook> {
@@ -221,6 +221,9 @@ pub fn parse_open(v: &str) -> Option<OpenHook> {
         "drives" => card(Card::Drives, false),
         "graphics" => card(Card::Graphics, false),
         "network" => card(Card::Network, false),
+        // The WSL card, More closed or open.
+        "wsl" => card(Card::Wsl, false),
+        "wsl-more" => card(Card::Wsl, true),
         _ => None,
     }
 }
@@ -353,6 +356,8 @@ mod tests {
         assert_eq!(parse_open("Graphics"), card(Card::Graphics, false));
         assert_eq!(parse_open("Network"), card(Card::Network, false));
         assert_eq!(parse_open("network-more"), None);
+        assert_eq!(parse_open(" WSL "), card(Card::Wsl, false));
+        assert_eq!(parse_open("wsl-More"), card(Card::Wsl, true));
         use crate::history::Range;
         assert_eq!(parse_range("24h"), Some(Range::Hour24));
         assert_eq!(parse_range(" 3M "), Some(Range::Min3));

@@ -9,8 +9,9 @@ use crate::notice;
 use crate::record::{self, Mods, Pressed, Step};
 use crate::stars;
 use crate::tray;
-use crate::view::{self, AppView, Bottom, Dot, Fold, History, Picks, RowKind};
+use crate::view::{self, AppView, Bottom, Dot, History, Picks, RowKind};
 use crate::win::{self, Hwnd};
+use crate::wslcard;
 use pulse_platform::hotkey::{Combo, Listener};
 use pulse_platform::{
     Appearance, CardDetail, Choice, CompactTaps, HistoryRange, LongCards, PanelView, Settings,
@@ -68,8 +69,10 @@ struct Config {
     hide: Option<String>,
     /// PULSE_VIEW=compact|expanded: start in that view whatever the settings file says.
     view: Option<PanelView>,
-    /// PULSE_WSL_OPEN=0|1: start with the Linux list closed or open, in both views.
-    wsl_open: Option<bool>,
+    /// PULSE_WSLCONFIG=none|unreadable|<path>: the WSL card's `.wslconfig`
+    /// is missing, cannot be read, or is that file (the sample run has its
+    /// own limits otherwise).
+    wslconfig: Option<String>,
     /// PULSE_DEMO_SHORTCUT=recording|keys|taken|failed|invalid: show that state of the
     /// shortcut field without any key press (for screenshots).
     demo_shortcut: Option<String>,
@@ -108,11 +111,10 @@ impl Config {
             view: std::env::var("PULSE_VIEW")
                 .ok()
                 .and_then(|v| PanelView::parse(&v)),
-            wsl_open: match std::env::var("PULSE_WSL_OPEN").as_deref() {
-                Ok("1") => Some(true),
-                Ok("0") => Some(false),
-                _ => None,
-            },
+            wslconfig: std::env::var("PULSE_WSLCONFIG")
+                .ok()
+                .map(|v| v.trim().to_owned())
+                .filter(|v| !v.is_empty()),
             demo_shortcut: std::env::var("PULSE_DEMO_SHORTCUT")
                 .ok()
                 .filter(|v| !v.is_empty()),
@@ -345,6 +347,45 @@ struct Panel {
     /// "Compact panel taps" on Expand: a tap in the compact panel shows the
     /// expanded one with that card, until the card closes. Not saved.
     expanded_for_card: Cell<bool>,
+    /// The WSL card's bars and its Linux programs, before More and under it.
+    wsl_limits: Rc<VecModel<WslLimit>>,
+    wsl_top: Rc<VecModel<AppItem>>,
+    wsl_rest: Rc<VecModel<AppItem>>,
+    /// Where the WSL card's limits come from: `PULSE_WSLCONFIG`, else the
+    /// sample's own (`PULSE_SAMPLE=1`), else `%UserProfile%\.wslconfig`.
+    wslconfig: WslConfigSource,
+}
+
+/// Where the WSL card reads `.wslconfig` from.
+enum WslConfigSource {
+    /// `%UserProfile%\.wslconfig`, read each time the open card is drawn (a
+    /// small file; an edit shows at once).
+    Profile,
+    /// A fixed answer (the sample run, `PULSE_WSLCONFIG=none|unreadable`).
+    Fixed(pulse_readings::wslconfig::WslConfig),
+    /// `PULSE_WSLCONFIG=<path>`.
+    File(std::path::PathBuf),
+}
+
+impl WslConfigSource {
+    fn new(hook: Option<&str>, sample: bool) -> Self {
+        use pulse_readings::wslconfig::{WslConfig, parse};
+        match hook {
+            Some(v) if v.eq_ignore_ascii_case("none") => Self::Fixed(WslConfig::Missing),
+            Some(v) if v.eq_ignore_ascii_case("unreadable") => Self::Fixed(WslConfig::Unreadable),
+            Some(path) => Self::File(path.into()),
+            None if sample => Self::Fixed(WslConfig::Found(parse(crate::wslcard::SAMPLE_CONFIG))),
+            None => Self::Profile,
+        }
+    }
+
+    fn read(&self) -> pulse_readings::wslconfig::WslConfig {
+        match self {
+            Self::Profile => pulse_readings::wslconfig::read(),
+            Self::Fixed(c) => c.clone(),
+            Self::File(p) => pulse_readings::wslconfig::read_at(p),
+        }
+    }
 }
 
 /// The open card's figures, built while the newest reading is locked and
@@ -355,6 +396,7 @@ enum CardView {
     Drives(DrivesCardData, Vec<DriveItem>, f32),
     Graphics(GpuCardData, detail::GraphicsCard),
     Network(NetCardData, Vec<detail::AdapterRow>),
+    Wsl(Box<wslcard::WslCard>),
 }
 
 /// A second start or `--quit` that arrived before the window existed.
@@ -476,10 +518,16 @@ impl Panel {
         if self.card.get() == Some(Card::Network) && !bottom.net {
             self.close_card();
         }
+        // The WSL card closes when WSL stops (its row is gone).
+        if self.card.get() == Some(Card::Wsl) && l.snap.wsl.is_none() {
+            self.close_card();
+        }
         // "Detail cards" on Compact: the short cards in either panel.
         let dense = mode.view == PanelView::Compact
             || self.settings.borrow().card_detail == CardDetail::Compact;
-        let card = self.card_view(&l.snap, &l.extra, l.listed, dense);
+        let card = self.card_view(&l.snap, &l.extra, l.listed, dense, mode.sort);
+        // The WSL row's place in the list: the rows above it are apps.
+        let wsl_at = v.apps.iter().position(|r| r.kind == RowKind::Wsl);
         let set_cards = view::set_cards(&l.snap.gpus, &l.snap.gpu_detail, &mode.picks);
         let net_icon = detail::tile_icon(&l.snap.net_detail, l.listed);
         drop(guard);
@@ -567,8 +615,36 @@ impl Panel {
                     }),
                 );
             }
+            Some(CardView::Wsl(c)) => {
+                let c = *c;
+                let [a, code, b] = c.source;
+                self.ui.set_wsl_card(WslCardData {
+                    source_a: a.into(),
+                    source_code: code.into(),
+                    source_b: b.into(),
+                    more_label: c.more_label.into(),
+                    none: c.none.into(),
+                });
+                fill(
+                    &self.wsl_limits,
+                    c.limits.into_iter().map(|r| WslLimit {
+                        name: r.name.into(),
+                        frac: r.frac,
+                        bar: r.bar,
+                        lead: r.lead.into(),
+                        big: r.big.into(),
+                        tail: r.tail.into(),
+                    }),
+                );
+                let mut lines = c.lines.into_iter().map(|a| self.app_item(a));
+                let top: Vec<AppItem> = lines.by_ref().take(c.shown).collect();
+                fill(&self.wsl_top, top.into_iter());
+                fill(&self.wsl_rest, lines);
+            }
             None => {}
         }
+        self.ui
+            .set_wsl_at(wsl_at.and_then(|i| i32::try_from(i).ok()).unwrap_or(0));
         let ui = &self.ui;
         // The view, the Linux list and the tiles that are shown set the
         // height; the window follows (the panel grows or shrinks upward from
@@ -664,12 +740,6 @@ impl Panel {
                 RowKind::Sub => 2,
                 RowKind::Reading => 3,
             },
-            group: a.group.into(),
-            fold: match a.fold {
-                Fold::None => 0,
-                Fold::Closed => 1,
-                Fold::Open => 2,
-            },
             has_icon: icon.is_some(),
             icon: icon.unwrap_or_default(),
             letter: SharedString::from(a.letter),
@@ -678,8 +748,6 @@ impl Panel {
             detail: a.detail.into(),
             value: a.value.into(),
             frac: a.frac,
-            agent: a.agent,
-            count: a.count.into(),
             state: match a.dot {
                 Dot::None => 0,
                 Dot::Idle => 1,
@@ -687,7 +755,6 @@ impl Panel {
             },
             age: a.age.into(),
             port: a.port.into(),
-            group_end: a.group_end,
             has_mark: a.mark.is_some(),
             mark_path: a.mark.map(|m| m.path).unwrap_or_default().into(),
             mark_dark_ink: a.mark.is_some_and(|m| m.dark_ink),
@@ -705,6 +772,7 @@ impl Panel {
         extra: &view::Extra,
         listed: bool,
         dense: bool,
+        sort: Sort,
     ) -> Option<CardView> {
         match self.card.get()? {
             Card::Memory => Some(self.memory_view(snap, dense)),
@@ -712,6 +780,15 @@ impl Panel {
             Card::Graphics => Some(self.graphics_view(snap, dense)),
             Card::Drives => Some(self.drives_view(snap, extra, dense)),
             Card::Network => Some(self.network_view(snap, listed, dense)),
+            Card::Wsl => {
+                let config = self.wslconfig.read();
+                let ask = wslcard::WslAsk {
+                    dense,
+                    sort,
+                    config: &config,
+                };
+                wslcard::build(snap, ask).map(|c| CardView::Wsl(Box::new(c)))
+            }
         }
     }
 
@@ -1020,7 +1097,7 @@ impl Panel {
     /// that hides on blur goes away by itself.
     fn card_link(&self, which: i32) {
         match Card::from_index(which) {
-            Some(Card::Memory | Card::Processor) => {
+            Some(Card::Memory | Card::Processor | Card::Wsl) => {
                 win::open_program(detail::TASK_MANAGER);
             }
             Some(Card::Graphics) => {
@@ -1050,14 +1127,13 @@ impl Panel {
         }
     }
 
-    /// What the panel shows now: the sort, the view and the Linux list.
+    /// What the panel shows now: the sort, the view and the tiles.
     fn mode(&self) -> view::Mode {
         let view = self.view();
         let s = self.settings.borrow();
         view::Mode {
             sort: s.sort,
             view,
-            open: s.groups_open.clone(),
             shown: s.tiles,
             picks: Picks {
                 drives: s.drive_stars.clone(),
@@ -1197,15 +1273,6 @@ impl Panel {
         self.settings.borrow_mut().view = now.other();
         self.save();
         self.sync_settings_ui();
-        self.apply_latest();
-    }
-
-    /// A row with sub items (its group id): open or close its list in the
-    /// current view, and remember it.
-    fn toggle_group(&self, id: &str) {
-        let view = self.view();
-        self.settings.borrow_mut().groups_open.toggle(view, id);
-        self.save();
         self.apply_latest();
     }
 
@@ -1802,6 +1869,9 @@ fn spawn_reader(
         let stress = std::env::var_os("PULSE_STRESS").is_some();
         let warn = std::env::var_os("PULSE_WARN").is_some();
         let no_apps = std::env::var_os("PULSE_NOAPPS").is_some();
+        // A development knob: WSL not running (`off`), or running many
+        // Linux programs (`many`), for the WSL card's cases.
+        let wsl_knob = std::env::var("PULSE_WSL").ok();
         // A development knob: the Network card's cases (see `logic::apply_net`).
         let net_knob = std::env::var("PULSE_NET").ok();
         let drives_sim = std::env::var("PULSE_DRIVES")
@@ -1877,6 +1947,15 @@ fn spawn_reader(
                 snap.apps.clear();
                 snap.apps_by_cpu.clear();
                 snap.wsl = None;
+            }
+            match wsl_knob.as_deref().map(str::trim) {
+                Some("off") => snap.wsl = None,
+                Some("many") => {
+                    if let Some(w) = snap.wsl.as_mut() {
+                        view::many_linux_programs(w);
+                    }
+                }
+                _ => {}
             }
             if let Some(b) = &battery {
                 // A development knob: a pretend battery.
@@ -2009,11 +2088,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(v) = cfg.view {
         settings.view = v;
     }
-    if let Some(open) = cfg.wsl_open {
-        for view in [PanelView::Expanded, PanelView::Compact] {
-            settings.groups_open.set(view, view::GROUP_WSL, open);
-        }
-    }
     if let Some(hide) = cfg.hide.as_deref() {
         settings.tiles = logic::apply_hide(settings.tiles, hide);
     }
@@ -2117,6 +2191,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     ui.set_net_adapters(ModelRc::from(net_adapters.clone()));
     let set_cards = Rc::new(VecModel::<SetCard>::default());
     ui.set_set_cards(ModelRc::from(set_cards.clone()));
+    let wsl_limits = Rc::new(VecModel::<WslLimit>::default());
+    ui.set_wsl_limits(ModelRc::from(wsl_limits.clone()));
+    let wsl_top = Rc::new(VecModel::<AppItem>::default());
+    ui.set_wsl_top(ModelRc::from(wsl_top.clone()));
+    let wsl_rest = Rc::new(VecModel::<AppItem>::default());
+    ui.set_wsl_rest(ModelRc::from(wsl_rest.clone()));
     let shown = Arc::new(AtomicBool::new(false));
     let knobs = Knobs {
         refresh: Arc::new(AtomicU8::new(settings.hidden_refresh_s)),
@@ -2206,6 +2286,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         net_adapters,
         set_cards,
         expanded_for_card: Cell::new(false),
+        wsl_limits,
+        wsl_top,
+        wsl_rest,
+        wslconfig: WslConfigSource::new(cfg.wslconfig.as_deref(), cfg.sample),
     });
     PANEL.with(|p| *p.borrow_mut() = Some(panel.clone()));
     panel.sync_settings_ui();
@@ -2228,9 +2312,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .ui
         .on_settings_hidden(|| with_panel(|p| p.close_settings()));
     panel.ui.on_view_toggled(|| with_panel(|p| p.toggle_view()));
-    panel
-        .ui
-        .on_group_toggled(|id| with_panel(|p| p.toggle_group(&id)));
     panel.ui.on_sort_picked(|i| {
         with_panel(|p| {
             p.set_sort(if i == 1 {
