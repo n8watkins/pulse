@@ -44,6 +44,7 @@ mod win;
 mod wlan;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod wsl;
+pub mod wslconfig;
 
 /// One reading of the machine. Sizes are bytes.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
