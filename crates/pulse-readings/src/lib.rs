@@ -516,6 +516,10 @@ pub struct Wsl {
     /// processes, not only those among `procs`. `None` when it could not be
     /// read: then no count is shown, never a wrong one.
     pub dev_servers: Option<u32>,
+    /// The VM's swap in use, bytes (`SwapTotal` less `SwapFree` of its
+    /// `/proc/meminfo`), read in the same single query as `procs`, so only
+    /// while the default distro runs. `None` when it could not be read.
+    pub swap_used: Option<u64>,
 }
 
 impl Wsl {
@@ -831,6 +835,8 @@ impl Source for Sample {
             .collect(),
             // The two with ports above, and one small server not among the rows.
             dev_servers: Some(3),
+            // Round 11's 1.2 GB.
+            swap_used: Some(GB + 205 * MB),
         });
         let gpus = sample_gpus(self.cards, busy);
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]

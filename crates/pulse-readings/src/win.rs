@@ -713,6 +713,7 @@ impl Source for Windows {
                     procs: found.procs,
                     sessions: found.sessions,
                     dev_servers: found.dev_servers,
+                    swap_used: found.swap_used,
                 }
             });
             if wsl.is_none() {

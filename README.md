@@ -321,7 +321,9 @@ The card shows, from the top:
 
 - Memory: the VM's memory in use (the `vmmemWSL` process, the same figure as the row) against the VM's memory limit, as a bar and "11.8 GB of 16 GB".
 - Processors: how many of the PC's logical processors the VM keeps busy (its share of the whole PC times their number, "3.1 busy") against the VM's processor limit ("of 14").
-- Swap: the VM's swap limit only, "up to 4 GB" ("Off" with `swap=0`), with no bar: how much swap is in use can be read only inside the VM, and Pulse does not run anything in it for this.
+- Swap: the VM's swap in use against its swap limit, as a bar and "1.2 GB of 4 GB" ("Off" with `swap=0`).
+  The figure in use is `SwapTotal` less `SwapFree` from the VM's `/proc/meminfo`, read by the same single Linux query that lists the programs (see "Coding-agent sessions in the WSL card"): no second call, and only while the default distro runs, so it never starts or wakes the VM.
+  Until that query has answered (or when it fails), the row shows the limit alone, "up to 4 GB", with no bar.
 - Where the limits come from: "Limits set in .wslconfig", "No .wslconfig: WSL's defaults for this PC", ".wslconfig sets no limits: WSL's defaults for this PC", or, with some keys set, "Memory from .wslconfig, WSL's defaults for the rest".
   When the file is there but cannot be read, the bars and the limits are left out ("... could not be read: limits not known") and only the figures in use show.
 - The Linux programs (see below): the first five, then "More" with how many more; the compact card ("Detail cards" on Compact, and the compact panel) lists them all under More ("8 Linux programs").
@@ -373,7 +375,7 @@ Two sessions of the same agent in the same folder show how long each has run ("2
 Long folder names end in an ellipsis.
 Without a readable folder, the row shows the agent alone.
 
-How it is read: the same single `wsl.exe -e sh -c "..."` call as before (WSL is never started by Pulse), now also printing the parent and start of every process (`/proc/<pid>/stat`), the working folder of every process (`ls -l /proc/[0-9]*/cwd`, at most 400 lines), the home folder and the uptime.
+How it is read: the same single `wsl.exe -e sh -c "..."` call as before (WSL is never started by Pulse), now also printing the parent and start of every process (`/proc/<pid>/stat`), the working folder of every process (`ls -l /proc/[0-9]*/cwd`, at most 400 lines), the home folder, the uptime and the swap lines of `/proc/meminfo`.
 The `ps` part is cut to the 120 biggest processes by memory with each line cut to 240 characters, so the output stays bounded and an agent, being big, is not cut off.
 
 ## Dev servers in the WSL card
@@ -448,7 +450,7 @@ Environment hooks, for tests and screenshots:
   It wins over the Appearance setting (System, Light, Dark, saved as `appearance` in `settings.json`; System follows the window's light or dark state, which winit reports on every platform).
 - `PULSE_VIEW=compact|expanded` starts in that view whatever `settings.json` says (the saved field is `view`, expanded by default).
   The header button switches between the views and saves the choice.
-- `PULSE_WSL=off|many`: WSL not running (no WSL row), or running the most Linux programs the reader keeps (12), for the WSL card's cases.
+- `PULSE_WSL=off|many|noswap`: WSL not running (no WSL row), running the most Linux programs the reader keeps (12), or with its swap in use not read (the limit alone), for the WSL card's cases.
 - `PULSE_WSLCONFIG=none|unreadable|<path>`: the WSL card's `.wslconfig` is missing, cannot be read, or is that file.
   Without it the sample run (`PULSE_SAMPLE=1`) has round 11's limits (16 GB, 14 processors, 4 GB of swap) and the real reader reads `%UserProfile%\.wslconfig`.
 - `PULSE_SELFTEST=1` with `PULSE_REPORT=<path>` opens and closes the panel five times and writes `{"shell":"native","open_ms":[...]}`.

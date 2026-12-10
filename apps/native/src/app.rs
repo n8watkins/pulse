@@ -1869,8 +1869,9 @@ fn spawn_reader(
         let stress = std::env::var_os("PULSE_STRESS").is_some();
         let warn = std::env::var_os("PULSE_WARN").is_some();
         let no_apps = std::env::var_os("PULSE_NOAPPS").is_some();
-        // A development knob: WSL not running (`off`), or running many
-        // Linux programs (`many`), for the WSL card's cases.
+        // A development knob: WSL not running (`off`), running many Linux
+        // programs (`many`), or with its swap in use not read (`noswap`),
+        // for the WSL card's cases.
         let wsl_knob = std::env::var("PULSE_WSL").ok();
         // A development knob: the Network card's cases (see `logic::apply_net`).
         let net_knob = std::env::var("PULSE_NET").ok();
@@ -1953,6 +1954,11 @@ fn spawn_reader(
                 Some("many") => {
                     if let Some(w) = snap.wsl.as_mut() {
                         view::many_linux_programs(w);
+                    }
+                }
+                Some("noswap") => {
+                    if let Some(w) = snap.wsl.as_mut() {
+                        w.swap_used = None;
                     }
                 }
                 _ => {}

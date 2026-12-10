@@ -226,6 +226,8 @@
   { "name": "wsl-noconfig-expanded-light", "env": { "PULSE_SAMPLE": "1", "PULSE_WSLCONFIG": "none", "PULSE_THEME": "light", "PULSE_VIEW": "expanded", "PULSE_OPEN": "wsl" } },
   { "name": "wsl-noconfig-compact-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_WSLCONFIG": "none", "PULSE_THEME": "dark", "PULSE_VIEW": "compact", "PULSE_OPEN": "wsl" } },
   { "name": "wsl-unreadable-compact-light", "env": { "PULSE_SAMPLE": "1", "PULSE_WSLCONFIG": "unreadable", "PULSE_THEME": "light", "PULSE_VIEW": "compact", "PULSE_OPEN": "wsl" } },
+  { "name": "wsl-noswap-compact-light", "env": { "PULSE_SAMPLE": "1", "PULSE_WSL": "noswap", "PULSE_THEME": "light", "PULSE_VIEW": "compact", "PULSE_OPEN": "wsl" } },
+  { "name": "wsl-noswap-expanded-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_WSL": "noswap", "PULSE_THEME": "dark", "PULSE_VIEW": "expanded", "PULSE_OPEN": "wsl" } },
   { "name": "wsl-off-expanded-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_WSL": "off", "PULSE_THEME": "dark", "PULSE_VIEW": "expanded" } },
   { "name": "wsl-off-compact-light", "env": { "PULSE_SAMPLE": "1", "PULSE_WSL": "off", "PULSE_THEME": "light", "PULSE_VIEW": "compact" } },
   { "name": "wsl-many-expanded-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_WSL": "many", "PULSE_THEME": "dark", "PULSE_VIEW": "expanded", "PULSE_OPEN": "wsl-more" } },

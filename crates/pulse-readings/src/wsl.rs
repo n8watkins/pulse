@@ -40,7 +40,8 @@ pub(crate) use servers::find_servers;
 /// - the processor times, parent and start of all processes
 ///   (`/proc/<pid>/stat`). `ps` can only report a lifetime average, so the
 ///   live processor use is the difference between two dumps of the times;
-/// - the home folder and the uptime (to turn a start into a run time);
+/// - the home folder and the uptime (to turn a start into a run time), and
+///   the VM's swap lines of `/proc/meminfo` (the WSL card's swap in use);
 /// - the working folder of every process (`ls -l` of `/proc/<pid>/cwd`, at
 ///   most 400 lines; only the user's own processes are readable, which is
 ///   every session);
@@ -53,7 +54,7 @@ pub(crate) use servers::find_servers;
 ///   is a comma again for the last command.
 ///
 /// There is no quote character in it: `wsl.exe` would mangle it.
-pub(crate) const PS_COMMAND: &str = "ps -eo pid=,rss=,comm=,args= --sort=-rss | head -n 120 | cut -c1-240; echo @@PULSE_STAT; cat /proc/[0-9]*/stat 2>/dev/null; echo @@PULSE_META; echo H=$HOME; cat /proc/uptime; echo @@PULSE_CWD; ls -l /proc/[0-9]*/cwd 2>/dev/null | head -n 400; echo @@PULSE_PORTS; set -f; IFS=; S=$(ss -ltnpH 2>/dev/null || echo @@PULSE_NOSS); printf %s $S | head -n 300; echo; L=$(printf %s $S | grep -o pid=[0-9]* | cut -d= -f2 | sort -nu | head -n 100 | paste -sd,); echo @@PULSE_LPS; [ ${#L} -gt 0 ] && ps -o pid=,rss=,comm=,args= -p $L 2>/dev/null | cut -c1-240; echo @@PULSE_LCWD; IFS=,; [ ${#L} -gt 0 ] && pwdx $L 2>/dev/null; :";
+pub(crate) const PS_COMMAND: &str = "ps -eo pid=,rss=,comm=,args= --sort=-rss | head -n 120 | cut -c1-240; echo @@PULSE_STAT; cat /proc/[0-9]*/stat 2>/dev/null; echo @@PULSE_META; echo H=$HOME; cat /proc/uptime; grep Swap /proc/meminfo 2>/dev/null; echo @@PULSE_CWD; ls -l /proc/[0-9]*/cwd 2>/dev/null | head -n 400; echo @@PULSE_PORTS; set -f; IFS=; S=$(ss -ltnpH 2>/dev/null || echo @@PULSE_NOSS); printf %s $S | head -n 300; echo; L=$(printf %s $S | grep -o pid=[0-9]* | cut -d= -f2 | sort -nu | head -n 100 | paste -sd,); echo @@PULSE_LPS; [ ${#L} -gt 0 ] && ps -o pid=,rss=,comm=,args= -p $L 2>/dev/null | cut -c1-240; echo @@PULSE_LCWD; IFS=,; [ ${#L} -gt 0 ] && pwdx $L 2>/dev/null; :";
 
 /// The line the port part holds when `ss` is missing or failed.
 pub(crate) const PORTS_MISSING: &str = "@@PULSE_NOSS";
@@ -172,6 +173,22 @@ pub(crate) fn parse_meta(meta: &str) -> (Option<String>, Option<f64>) {
         }
     }
     (home, uptime)
+}
+
+/// The VM's swap in use, bytes, from the `SwapTotal:` and `SwapFree:` lines
+/// of `/proc/meminfo` in the part after [`META_MARK`] (`grep Swap`, in kB).
+/// `None` when either line is missing or does not parse.
+pub(crate) fn parse_swap_used(meta: &str) -> Option<u64> {
+    let kb = |key: &str| {
+        meta.lines().find_map(|l| {
+            let rest = l.trim().strip_prefix(key)?;
+            let mut words = rest.split_whitespace();
+            let n = words.next()?.parse::<u64>().ok()?;
+            (words.next() == Some("kB")).then_some(n)
+        })
+    };
+    let (total, free) = (kb("SwapTotal:")?, kb("SwapFree:")?);
+    Some(total.saturating_sub(free) * 1024)
 }
 
 /// The working folder of each process from `ls -l /proc/<pid>/cwd` lines
@@ -774,7 +791,7 @@ pub(crate) use runner::Query;
 mod runner {
     use super::{
         PS_COMMAND, Reading, apply_ports, build, cpu_shares, decode_utf16le, default_is_running,
-        find_servers, parse_cwds, parse_meta, parse_stat, split_output, ticks,
+        find_servers, parse_cwds, parse_meta, parse_stat, parse_swap_used, split_output, ticks,
     };
     use crate::{WslProc, WslSession};
     use std::collections::HashMap;
@@ -796,6 +813,7 @@ mod runner {
         pub procs: Vec<WslProc>,
         pub sessions: Vec<WslSession>,
         pub dev_servers: Option<u32>,
+        pub swap_used: Option<u64>,
     }
 
     #[derive(Default)]
@@ -881,6 +899,7 @@ mod runner {
         let stats = parse_stat(parts.stat);
         let now_ticks = ticks(&stats);
         let (home, uptime_s) = parse_meta(parts.meta);
+        let swap_used = parse_swap_used(parts.meta);
         let cwds = parse_cwds(parts.cwd);
         // The first query has nothing to compare with: every program is idle.
         let cores = std::thread::available_parallelism().map_or(1, usize::from);
@@ -924,6 +943,7 @@ mod runner {
                 procs,
                 sessions,
                 dev_servers,
+                swap_used,
             },
             Some((at, now_ticks, busy)),
         )
@@ -1094,6 +1114,34 @@ mod tests {
         assert_eq!(
             (p.stat, p.meta, p.cwd),
             ("10 (a) S\n", "H=/h\n1.0 1.0\n", "x\n")
+        );
+    }
+
+    #[test]
+    fn reads_the_swap_in_use_from_the_meta_part() {
+        let meta = "H=/home/u\n12345.67 98765.43\nSwapCached:        1024 kB\nSwapTotal:       4194304 kB\nSwapFree:        2936012 kB\n";
+        assert_eq!(parse_swap_used(meta), Some((4_194_304 - 2_936_012) * 1024));
+        // The uptime is still read before the swap lines.
+        assert_eq!(parse_meta(meta), (Some("/home/u".into()), Some(12345.67)));
+        // No swap file: none in use.
+        assert_eq!(
+            parse_swap_used("SwapTotal: 0 kB\nSwapFree: 0 kB\n"),
+            Some(0)
+        );
+        // A missing or odd line: not known.
+        assert_eq!(parse_swap_used("SwapTotal: 4194304 kB\n"), None);
+        assert_eq!(parse_swap_used("SwapTotal: x kB\nSwapFree: 1 kB\n"), None);
+        assert_eq!(parse_swap_used("SwapTotal: 4 MB\nSwapFree: 1 kB\n"), None);
+        assert_eq!(parse_swap_used(""), None);
+        // Read in the same single call, after the uptime.
+        assert_eq!(PS_COMMAND.matches("/proc/meminfo").count(), 1);
+        let meta_part = PS_COMMAND.split(META_MARK).nth(1).unwrap();
+        assert!(
+            meta_part
+                .split(CWD_MARK)
+                .next()
+                .unwrap()
+                .contains("grep Swap /proc/meminfo")
         );
     }
 

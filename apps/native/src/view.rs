@@ -595,6 +595,8 @@ pub fn stress_snapshot(snap: &mut Snapshot) {
         sessions: stress_sessions(),
         // Three digits, as on a PC with many agents.
         dev_servers: Some(128),
+        // The widest swap figure.
+        swap_used: Some(999 * (1 << 20)),
     });
     // Ports: five digits, and several ports on one row.
     for (p, ports) in snap.wsl.iter_mut().flat_map(|w| w.procs.iter_mut()).zip([
@@ -2731,6 +2733,7 @@ mod tests {
                 .map(|pid| session("Claude Code", Some("p"), 10, 0.0, false, pid))
                 .collect(),
             dev_servers: servers,
+            swap_used: None,
         };
         assert_eq!(wsl_short(&w(vec![9], 5, Some(1))), "1 server");
         assert_eq!(wsl_short(&w(vec![9], 5, Some(0))), "5 agents");

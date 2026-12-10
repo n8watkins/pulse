@@ -149,9 +149,9 @@ fn limits_in_effect(
     )
 }
 
-/// The bars: memory and processors against their limits; swap shows its
-/// limit only, because how much of it is in use can be read only inside the
-/// VM, and Pulse never enters it for this.
+/// The bars: memory, processors and swap against their limits. Swap in use
+/// comes from the one Linux query Pulse already runs while the distro runs
+/// (`Wsl::swap_used`); without it the swap row shows the limit alone.
 #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
 fn limit_rows(snap: &Snapshot, w: &pulse_readings::Wsl, config: &WslConfig) -> Vec<LimitRow> {
     let (mem, cpus, swap) = limits_in_effect(config, snap.mem_total, snap.cores);
@@ -180,19 +180,37 @@ fn limit_rows(snap: &Snapshot, w: &pulse_readings::Wsl, config: &WslConfig) -> V
             tail: cpus.map(|c| format!("of {c}")).unwrap_or_default(),
         });
     }
-    if let Some(s) = swap {
-        rows.push(LimitRow {
-            name: "Swap",
-            frac: 0.0,
-            bar: false,
-            lead: if s == 0 {
-                String::new()
-            } else {
-                "up to".into()
-            },
-            big: if s == 0 { "Off".into() } else { limit_size(s) },
-            tail: String::new(),
-        });
+    let swap_row = |frac: f32, bar: bool, lead: &str, big: String, tail: String| LimitRow {
+        name: "Swap",
+        frac,
+        bar,
+        lead: lead.into(),
+        big,
+        tail,
+    };
+    match (swap, w.swap_used) {
+        // No swap file.
+        (Some(0), _) => rows.push(swap_row(0.0, false, "", "Off".into(), String::new())),
+        // In use against the limit, as round 11.
+        (Some(s), Some(u)) => rows.push(swap_row(
+            (u as f64 / s as f64).clamp(0.0, 1.0) as f32,
+            true,
+            "",
+            view::format_bytes(u),
+            format!("of {}", limit_size(s)),
+        )),
+        // The use is not known (the Linux query has not answered, or the
+        // distro is stopped): the limit alone.
+        (Some(s), None) => rows.push(swap_row(0.0, false, "up to", limit_size(s), String::new())),
+        // No limit known: the use alone, as the other rows then.
+        (None, Some(u)) => rows.push(swap_row(
+            0.0,
+            false,
+            "",
+            view::format_bytes(u),
+            String::new(),
+        )),
+        (None, None) => {}
     }
     rows
 }
@@ -279,11 +297,12 @@ mod tests {
         assert!((m.frac - 11.8 / 16.0).abs() < 0.01, "{}", m.frac);
         assert_eq!((p.big.as_str(), p.tail.as_str()), ("3.1 busy", "of 14"));
         assert!((p.frac - 3.1 / 14.0).abs() < 0.01);
-        // Swap: the limit only, no bar.
+        // Swap: in use against the limit, with its bar.
         assert_eq!(
-            (s.lead.as_str(), s.big.as_str(), s.bar),
-            ("up to", "4 GB", false)
+            (s.lead.as_str(), s.big.as_str(), s.tail.as_str(), s.bar),
+            ("", "1.2 GB", "of 4 GB", true)
         );
+        assert!((s.frac - 1.2 / 4.0).abs() < 0.01, "{}", s.frac);
         assert_eq!(
             card.source,
             [
@@ -300,7 +319,7 @@ mod tests {
         // Half of 31 GB, every logical processor, a quarter of 31 GB rounded up.
         assert_eq!(card.limits[0].tail, "of 15.5 GB");
         assert_eq!(card.limits[1].tail, "of 16");
-        assert_eq!(card.limits[2].big, "8 GB");
+        assert_eq!(card.limits[2].tail, "of 8 GB");
         assert_eq!(card.source[0], "No ");
         assert_eq!(card.source[2], ": WSL's defaults for this PC");
     }
@@ -333,10 +352,42 @@ mod tests {
     #[test]
     fn an_unreadable_file_claims_no_limit() {
         let card = build(&snap(), ask(&WslConfig::Unreadable, false)).unwrap();
-        assert_eq!(card.limits.len(), 2);
+        // The figures in use, with no limit and no bar.
+        assert_eq!(card.limits.len(), 3);
         assert!(card.limits.iter().all(|r| !r.bar && r.tail.is_empty()));
         assert_eq!(card.limits[0].big, "11.8 GB");
+        assert_eq!(card.limits[2].big, "1.2 GB");
         assert_eq!(card.source[2], " could not be read: limits not known");
+        // Neither the limit nor the use: no swap row.
+        let mut s = snap();
+        s.wsl.as_mut().unwrap().swap_used = None;
+        let card = build(&s, ask(&WslConfig::Unreadable, false)).unwrap();
+        assert_eq!(card.limits.len(), 2);
+    }
+
+    #[test]
+    fn swap_in_use_missing_falls_back_to_the_limit_alone() {
+        let c = found(SAMPLE_CONFIG);
+        let mut s = snap();
+        s.wsl.as_mut().unwrap().swap_used = None;
+        let card = build(&s, ask(&c, false)).unwrap();
+        let sw = &card.limits[2];
+        assert_eq!(
+            (sw.lead.as_str(), sw.big.as_str(), sw.tail.as_str(), sw.bar),
+            ("up to", "4 GB", "", false)
+        );
+        // More in use than the limit (a limit changed since WSL started):
+        // the bar is full, never past its end.
+        s.wsl.as_mut().unwrap().swap_used = Some(6 * GB);
+        let card = build(&s, ask(&c, false)).unwrap();
+        assert!((card.limits[2].frac - 1.0).abs() < f32::EPSILON);
+        // No swap file: "Off", whatever the query says.
+        let off = found("[wsl2]\nswap=0\n");
+        let card = build(&s, ask(&off, false)).unwrap();
+        assert_eq!(
+            (card.limits[2].big.as_str(), card.limits[2].bar),
+            ("Off", false)
+        );
     }
 
     #[test]
