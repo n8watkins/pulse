@@ -551,6 +551,8 @@ pub fn stress_snapshot(snap: &mut Snapshot) {
         exe: exe.into(),
         processes,
         mem_bytes: mem_gb * (1 << 30),
+        // The widest "Not in RAM" figure.
+        out_bytes: 999 * (1 << 20),
         cpu_pct: cpu,
         path: None,
     };
@@ -1234,6 +1236,7 @@ pub fn app_rows(snap: &Snapshot, sort: Sort) -> Vec<AppView> {
             exe: "vmmemWSL".into(),
             processes: 1,
             mem_bytes: w.mem_bytes,
+            out_bytes: 0,
             cpu_pct: w.cpu_pct,
             path: None,
         }),
@@ -3654,6 +3657,7 @@ mod tests {
             exe: exe.into(),
             processes: 1,
             mem_bytes: mem_mb * (1 << 20),
+            out_bytes: 0,
             cpu_pct: cpu,
             path: None,
         }

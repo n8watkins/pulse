@@ -111,6 +111,8 @@ export struct AppItem {
     mark-path: string,
     mark-dark-ink: bool,
     mark-ring: bool,
+    // A second figure in a card's table: the Memory card's "Not in RAM".
+    extra: string,
 }
 
 // A keyboard-focus ring, drawn over a control while it has focus.
@@ -2949,6 +2951,8 @@ export struct MemCardData {
     alert: string,
     ago: string,
     used-frac: float,
+    // The compression store's part of RAM, inside in use (hatched).
+    comp-frac: float,
     cache-frac: float,
     in-use: string,
     cache: string,
@@ -3659,11 +3663,15 @@ component MoreRow inherits Rectangle {
     }
 }
 
-// A table of programs: icon, name, one figure at the right under `head`.
+// A table of programs: icon, name, one figure at the right under `head`; with
+// a `second` heading, a second muted figure after it (`extra`), as round
+// 11's Memory table: 18 px icon, the name, 58 px and 72 px, 8 px apart.
 component CardTable inherits VerticalLayout {
     in property <string> first;
     in property <string> head;
+    in property <string> second;
     in property <[AppItem]> items;
+    property <length> second-w: root.second != "" ? 72px + 8px : 0px;
     Rectangle {
         height: 20px;
         Text {
@@ -3677,13 +3685,26 @@ component CardTable inherits VerticalLayout {
         }
 
         Text {
-            x: parent.width - self.width;
-            width: self.preferred-width;
+            x: parent.width - root.second-w - 58px;
+            width: 58px;
             height: parent.height;
             text: root.head;
             font-family: "Inter";
             font-size: 11.5px;
             color: Theme.mute;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+
+        if root.second != "": Text {
+            x: parent.width - 72px;
+            width: 72px;
+            height: parent.height;
+            text: root.second;
+            font-family: "Inter";
+            font-size: 11.5px;
+            color: Theme.mute;
+            horizontal-alignment: right;
             vertical-alignment: center;
         }
     }
@@ -3701,7 +3722,8 @@ component CardTable inherits VerticalLayout {
 
         TipText {
             x: 26px;
-            width: parent.width - 26px - 66px;
+            // Round 11 ends a name at 132 px in the two-figure table.
+            width: root.second != "" ? min(132px, parent.width - 26px - root.second-w - 66px) : parent.width - 26px - 66px;
             height: parent.height;
             text: item.name;
             key: "name-" + item.name;
@@ -3709,13 +3731,25 @@ component CardTable inherits VerticalLayout {
         }
 
         Text {
-            x: parent.width - 58px;
+            x: parent.width - root.second-w - 58px;
             width: 58px;
             height: parent.height;
             text: item.value;
             font-family: "Inter";
             font-size: 12.5px;
             color: Theme.ink;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+
+        if root.second != "": Text {
+            x: parent.width - 72px;
+            width: 72px;
+            height: parent.height;
+            text: item.extra;
+            font-family: "Inter";
+            font-size: 12.5px;
+            color: Theme.mute;
             horizontal-alignment: right;
             vertical-alignment: center;
         }
@@ -3832,7 +3866,8 @@ component MemoryCard inherits Rectangle {
                 height: 8px;
             }
 
-            // In use, cache and free, as shares of the RAM.
+            // In use, cache and free, as shares of the RAM; the end of in use
+            // that the compression store takes is hatched (round 11).
             Rectangle {
                 height: root.dense ? 8px : 10px;
                 border-radius: 3px;
@@ -3842,6 +3877,21 @@ component MemoryCard inherits Rectangle {
                     x: 0;
                     width: parent.width * root.d.used-frac;
                     background: Theme.c-mem;
+                }
+
+                Rectangle {
+                    x: parent.width * max(0, root.d.used-frac - root.d.comp-frac);
+                    width: parent.width * min(root.d.comp-frac, root.d.used-frac);
+                    clip: true;
+                    // Round 11's hatch: light stripes 2 px wide every 5 px,
+                    // at 135 degrees, over the Memory color (`hatch.svg`).
+                    Image {
+                        x: 0;
+                        y: 0;
+                        width: 360px;
+                        height: 12px;
+                        source: @image-url("hatch.svg");
+                    }
                 }
 
                 Rectangle {
@@ -3944,6 +3994,7 @@ component MemoryCard inherits Rectangle {
                 CardTable {
                     first: "Apps";
                     head: "In RAM";
+                    second: "Not in RAM";
                     items: root.apps;
                 }
 

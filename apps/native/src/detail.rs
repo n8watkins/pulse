@@ -321,8 +321,10 @@ pub struct MemoryCard {
     pub alert: String,
     /// The label at the chart's left end ("1 hour ago").
     pub ago: String,
-    /// The bar: in use and cache as shares of the total (free is the rest).
+    /// The bar: in use and cache as shares of the total (free is the rest),
+    /// and the compression store's part of RAM (inside in use, hatched).
     pub used_frac: f32,
+    pub comp_frac: f32,
     pub cache_frac: f32,
     /// The legend's figures: "27.9 GB", "2.4", "0.7". Cache and free are
     /// empty when the free list could not be read; `avail` then says
@@ -331,8 +333,9 @@ pub struct MemoryCard {
     pub cache: String,
     pub free: String,
     pub avail: String,
-    /// "Committed 30.1 of 47 GB · compressed 1.6 GB": under the legend in
-    /// the full card, in More in the compact one. Empty when unknown.
+    /// "Compressed 1.6 GB, holding 5.2 GB of app memory" (round 11): under
+    /// the legend in the full card, in More in the compact one. Empty when
+    /// unknown.
     pub note: String,
     /// "Grew most, last hour" over the growth line (full card only).
     pub grew_head: String,
@@ -349,8 +352,10 @@ pub struct MemoryCard {
     pub grew2_when: String,
     /// The More row's muted words.
     pub more_label: String,
-    /// Under More: the top programs by memory, and the counts.
+    /// Under More: the top programs by memory, each one's memory not in RAM
+    /// ("1.3 GB", "-"), and the counts.
     pub apps: Vec<AppView>,
+    pub out: Vec<String>,
     pub counts: String,
 }
 
@@ -394,25 +399,18 @@ pub fn memory(snap: &Snapshot, store: &Store, now: Instant, ask: MemoryAsk) -> M
             format!("Available {:.1} GB", gb(m.available)),
         ),
     };
-    let mut note = String::new();
-    if let (Some(c), Some(l)) = (m.committed, m.commit_limit) {
-        let _ = write!(note, "Committed {:.1} of {:.1} GB", gb(c), gb(l));
-    }
-    if let Some(c) = m.compressed.filter(|&c| c > 0) {
-        if !note.is_empty() {
-            note.push_str(" \u{b7} ");
-        }
-        let _ = write!(
-            note,
-            "{} {}",
-            if note.is_empty() {
-                "Compressed"
-            } else {
-                "compressed"
-            },
-            view::format_bytes(c)
-        );
-    }
+    // Round 11's line: the compression store's part of RAM and the app
+    // memory it holds; the first alone when Windows gives only that.
+    let compressed = m.compressed.filter(|&c| c > 0);
+    let note = match (compressed, m.compressed_holds) {
+        (Some(c), Some(h)) => format!(
+            "Compressed {}, holding {} of app memory",
+            view::format_bytes(c),
+            view::format_bytes(h)
+        ),
+        (Some(c), None) => format!("Compressed {}", view::format_bytes(c)),
+        _ => String::new(),
+    };
     let covered = store.apps.covered_s();
     let young = covered < 3_540.0;
     let grew_head = if young {
@@ -444,12 +442,6 @@ pub fn memory(snap: &Snapshot, store: &Store, now: Instant, ask: MemoryAsk) -> M
             let (name, val, when) = line(g);
             (name, val, when, String::new())
         }
-        None if covered < 120.0 => (
-            String::new(),
-            String::new(),
-            String::new(),
-            "Pulse just started: growth shows in a few minutes.".to_owned(),
-        ),
         None => (
             String::new(),
             String::new(),
@@ -470,6 +462,18 @@ pub fn memory(snap: &Snapshot, store: &Store, now: Instant, ask: MemoryAsk) -> M
         .iter()
         .map(|a| view::app_view(a, Sort::Memory, snap.wsl.as_ref(), max))
         .collect();
+    // "Not in RAM" beside each (round 11), "-" for none.
+    let out: Vec<String> = snap
+        .apps
+        .iter()
+        .map(|a| {
+            if a.out_bytes == 0 {
+                "-".to_owned()
+            } else {
+                view::format_bytes(a.out_bytes)
+            }
+        })
+        .collect();
     let counts = match (m.processes, m.threads) {
         (Some(p), Some(t)) => format!(
             "{} processes \u{b7} {} threads",
@@ -486,6 +490,7 @@ pub fn memory(snap: &Snapshot, store: &Store, now: Instant, ask: MemoryAsk) -> M
             .map_or_else(String::new, |l| format!("{l}%")),
         ago: ask.range.ago().to_owned(),
         used_frac: share(snap.mem_used),
+        comp_frac: compressed.map_or(0.0, share),
         cache_frac: standby.filter(|_| m.free.is_some()).map_or(0.0, share),
         in_use: format!("{:.1} GB", gb(snap.mem_used)),
         cache,
@@ -501,11 +506,12 @@ pub fn memory(snap: &Snapshot, store: &Store, now: Instant, ask: MemoryAsk) -> M
         grew2_val,
         grew2_when,
         more_label: if ask.dense {
-            "apps in RAM".to_owned()
+            "apps in and out of RAM".to_owned()
         } else {
-            "apps in RAM, processes".to_owned()
+            "apps in and out of RAM, processes".to_owned()
         },
         apps,
+        out,
         counts,
     }
 }
@@ -1620,6 +1626,7 @@ mod tests {
                 committed: Some(30 << 30),
                 commit_limit: Some(47 << 30),
                 compressed: Some(1600 << 20),
+                compressed_holds: Some(5300 << 20),
                 processes: Some(312),
                 threads: Some(4870),
             },
@@ -1724,9 +1731,42 @@ mod tests {
         assert!(c.avail.is_empty());
         assert!((c.used_frac - 0.875).abs() < 1e-6);
         assert!((c.cache_frac - 3.0 / 32.0).abs() < 1e-6);
-        assert_eq!(c.note, "Committed 30.0 of 47.0 GB \u{b7} compressed 1.6 GB");
+        // The compression store: a share of RAM inside in use (hatched), and
+        // round 11's line.
+        assert!((c.comp_frac - 1600.0 / 1024.0 / 32.0).abs() < 1e-6);
+        assert_eq!(c.note, "Compressed 1.6 GB, holding 5.2 GB of app memory");
         assert_eq!(c.counts, "312 processes \u{b7} 4,870 threads");
-        assert_eq!(c.more_label, "apps in RAM, processes");
+        assert_eq!(c.more_label, "apps in and out of RAM, processes");
+        let dense = memory(
+            &snap(28),
+            &store,
+            Instant::now(),
+            MemoryAsk { dense: true, ..ASK },
+        );
+        assert_eq!(dense.more_label, "apps in and out of RAM");
+        // Without the held figure, the store's size alone.
+        let mut s = snap(28);
+        s.mem.compressed_holds = None;
+        let c = memory(&s, &store, Instant::now(), ASK);
+        assert_eq!(c.note, "Compressed 1.6 GB");
+    }
+
+    #[test]
+    fn each_app_says_how_much_of_it_is_not_in_ram() {
+        let mut s = snap(20);
+        let row = |exe: &str, out: u64| pulse_readings::AppRow {
+            name: exe.into(),
+            exe: exe.into(),
+            processes: 1,
+            mem_bytes: 1 << 30,
+            out_bytes: out,
+            cpu_pct: 0.0,
+            path: None,
+        };
+        s.apps = vec![row("chrome.exe", 1300 << 20), row("vmmemWSL", 0)];
+        let c = memory(&s, &Store::new(Instant::now()), Instant::now(), ASK);
+        assert_eq!(c.out, ["1.3 GB", "-"]);
+        assert_eq!(c.apps.len(), c.out.len());
     }
 
     #[test]
@@ -1759,10 +1799,11 @@ mod tests {
         let mut store = Store::new(start);
         let s = snap(20);
         let c = memory(&s, &store, start, ASK);
+        // Just after the start, round 11's words: nothing has grown since.
         assert_eq!(c.grew_head, "Grew most since Pulse started");
         assert_eq!(
             c.grew_note,
-            "Pulse just started: growth shows in a few minutes."
+            "No app grew by more than 100 MB since Pulse started."
         );
         let total = |mb: u64| {
             vec![AppTotal {

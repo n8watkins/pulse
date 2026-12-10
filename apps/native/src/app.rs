@@ -350,7 +350,7 @@ struct Panel {
 /// The open card's figures, built while the newest reading is locked and
 /// handed to the panel after.
 enum CardView {
-    Memory(MemCardData, Vec<AppView>),
+    Memory(MemCardData, Vec<AppView>, Vec<String>),
     Processor(CpuCardData, Vec<f32>, Vec<AppView>),
     Drives(DrivesCardData, Vec<DriveItem>, f32),
     Graphics(GpuCardData, detail::GraphicsCard),
@@ -495,9 +495,17 @@ impl Panel {
             }),
         );
         match card {
-            Some(CardView::Memory(data, apps)) => {
+            Some(CardView::Memory(data, apps, out)) => {
                 self.ui.set_mem_card(data);
-                let items: Vec<AppItem> = apps.into_iter().map(|a| self.app_item(a)).collect();
+                // Each app with its memory not in RAM beside it.
+                let items: Vec<AppItem> = apps
+                    .into_iter()
+                    .zip(out)
+                    .map(|(a, o)| AppItem {
+                        extra: o.into(),
+                        ..self.app_item(a)
+                    })
+                    .collect();
                 fill(&self.mem_apps, items.into_iter());
             }
             Some(CardView::Processor(data, cores, apps)) => {
@@ -684,6 +692,7 @@ impl Panel {
             mark_path: a.mark.map(|m| m.path).unwrap_or_default().into(),
             mark_dark_ink: a.mark.is_some_and(|m| m.dark_ink),
             mark_ring: a.mark.is_some_and(|m| m.ring),
+            extra: SharedString::new(),
         }
     }
 
@@ -904,6 +913,7 @@ impl Panel {
             alert: m.alert.into(),
             ago: m.ago.into(),
             used_frac: m.used_frac,
+            comp_frac: m.comp_frac,
             cache_frac: m.cache_frac,
             in_use: m.in_use.into(),
             cache: m.cache.into(),
@@ -921,7 +931,7 @@ impl Panel {
             more_label: m.more_label.into(),
             counts: m.counts.into(),
         };
-        CardView::Memory(data, m.apps)
+        CardView::Memory(data, m.apps, m.out)
     }
 
     /// A tile asked for its card (`which`, see [`Card`]): open it on the

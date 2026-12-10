@@ -49,6 +49,8 @@ const OFF_KERNEL_TIME: usize = 48;
 const OFF_NAME_LEN: usize = 56;
 const OFF_NAME_PTR: usize = 64;
 const OFF_PID: usize = 80;
+/// `PagefileUsage`: the process's private committed memory, in RAM or not.
+const OFF_PAGEFILE: usize = 184;
 const MIN_ENTRY: usize = 88;
 
 /// Shortest span (100 ns units, per core) a processor figure is taken over: 250 ms.
@@ -67,6 +69,9 @@ type CpuTimes = HashMap<(u32, u64), u64>;
 struct Proc {
     name: String,
     private_ws: u64,
+    /// Private memory that is not in the working set (paged out to disk or
+    /// held compressed): the private commit less the private working set.
+    out: u64,
     pid: u32,
     create_time: u64,
     /// Kernel plus user time, 100 ns units.
@@ -271,6 +276,72 @@ fn counts() -> Option<(u32, u32)> {
         p.cb = cb;
         (K32GetPerformanceInfo(&mut p, cb) != 0).then_some((p.ProcessCount, p.ThreadCount))
     }
+}
+
+/// `SystemStoreInformation`, the store manager's own figures.
+const SYSTEM_STORE_INFORMATION: u32 = 109;
+/// `MemCompressionInfoRequest`: what the compression store holds.
+const MEM_COMPRESSION_INFO_REQUEST: u32 = 22;
+
+/// SYSTEM_STORE_INFORMATION on 64-bit Windows.
+#[repr(C)]
+struct StoreInformation {
+    version: u32,
+    class: u32,
+    data: *mut core::ffi::c_void,
+    length: u32,
+}
+
+/// SM_MEM_COMPRESSION_INFO_REQUEST (version 3). Read on a Windows 11 PC by
+/// a standard user (2026-12-09): the sizes are bytes; `working_set` equals
+/// the Memory Compression process's private working set to the byte, and
+/// `compressed_size` is the whole store, most of which can be paged out
+/// (3.7 GB, 351 MB of it in RAM, holding 13.7 GB of app memory).
+#[repr(C)]
+#[derive(Default)]
+struct CompressionInfo {
+    /// The version in the low 8 bits, the rest spare.
+    version: u32,
+    pid: u32,
+    working_set: u32,
+    data_compressed: usize,
+    compressed_size: usize,
+    unique_data_compressed: usize,
+}
+
+/// The memory compression store: the part of it in RAM and how much app
+/// memory that part holds, in bytes. The second is the store's own ratio
+/// (app memory in, compressed size out) applied to the part in RAM, the
+/// estimate Task Manager's "In use (Compressed)" tip gives ("stores an
+/// estimated 1.3 GB of data"). `None` when Windows does not answer.
+fn compression_store() -> Option<(u64, u64)> {
+    let mut info = CompressionInfo {
+        version: 3,
+        ..CompressionInfo::default()
+    };
+    let mut req = StoreInformation {
+        version: 1,
+        class: MEM_COMPRESSION_INFO_REQUEST,
+        data: (&raw mut info).cast(),
+        length: u32::try_from(size_of::<CompressionInfo>()).ok()?,
+    };
+    // SAFETY: the request and the structure it points to live through the call.
+    let status = unsafe {
+        NtQuerySystemInformation(
+            SYSTEM_STORE_INFORMATION,
+            (&raw mut req).cast(),
+            u32::try_from(size_of::<StoreInformation>()).ok()?,
+            core::ptr::null_mut(),
+        )
+    };
+    if status < 0 || info.compressed_size == 0 || info.data_compressed < info.compressed_size {
+        return None;
+    }
+    Some(crate::compressed_in_ram(
+        u64::from(info.working_set),
+        info.data_compressed as u64,
+        info.compressed_size as u64,
+    ))
 }
 
 impl Windows {
@@ -520,9 +591,11 @@ fn parse(buf: &[u8], base: usize) -> Vec<Proc> {
         let cpu_time = u64_at(buf, at + OFF_USER_TIME)
             .unwrap_or(0)
             .saturating_add(u64_at(buf, at + OFF_KERNEL_TIME).unwrap_or(0));
+        let commit = u64_at(buf, at + OFF_PAGEFILE).unwrap_or(0);
         out.push(Proc {
             name,
             private_ws: private,
+            out: commit.saturating_sub(private),
             pid,
             create_time,
             cpu_time,
@@ -601,6 +674,14 @@ impl Source for Windows {
                 .iter()
                 .find(|p| p.name.eq_ignore_ascii_case(MEM_COMPRESSION))
                 .map(|p| p.private_ws);
+            // What the store holds: the store manager's own figure.
+            mem.compressed_holds = compression_store().map(|(_, holds)| holds);
+            // Each app's private memory out of its working set, per image.
+            let mut outs: HashMap<String, u64> = HashMap::new();
+            for p in &procs {
+                *outs.entry(p.name.to_ascii_lowercase()).or_default() += p.out;
+            }
+            let out_of = |exe: &str| outs.get(&exe.to_ascii_lowercase()).copied().unwrap_or(0);
             let shares = self.cpu_shares(&procs);
             let groups = group::group(
                 procs
@@ -611,12 +692,18 @@ impl Source for Windows {
             let by_mem = groups
                 .by_mem
                 .into_iter()
-                .map(|(row, pids)| self.resolve(row, &pids))
+                .map(|(mut row, pids)| {
+                    row.out_bytes = out_of(&row.exe);
+                    self.resolve(row, &pids)
+                })
                 .collect();
             let by_cpu = groups
                 .by_cpu
                 .into_iter()
-                .map(|(row, pids)| self.resolve(row, &pids))
+                .map(|(mut row, pids)| {
+                    row.out_bytes = out_of(&row.exe);
+                    self.resolve(row, &pids)
+                })
                 .collect();
             let wsl = groups.vm.map(|(mem_bytes, cpu_pct)| {
                 let found = self.wsl.poll(true);
@@ -689,6 +776,63 @@ mod tests {
             println!("skipped {test}: set PULSE_LIVE_TESTS=1 to run it on a real PC");
         }
         on
+    }
+
+    /// Whether this process runs elevated (an administrator's full token).
+    fn elevated() -> bool {
+        use windows_sys::Win32::Foundation::HANDLE;
+        use windows_sys::Win32::Security::{
+            GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
+        };
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+        // SAFETY: a token handle of our own process and a plain-data out struct.
+        unsafe {
+            let mut token: HANDLE = core::ptr::null_mut();
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+                return false;
+            }
+            let mut e: TOKEN_ELEVATION = core::mem::zeroed();
+            let mut len = 0u32;
+            let ok = GetTokenInformation(
+                token,
+                TokenElevation,
+                (&raw mut e).cast(),
+                size_of::<TOKEN_ELEVATION>() as u32,
+                &mut len,
+            );
+            windows_sys::Win32::Foundation::CloseHandle(token);
+            ok != 0 && e.TokenIsElevated != 0
+        }
+    }
+
+    /// This PC (`PULSE_LIVE_TESTS=1`): the compression store's figures are
+    /// read, and its part in RAM matches the Memory Compression process's
+    /// private working set (so the sizes are bytes, as taken). Prints whether
+    /// the test ran elevated: the figure is used because a standard user
+    /// gets it (run unelevated on the owner's PC, 2026-12-09).
+    #[test]
+    fn compression_store_reads_without_admin() {
+        if !live("compression_store_reads_without_admin") {
+            return;
+        }
+        let store = compression_store();
+        let mut w = Windows::new();
+        let s = w.read(true);
+        let apps_out: u64 = s.apps.iter().map(|a| a.out_bytes).sum();
+        println!(
+            "elevated: {}, store (stored, holds): {store:?}, Memory Compression process: {:?}, top apps not in RAM: {apps_out}",
+            elevated(),
+            s.mem.compressed
+        );
+        let (stored, holds) = store.expect("the store's figures");
+        assert!(holds >= stored, "{stored} {holds}");
+        let process = s.mem.compressed.expect("the store's process");
+        // Read a moment apart: within a quarter of each other.
+        let (a, b) = (stored as f64, process as f64);
+        assert!(
+            (a - b).abs() <= a.max(b) / 4.0,
+            "{stored} against {process}"
+        );
     }
 
     /// Any Windows (CI too): the Memory card's figures are read without
