@@ -44,7 +44,8 @@ The Settings sheet has a one-line-per-setting form in the compact view and never
 ## Settings
 
 Settings is round 11's, in both panels: the expanded sheet has a muted note under each name and Done at the bottom, the compact one a line per row with no notes (a shortcut that did not register still says why).
-The rows, in round 11's order, with what `settings.json` keeps:
+Its header keeps the view button, the gear (drawn pressed in) and the x, in that order for Tab too: round 11 hid the view button while Settings is open, and the owner wants it there, working (it switches the panel and Settings stays open).
+The rows, in round 11's order (with the owner's View row added), with what `settings.json` keeps:
 
 - Appearance: System, Light or Dark (`appearance`).
 - Keep open when I click away (`keep_open`) and Start with Windows (`autostart`).
@@ -54,6 +55,8 @@ The rows, in round 11's order, with what `settings.json` keeps:
 - Detail cards: Full or Compact, how much an open tile shows; Compact is the compact panel's short card in the expanded panel too (`card_detail`, `full` or `compact`).
   A file from before it has the old switch `detail_cards`: on becomes Full, and off, which made the tiles open nothing (round 11 has no such choice), becomes Compact.
 - Long cards: Essentials, or Everything, which opens every card with its More open (`long_cards`, `essentials` or `everything`).
+- View: Expanded or Compact, the same choice as the header's view button and saved the same way (`view`); the owner added it over round 11, which has no such row.
+  Changing either one switches the panel at once and keeps Settings open, in that panel's form (notes under each name in the expanded sheet, a line per row in the compact one), scrolled about the same share of the way down.
 - Compact panel taps: Open there, or Expand, where a tap in the compact panel shows the expanded panel with that card open, and closing the card goes back (`compact_taps`, `open` or `expand`; the view itself is not saved by it).
 - Task Manager link: Header (an icon left of the view button that names itself in a tip, "Open Task Manager"; the alert line ends sooner), Cards (the default: "Open Task Manager" in the Processor and Memory cards, the second icon in the Graphics card) or Hidden (`task_manager`).
   Without it the Graphics card has one link, "Graphics settings", named.

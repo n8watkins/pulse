@@ -524,6 +524,57 @@ function Case-AlertLayer($view) {
   } finally { Stop-Panel $pn }
 }
 
+# The view button with Settings open (the owner's choice over round 11):
+# it stays in the header, left of the gear, and switches the panel while
+# Settings stays open; so does the sheet's View row (row 7 of the compact
+# sheet), one state with the button. Settings is open while the Processor
+# tile's color is nowhere on the panel (the sheet covers the tiles).
+function SettingsOpen($shot) { return ([U]::Count($shot, $col.cpu, 6, 0, 0, $shot.W - 1, $shot.H - 1) -lt 5) }
+# The view button's middle: 2 buttons and 4 px left of the x (`close-x`).
+function ViewBtn($compact) {
+  if ($compact) { return @((380 - 7 - 28 - 4 - 2 * 28 + 14), 23) }
+  return @((380 - 9 - 30 - 4 - 2 * 30 + 15), 24)
+}
+function Case-SettingsView {
+  $case = "compact-settings-view"
+  Write-Output "$case"
+  $pn = Start-Panel $case "compact" @{ PULSE_OPEN = "settings" }
+  try {
+    $shot = Shot $pn "shown"
+    $h0 = $shot.H
+    Check $case "shown" "Settings is open" (SettingsOpen $shot) "no Processor color on the panel"
+    $b = ViewBtn $true
+    ClickAt $pn $shot $b[0] $b[1]
+    $shot = Shot $pn "button-expanded"
+    $v = Saved $pn
+    Check $case "button" "one click on the view button shows the expanded panel" ($shot.H -ge $h0 + [int](100 * $pn.s)) "height $h0 then $($shot.H)"
+    Check $case "button" "with Settings still open" (SettingsOpen $shot) "no Processor color on the panel"
+    Check $case "button" "the view is saved" ($v.view -eq "expanded") "saved $($v.view)"
+    Check $case "button" "no focus ring after a mouse click" ((Rings $pn $shot) -lt 8) "$(Rings $pn $shot) focus-colored pixels"
+    $h1 = $shot.H
+    $b = ViewBtn $false
+    ClickAt $pn $shot $b[0] $b[1]
+    $shot = Shot $pn "button-compact"
+    $v = Saved $pn
+    Check $case "button again" "one more click goes back to the compact panel" ($shot.H -le $h1 - [int](100 * $pn.s)) "height $h1 then $($shot.H)"
+    Check $case "button again" "with Settings still open" (SettingsOpen $shot) "no Processor color on the panel"
+    Check $case "button again" "the view is saved" ($v.view -eq "compact") "saved $($v.view)"
+    # The View row: Expanded, the first of two segments (the choice ends at
+    # x 371; Compact is about 64 px wide, Expanded about 69).
+    ClickAt $pn $shot (371 - 2 - 64 - 34) (RowY 7)
+    $shot = Shot $pn "row-expanded"
+    $v = Saved $pn
+    Check $case "View row" "one click on Expanded shows the expanded panel" ($shot.H -ge $h0 + [int](100 * $pn.s)) "height $($shot.H)"
+    Check $case "View row" "with Settings still open" (SettingsOpen $shot) "no Processor color on the panel"
+    Check $case "View row" "the view is saved" ($v.view -eq "expanded") "saved $($v.view)"
+    Check $case "View row" "no focus ring after a mouse click" ((Rings $pn $shot) -lt 8) "$(Rings $pn $shot) focus-colored pixels"
+    # The x closes Settings on the expanded panel it left.
+    ClickAt $pn $shot (380 - 9 - 15) 24
+    $shot = Shot $pn "closed"
+    Check $case "closed" "the x closes Settings, on the expanded panel" ((-not (SettingsOpen $shot)) -and ($shot.H -ge $h0 + [int](100 * $pn.s))) "height $($shot.H)"
+  } finally { Stop-Panel $pn }
+}
+
 # Tips never swallow or delay a click: the pointer rests on the Network
 # tile's icon until its tip shows (a light label over the tile in the dark
 # theme), then one click there opens the Network card and takes the tip away.
@@ -693,8 +744,8 @@ function Case-SettingsTop {
     $v = Saved $pn
     Check $case "Long cards" "one click picks Everything" ($v.long_cards -eq "everything") "saved $($v.long_cards)"
     Check $case "Long cards" "no focus ring after a mouse click" ((Rings $pn $shot) -lt 8) "$(Rings $pn $shot) focus-colored pixels"
-    # Task Manager link (row 8): Header, the first of three.
-    ClickAt $pn $shot (371 - 160 + 28) (RowY 8)
+    # Task Manager link (row 9, after View and Compact panel taps): Header, the first of three.
+    ClickAt $pn $shot (371 - 160 + 28) (RowY 9)
     $shot = Shot $pn "task-manager-header"
     $v = Saved $pn
     Check $case "Task Manager link" "one click picks Header" ($v.task_manager -eq "header") "saved $($v.task_manager)"
@@ -739,8 +790,8 @@ function Case-SettingsChange {
     $shot = Shot $pn "card-closed"
     ClickAt $pn $shot (380 - 7 - 28 - 2 - 14) 23
     $shot = Shot $pn "settings"
+    ClickAt $pn $shot $lastSeg (RowY 9)
     ClickAt $pn $shot $lastSeg (RowY 8)
-    ClickAt $pn $shot $lastSeg (RowY 7)
     $shot = Shot $pn "hidden-expand"
     $v = Saved $pn
     Check $case "Settings" "Hidden and Expand saved, one click each" (($v.task_manager -eq "hidden") -and ($v.compact_taps -eq "expand")) "saved $($v.task_manager), $($v.compact_taps)"
@@ -923,6 +974,7 @@ Case-SettingsTop
 Case-SettingsChange
 Case-SettingsEnd
 Case-SettingsExpanded
+Case-SettingsView
 Case-TipClick
 foreach ($v in @("expanded", "compact")) {
   Case-Star $v "drive"

@@ -689,9 +689,28 @@ component Scroll inherits Rectangle {
     in property <bool> show-thumb: true;
     // How far the content is scrolled down (0 at the top).
     out property <length> offset: -fl.content-y;
+    // Keeps the same share of the way down when the content or the area
+    // changes size (Settings switching between the expanded and compact
+    // forms), so about the same rows stay in view.
+    in property <bool> keep-share: false;
+    property <float> share: 0;
+    // The sizes the share was taken at (set at the start, no binding).
+    property <length> share-ch: 0px;
+    property <length> share-h: 0px;
+    function keep() {
+        if (root.keep-share && !root.stick-end && root.hold-at < 0 && (root.content-h != root.share-ch || root.height != root.share-h)) {
+            root.share-ch = root.content-h;
+            root.share-h = root.height;
+            fl.content-y = -root.share * max(0px, root.content-h - root.height);
+        }
+    }
     // A tip stays with what it names: scrolling takes it away.
     changed offset => {
         Tips.hide();
+        // Moved by a person (not by a change of size): remember the share.
+        if (root.keep-share && root.content-h == root.share-ch && root.height == root.share-h) {
+            root.share = root.content-h > root.height ? root.offset / (root.content-h - root.height) : 0;
+        }
     }
     // An area made with `stick-end` already set (the Settings sheet, made
     // when it opens) has no change to react to: start at the end.
@@ -700,6 +719,8 @@ component Scroll inherits Rectangle {
             root.scroll-to-end();
         }
         root.hold();
+        root.share-ch = root.content-h;
+        root.share-h = root.height;
     }
     changed stick-end => {
         if (root.stick-end) {
@@ -714,12 +735,14 @@ component Scroll inherits Rectangle {
             root.scroll-to-end();
         }
         root.hold();
+        root.keep();
     }
     changed height => {
         if (root.stick-end) {
             root.scroll-to-end();
         }
         root.hold();
+        root.keep();
     }
     fl := Flickable {
         width: root.width;
@@ -7253,6 +7276,23 @@ export component PanelWindow inherits Window {
             vertical-alignment: center;
         }
 
+        // The view button stays where it is and works with Settings open
+        // (the owner's choice over round 11, which hid it): the panel takes
+        // the other view and Settings stays open in that view's form. One
+        // state with the sheet's View row.
+        IconBtn {
+            x: root.close-x - 4px - 2 * root.ib;
+            y: 9px;
+            size: root.ib;
+            source: root.compact ? @image-url("view-expanded.svg") : @image-url("view-compact.svg");
+            label: root.compact ? "Switch to the expanded view" : "Switch to the compact view";
+            tip: root.compact ? "Expanded view" : "Compact view";
+            tip-key: "view";
+            clicked => {
+                root.view-toggled();
+            }
+        }
+
         // Closing sits where the pointer already is: the gear that opened
         // Settings stays in place and closes it, and so does the x beside it.
         IconBtn {
@@ -7283,6 +7323,8 @@ export component PanelWindow inherits Window {
             hold-at: root.scroll-hold;
             // A row cut by an edge fades out, never reads as a half row.
             fade-edges: true;
+            // The view switched with Settings open: about the same rows stay in view.
+            keep-share: true;
             x: 0;
             y: root.compact ? 43px : 54px;
             width: root.width;
@@ -7428,6 +7470,30 @@ export component PanelWindow inherits Window {
                         current: root.long-cards;
                         picked(i) => {
                             root.long-cards-picked(i);
+                        }
+                    }
+                }
+
+                // The view, also here (the owner's choice over round 11):
+                // one state with the header's view button; Settings stays
+                // open and takes the other panel's form.
+                SetRow {
+                    compact: root.compact;
+                    name: "View";
+                    note: "How much the panel shows.";
+                    icon: @image-url("view-expanded.svg");
+                    ctl-w: vw-seg.width;
+                    ctl-h: vw-seg.height;
+                    vw-seg := Seg {
+                        r11: true;
+                        dense: root.compact;
+                        label: "View";
+                        labels: ["Expanded", "Compact"];
+                        current: root.compact ? 1 : 0;
+                        picked(i) => {
+                            if ((i == 1) != root.compact) {
+                                root.view-toggled();
+                            }
                         }
                     }
                 }
