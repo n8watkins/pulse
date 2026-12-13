@@ -411,6 +411,16 @@ function Case-Join($view, $name, $theme) {
     if ($null -eq $sq) { Check $case "shown" "the $name tile is on the panel" $false "no square of its color"; return }
     $t = @{ kind = $kind; name = $name; x = $sq[0] - [int]($k.ox * $s); y = $sq[1] - [int]($k.oy * $s); w = [int]($k.w * $s); h = [int]($k.h * $s) }
     $isSel = { param($sh, $x, $y) [U]::Diff($sh.At($x, $y), $pal.sel) -le 3 }
+    # The square's rounded corner puts its first whole block a px or two in
+    # from its edge, so the tile's own edges are measured once it is open:
+    # along a row near its bottom, out from the square, while in the open color.
+    $edges = {
+      param($sh)
+      $ry = $t.y + $t.h - [int](4 * $s)
+      $l = $sq[0]; while ($l -gt 0 -and (& $isSel $sh ($l - 1) $ry)) { $l-- }
+      $r = $sq[0]; while ($r -lt $sh.W - 1 -and (& $isSel $sh ($r + 1) $ry)) { $r++ }
+      return @($l, $r)
+    }
     $bottom = $t.y + $t.h
     $join = [int](8 * $s)
     # The checks of one picture with the card open at its top.
@@ -443,6 +453,10 @@ function Case-Join($view, $name, $theme) {
     Start-Sleep -Milliseconds $WaitMs
     $shot = Shot $pn "open"
     if (-not (& $isSel $shot ($t.x + [int]($k.sx * $s)) ($t.y + [int]($k.sy * $s)))) { Check $case "open" "one click opens the $name card" $false "tile color"; return }
+    $e = & $edges $shot
+    $w = $e[1] - $e[0] + 1
+    Check $case "open" "the open tile is found whole" ([math]::Abs($w - $t.w) -le 2) "x $($e[0]) to $($e[1]), $w px wide, $($t.w) expected"
+    $t.x = $e[0]; $t.w = $w
     & $joined $shot "open"
     # Closed again, the list scrolled down, then the card opened.
     [void][U]::Click($shot.L + $t.x + [int]($k.cx * $s), $shot.T + $t.y + [int]($k.cy * $s))
