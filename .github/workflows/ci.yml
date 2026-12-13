@@ -59,3 +59,61 @@ jobs:
         run: cargo test --workspace --locked
       - name: No em dash in tracked text files
         run: scripts/check-dashes.sh
+
+  web-demo:
+    name: Web demo (the real panel in headless Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: apps/pulse-web-demo
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/pulse-web-demo/package-lock.json
+      - name: Install the Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - run: rustup target add wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: web-demo
+          workspaces: apps/pulse-web-demo
+          cache-bin: true
+      # wasm-bindgen's CLI must be the version of the wasm-bindgen crate in
+      # the demo's lock; wasm-opt is binaryen's release (Ubuntu's is older
+      # than the wasm features Rust emits now).
+      - name: wasm-bindgen and wasm-opt
+        env:
+          BINARYEN: version_133
+        run: |
+          version=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/"/, "", $3); print $3 }' Cargo.lock)
+          if [ "$(wasm-bindgen --version 2>/dev/null)" != "wasm-bindgen $version" ]; then
+            cargo install wasm-bindgen-cli --version "$version" --locked
+          fi
+          curl -fsSL --retry 5 -o "$RUNNER_TEMP/binaryen.tar.gz" \
+            "https://github.com/WebAssembly/binaryen/releases/download/$BINARYEN/binaryen-$BINARYEN-x86_64-linux.tar.gz"
+          tar -xzf "$RUNNER_TEMP/binaryen.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/binaryen-$BINARYEN/bin" >> "$GITHUB_PATH"
+      - run: cargo fmt --check
+      - name: Resolve the demo's lock for Pulse's own crates
+        run: cargo fetch --target wasm32-unknown-unknown
+      - run: cargo clippy --release --target wasm32-unknown-unknown --locked -- -D warnings
+      - run: ./build-web-demo.sh
+      - run: npm ci
+      - run: npx --no-install playwright install --with-deps chromium
+      - name: The demo in headless Chromium
+        run: npm test
+        env:
+          DEMO_PICTURES: ${{ runner.temp }}/web-demo-pictures
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-demo-pictures
+          path: ${{ runner.temp }}/web-demo-pictures/
+          retention-days: 7
+          if-no-files-found: ignore

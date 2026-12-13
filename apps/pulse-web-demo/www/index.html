@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pulse web demo</title>
+<style>
+  /* The page the tests drive, and what the build page at n8builds.dev does
+     with the demo: the canvas over a poster, a row of scenes, the looks. */
+  html, body { margin: 0; background: #e9ecef; font: 14px system-ui, sans-serif; color: #1b1b1b; }
+  @media (prefers-color-scheme: dark) { html, body { background: #0d1117; color: #e6edf3; } }
+  nav { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin: 12px 8px 0; }
+  nav button { font: inherit; padding: 4px 10px; }
+  /* The panel at its real logical width (380 px); the demo sets the canvas
+     height to the panel's, as Pulse sizes its window. On a narrow screen
+     the frame scales down with CSS. */
+  #frame { position: relative; width: 380px; margin: 16px auto; transform-origin: top center; }
+  /* Shown until the demo has drawn, and for good when it cannot run. */
+  #poster { position: absolute; inset: 0 auto auto 0; width: 380px; border-radius: 12px; }
+  #frame:has(#canvas[data-ready="true"]) #poster { visibility: hidden; }
+  #canvas { position: relative; display: block; outline: none; border-radius: 12px; }
+  /* Slint hands winit the window's layout limits, and winit writes them
+     into the canvas's inline style; the panel's size comes from Rust, as
+     Pulse sizes its window on Windows, so none of them may bind here. */
+  #canvas { min-width: 0 !important; min-height: 0 !important; max-width: none !important; max-height: none !important; }
+</style>
+</head>
+<body>
+<nav id="scenes" aria-label="Scenes">
+  <button data-scene="panel">Panel</button>
+  <button data-scene="history">History</button>
+  <button data-scene="wsl">WSL</button>
+  <button data-scene="alerts">Alerts</button>
+  <button data-scene="pins">Pins</button>
+  <button data-scene="update">Update</button>
+  <button data-scene="compact">Compact</button>
+</nav>
+<nav id="looks" aria-label="Looks">
+  <button data-look="system">System</button>
+  <button data-look="light">Light</button>
+  <button data-look="dark">Dark</button>
+</nav>
+<div id="frame">
+  <img id="poster" src="pkg/poster.png" alt="The Pulse panel on sample readings.">
+  <canvas id="canvas" width="380" height="620"></canvas>
+</div>
+<script type="module">
+  const canvas = document.getElementById("canvas");
+  const fail = (e) => {
+    canvas.style.visibility = "hidden";
+    canvas.dataset.failed = "true";
+    canvas.dispatchEvent(new CustomEvent("pulse-demo-error", { bubbles: true, detail: String(e) }));
+  };
+  let demo;
+  try {
+    demo = await import("./pkg/pulse_web_demo.js");
+    await demo.default();
+  } catch (e) {
+    // winit on the web leaves its event loop with an exception on purpose.
+    if (!String(e).includes("Using exceptions for control flow")) fail(e);
+  }
+  for (const b of document.querySelectorAll("#scenes button")) {
+    b.addEventListener("click", () => demo?.set_scene(b.dataset.scene));
+  }
+  for (const b of document.querySelectorAll("#looks button")) {
+    b.addEventListener("click", () => demo?.set_look(b.dataset.look));
+  }
+  const frame = document.getElementById("frame");
+  const fit = () => {
+    const s = Math.min(1, (window.innerWidth - 16) / 380);
+    frame.style.transform = s < 1 ? `scale(${s})` : "";
+  };
+  fit();
+  addEventListener("resize", fit);
+</script>
+</body>
+</html>
