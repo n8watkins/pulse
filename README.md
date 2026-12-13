@@ -44,7 +44,8 @@ The Settings sheet has a one-line-per-setting form in the compact view and never
 ## Settings
 
 Settings is round 11's, in both panels: the expanded sheet has a muted note under each name and Done at the bottom, the compact one a line per row with no notes (a shortcut that did not register still says why).
-The rows, in round 11's order, with what `settings.json` keeps:
+Its header keeps the view button, the gear (drawn pressed in) and the x, in that order for Tab too: round 11 hid the view button while Settings is open, and the owner wants it there, working (it switches the panel and Settings stays open).
+The rows, in round 11's order (with the owner's View row added), with what `settings.json` keeps:
 
 - Appearance: System, Light or Dark (`appearance`).
 - Keep open when I click away (`keep_open`) and Start with Windows (`autostart`).
@@ -54,6 +55,8 @@ The rows, in round 11's order, with what `settings.json` keeps:
 - Detail cards: Full or Compact, how much an open tile shows; Compact is the compact panel's short card in the expanded panel too (`card_detail`, `full` or `compact`).
   A file from before it has the old switch `detail_cards`: on becomes Full, and off, which made the tiles open nothing (round 11 has no such choice), becomes Compact.
 - Long cards: Essentials, or Everything, which opens every card with its More open (`long_cards`, `essentials` or `everything`).
+- View: Expanded or Compact, the same choice as the header's view button and saved the same way (`view`); the owner added it over round 11, which has no such row.
+  Changing either one switches the panel at once and keeps Settings open, in that panel's form (notes under each name in the expanded sheet, a line per row in the compact one), scrolled about the same share of the way down.
 - Compact panel taps: Open there, or Expand, where a tap in the compact panel shows the expanded panel with that card open, and closing the card goes back (`compact_taps`, `open` or `expand`; the view itself is not saved by it).
 - Task Manager link: Header (an icon left of the view button that names itself in a tip, "Open Task Manager"; the alert line ends sooner), Cards (the default: "Open Task Manager" in the Processor and Memory cards, the second icon in the Graphics card) or Hidden (`task_manager`).
   Without it the Graphics card has one link, "Graphics settings", named.
@@ -86,10 +89,14 @@ Current problems show on the title row, right of "Pulse", in both panels (previe
 The problems are, in this order: "Memory nearly full", then for each drive "Drive D: almost full" (under 5 percent free, round 11) and "Drive D: has errors" (an NVMe drive that reports a health warning, read while the panel is open).
 The line shows one problem in the warning color with its dot; with several it adds "2/3" and takes them in turn, fading to the next every 5 seconds while the panel is shown, Settings and the list are closed and the pointer is not on the line.
 It ends in "..." before it would reach the header buttons.
-A click (or Enter or Space) opens a list under the line: one row per problem with one line of detail and a link to its card ("Open Memory ›", "Open Drives ›"); the row the line shows is marked.
-Clicking the line again, clicking anywhere else (that click does nothing more) or Esc closes the list; a link opens its card and closes the list.
+A click (or Enter or Space) opens the list of problems, a layer of its own over the panel: the rest of the panel is dimmed under a scrim, the line is drawn above it in its open look (the list's surface and edge, the chevron up), and the list hangs under it across the panel's width with a clear edge and a strong shadow.
+The list has a header ("2 problems", "1 problem") with a close button, then one row per problem: a mark for its level, its title, a link to its card ("Open Memory ›", "Open Drives ›") and its detail in the muted color on up to two lines (longer, it ends in "..." and shows whole in a tip).
+A row's mark comes from the problem's own level: a warning (memory or a drive nearly full) is a triangle in the warning color (the line's), an error (a drive reporting errors) a red circled cross, each on a tint of its color; every row has the same background at rest.
+All of a row opens its card and closes the list: it lights under the pointer, darkens while pressed and shows a focus ring only for the keyboard (Tab, then Enter or Space); the link is the visible cue.
+More rows than fit (four in the compact panel) scroll inside the list.
+Clicking the line again, the close button, anywhere on the dimmed panel (that click does nothing more, also on the title row's other buttons) or Esc closes the list.
 A busy processor is not an alert (round 11 has none), but it still turns the tray icon to the warning color (`view::warns`).
-The logic is `view::alerts` in `apps/native/src/view.rs`; the line and the list are `AlertLine` and `AlertList` in `apps/native/ui/panel.slint`.
+The logic is `view::alerts` in `apps/native/src/view.rs`; the line and the list are `AlertLine`, `AlertList` and `AlertRow` in `apps/native/ui/panel.slint`, in the layer `AlertLayer`.
 
 Rules (the logic is `apps/native/src/alert.rs`, tested with an injected clock):
 
@@ -470,8 +477,9 @@ Environment hooks, for tests and screenshots:
   With `PULSE_SAMPLE=1` the history starts with a made-up day, the same on every run, so every range is drawn whole.
 - `PULSE_HIDE=graphics,drive,network,battery` (or `all`) starts with those tiles hidden, whatever `settings.json` says; it only hides.
 - `PULSE_TIP=<key>` shows one tip without a pointer, 1.5 s after the start (after a `PULSE_OPEN` card has opened and the first reading is in), and keeps it until a click, a scroll or Esc, to picture tips.
-  The keys: `view`, `settings` and `hide` (the header buttons), `footer-keys` (the shortcut in the footer), `net-icon` (the Network tile's icon, in either panel), `title-<title>` (the Graphics tile's title when cut, `title-RTX 4090 Laptop GPU with a very long name` with `PULSE_STRESS=1 PULSE_GPUS=2`), `this-pc` and `disks` (the Drives card's links), `graphics-settings` and `graphics-task-manager` (the Graphics card's links), `drive-<letter>` and `health-<letter>` (a drive's line and its health line, `drive-C:`), `star-<letter>` (a drive's star) and `star-<card name>` (a graphics card's star, `star-AMD Radeon RX 7800 XT`), `adapter-<name>` (a Network card adapter, `adapter-Wi-Fi`), `alert-detail-<n>` (a problem's line of detail in the alert list, from 0, when cut), and `name-<name>` (a cut name: an app or Linux program in the list, an app in a card's table, a card in the compact Graphics card; it shows only when the name is cut).
+  The keys: `view`, `settings` and `hide` (the header buttons), `footer-keys` (the shortcut in the footer), `net-icon` (the Network tile's icon, in either panel), `title-<title>` (the Graphics tile's title when cut, `title-RTX 4090 Laptop GPU with a very long name` with `PULSE_STRESS=1 PULSE_GPUS=2`), `this-pc` and `disks` (the Drives card's links), `graphics-settings` and `graphics-task-manager` (the Graphics card's links), `drive-<letter>` and `health-<letter>` (a drive's line and its health line, `drive-C:`), `star-<letter>` (a drive's star) and `star-<card name>` (a graphics card's star, `star-AMD Radeon RX 7800 XT`), `adapter-<name>` (a Network card adapter, `adapter-Wi-Fi`), `alert-detail-<n>` (a problem's line of detail in the alert list, from 0, when cut), `alert-close` (the alert list's close button), and `name-<name>` (a cut name: an app or Linux program in the list, an app in a card's table, a card in the compact Graphics card; it shows only when the name is cut).
   A key that names nothing on show shows nothing.
+- `PULSE_ALERT_HOVER=<n>` (with `PULSE_OPEN=alerts`) draws the alert list's row n, from 1, as if the pointer were on it, with no pointer, to picture the rows' hover look.
 - `PULSE_DEMO_SHORTCUT=recording|keys|taken|failed|invalid` (with `PULSE_OPEN=settings`) shows one state of the shortcut field without any key press: `recording` (waiting for keys), `keys` (Alt and Shift held, with the "hold two" warning), `taken` (another app has it), `failed`, `invalid`.
   It registers nothing.
   The off state needs no hook: a `settings.json` with `"hotkey": ""` and `"hotkey_last": "Ctrl+Shift+F20"` shows the switch off with the combination dimmed.

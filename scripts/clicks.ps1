@@ -506,33 +506,200 @@ function Case-Alerts($view) {
     $onRow = ($null -ne $dot) -and ($dot[1] -lt [int](40 * $s))
     Check $case "shown" "the alert line is on the title row" $onRow ($(if ($dot) { "dot at $($dot[0]),$($dot[1])" } else { "no dot" }))
     if (-not $onRow) { return }
-    $listY = $(if ($view -eq "compact") { 37 } else { 43 })
-    # The list's dots sit in its first column, 12 to 16 px in from the panel's side.
-    # (The list is 9 px in from both sides in either panel; its rows start
-    # 13 px in, their dots 8 px further.)
-    $dots = { param($sh) [U]::Count($sh, $warn, 10, [int](18 * $s), [int](($listY + 2) * $s), [int](31 * $s), [int](($listY + 160) * $s)) }
+    $g = AlertGeo $view
     [void][U]::Click($shot.L + $dot[0] + [int](30 * $s), $shot.T + $dot[1] + [int](3 * $s))
     Start-Sleep -Milliseconds $WaitMs
     $shot = Shot $pn "line-clicked"
-    $n = & $dots $shot
-    Check $case "line clicked" "one click opens the list of problems" ($n -ge 60) "$n warning-colored pixels where the rows' dots go"
+    $st = AlertState $pn $shot $view
+    Check $case "line clicked" "one click opens the list of problems" $st.open $st.detail
     # A click on the panel away from the list (the bottom tiles) only closes it.
     [void][U]::Click($shot.L + [int](60 * $s), $shot.T + $shot.H - [int](70 * $s))
     Start-Sleep -Milliseconds $WaitMs
     $shot = Shot $pn "clicked-away"
-    $n = & $dots $shot
-    Check $case "clicked away" "a click elsewhere closes the list" ($n -lt 10) "$n warning-colored pixels"
+    $st = AlertState $pn $shot $view
+    Check $case "clicked away" "a click elsewhere closes the list" $st.closed $st.detail
     $mem = Locate $pn $shot "mem" $(if ($view -eq "compact") { "mini" } else { "hero" })
     # The first row's link, "Open Memory", at the row's right end.
     [void][U]::Click($shot.L + $dot[0] + [int](30 * $s), $shot.T + $dot[1] + [int](3 * $s))
     Start-Sleep -Milliseconds $WaitMs
     $shot = Shot $pn "line-clicked-again"
-    [void][U]::Click($shot.L + [int]((380 - 9 - 1 - 3 - 6 - 20) * $s), $shot.T + [int](($listY + 1 + 3 + 4 + 10) * $s))
+    [void][U]::Click($shot.L + [int]($g.linkX * $s), $shot.T + [int]($g.row1Y * $s))
     Start-Sleep -Milliseconds $WaitMs
     $shot = Shot $pn "link-clicked"
-    $n = & $dots $shot
-    Check $case "link clicked" "the link closes the list" ($n -lt 10) "$n warning-colored pixels"
+    $st = AlertState $pn $shot $view
+    Check $case "link clicked" "the link closes the list" $st.closed $st.detail
     if ($null -ne $mem) { Check $case "link clicked" "the link opens the Memory card" (IsOpen $pn $shot $mem) "Memory tile color" }
+  } finally { Stop-Panel $pn }
+}
+
+# The alert list as a layer of its own (`AlertLayer` in panel.slint): while
+# it is open the panel under it is dimmed by a scrim, and the list has a
+# header on its raised surface. Places in logical px from panel.slint: the
+# list is `inset` in from the sides (11 expanded, 9 compact) at `alert-list-y`
+# (43, 37); its header is 38 px under a 1 px edge, then a 1 px rule, then
+# the rows (4 px padding); a row's title line is 20 px, 10 px into the row,
+# with its link at the row's right end (8 px in).
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public static class K {
+  [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+  // A real key press and release (Esc is 0x1B), to the foreground window.
+  public static void Tap(byte vk) {
+    keybd_event(vk, 0, 0, UIntPtr.Zero);
+    System.Threading.Thread.Sleep(60);
+    keybd_event(vk, 0, 2, UIntPtr.Zero);
+  }
+}
+"@
+$alertCol = @{ raised = C "171b19"; bg = C "0d0f0e" }
+function AlertGeo($view) {
+  $x = $(if ($view -eq "compact") { 9 } else { 11 })
+  $y = $(if ($view -eq "compact") { 37 } else { 43 })
+  $w = 380 - 2 * $x
+  return @{
+    x = $x; y = $y; w = $w
+    # The first row's title line, its middle; a place on its title (well
+    # left of the link) and on its link (near the link's right end).
+    row1Y = $y + 1 + 38 + 1 + 4 + 10 + 10
+    titleX = $x + 1 + 4 + 44 + 30
+    linkX = $x + $w - 1 - 4 - 8 - 24
+  }
+}
+# Whether the list is open: the scrim dims the panel's own color in the
+# strip left of the list (away from it, under the rows of the panel), and
+# the list's header shows its raised surface. Closed: the strip is the
+# panel's color again.
+function AlertState($pn, $shot, $view) {
+  $s = $pn.s; $g = AlertGeo $view
+  $x0 = [int](2 * $s); $x1 = [int](($g.x - 3) * $s); $y0 = [int](200 * $s); $y1 = $shot.H - [int](60 * $s)
+  $strip = ($x1 - $x0 + 1) * ($y1 - $y0 + 1)
+  $bg = [U]::Count($shot, $alertCol.bg, 2, $x0, $y0, $x1, $y1)
+  $hx0 = [int](($g.x + 120) * $s); $hx1 = [int](($g.x + 250) * $s); $hy0 = [int](($g.y + 10) * $s); $hy1 = [int](($g.y + 30) * $s)
+  $head = ($hx1 - $hx0 + 1) * ($hy1 - $hy0 + 1)
+  $raised = [U]::Count($shot, $alertCol.raised, 2, $hx0, $hy0, $hx1, $hy1)
+  $dimmed = ($bg -lt $strip * 0.1)
+  return @{
+    open = $dimmed -and ($raised -ge $head * 0.8)
+    closed = ($bg -ge $strip * 0.9)
+    scrim = $dimmed
+    detail = "panel color in the side strip $bg of $strip, list surface in the header $raised of $head"
+  }
+}
+
+# The layer: a real click on the line opens the list over a scrim; a real
+# click on a row (on its title, not its link) opens that card and closes
+# the list; a click on the scrim closes it and does nothing more (the card
+# open under it stays open); Esc closes it and leaves the panel shown.
+function Case-AlertLayer($view) {
+  $case = "$view-alert-layer"
+  Write-Output "$case"
+  # Two problems: memory (opens Memory), then C: has errors (opens Drives).
+  $pn = Start-Panel $case $view @{ PULSE_WARN = "1" }
+  try {
+    $s = $pn.s; $g = AlertGeo $view
+    $shot = Shot $pn "shown"
+    $dot = [U]::Square($shot, (C "ff9b6b"), [int][math]::Max(3, [math]::Floor(4 * $s)), 10, 0)
+    if (($null -eq $dot) -or ($dot[1] -ge [int](40 * $s))) { Check $case "shown" "the alert line is on the title row" $false "no dot"; return }
+    $st = AlertState $pn $shot $view
+    Check $case "shown" "no scrim while the list is closed" $st.closed $st.detail
+    $mem = Locate $pn $shot "mem" $(if ($view -eq "compact") { "mini" } else { "hero" })
+    $line = @(($shot.L + $dot[0] + [int](30 * $s)), ($shot.T + $dot[1] + [int](3 * $s)))
+
+    [void][U]::Click($line[0], $line[1])
+    Start-Sleep -Milliseconds $WaitMs
+    $shot = Shot $pn "line-clicked"
+    $st = AlertState $pn $shot $view
+    Check $case "line clicked" "one click opens the list over a scrim" $st.open $st.detail
+    $ring = [U]::Count($shot, $col.focus, 24, 0, 0, $shot.W - 1, [int](($g.y + 140) * $s))
+    Check $case "line clicked" "no focus ring after a mouse click" ($ring -lt 8) "$ring focus-colored pixels"
+
+    # The first row (Memory), clicked on its title, not its link.
+    [void][U]::Click($shot.L + [int]($g.titleX * $s), $shot.T + [int]($g.row1Y * $s))
+    Start-Sleep -Milliseconds $WaitMs
+    $shot = Shot $pn "row-clicked"
+    $st = AlertState $pn $shot $view
+    Check $case "row clicked" "a click on the row closes the list" $st.closed $st.detail
+    if ($null -ne $mem) { Check $case "row clicked" "a click on the row opens its card (Memory)" (IsOpen $pn $shot $mem) "Memory tile color" }
+    $ring = [U]::Count($shot, $col.focus, 24, 0, 0, $shot.W - 1, $shot.H - 1)
+    Check $case "row clicked" "no focus ring after a mouse click" ($ring -lt 8) "$ring focus-colored pixels"
+
+    [void][U]::Click($line[0], $line[1])
+    Start-Sleep -Milliseconds $WaitMs
+    $shot = Shot $pn "line-clicked-again"
+    $st = AlertState $pn $shot $view
+    Check $case "line clicked again" "the list opens again" $st.open $st.detail
+    # The scrim, at the panel's bottom left (under it, the footer).
+    [void][U]::Click($shot.L + [int](30 * $s), $shot.T + $shot.H - [int](18 * $s))
+    Start-Sleep -Milliseconds $WaitMs
+    $shot = Shot $pn "scrim-clicked"
+    $st = AlertState $pn $shot $view
+    Check $case "scrim clicked" "a click on the scrim closes the list" $st.closed $st.detail
+    if ($null -ne $mem) { Check $case "scrim clicked" "and does nothing more: the Memory card stays open" (IsOpen $pn $shot $mem) "Memory tile color" }
+
+    [void][U]::Click($line[0], $line[1])
+    Start-Sleep -Milliseconds $WaitMs
+    $shot = Shot $pn "line-clicked-third"
+    $st = AlertState $pn $shot $view
+    Check $case "line clicked a third time" "the list opens again" $st.open $st.detail
+    [K]::Tap(0x1B)
+    Start-Sleep -Milliseconds $WaitMs
+    $shot = Shot $pn "esc"
+    $st = AlertState $pn $shot $view
+    Check $case "esc" "Esc closes the list" $st.closed $st.detail
+    $shown = ([U]::Find([uint32]$pn.proc.Id) -ne [IntPtr]::Zero)
+    Check $case "esc" "and leaves the panel shown" $shown "window visible: $shown"
+    if ($null -ne $mem) { Check $case "esc" "and the Memory card open" (IsOpen $pn $shot $mem) "Memory tile color" }
+  } finally { Stop-Panel $pn }
+}
+
+# The view button with Settings open (the owner's choice over round 11):
+# it stays in the header, left of the gear, and switches the panel while
+# Settings stays open; so does the sheet's View row (row 7 of the compact
+# sheet), one state with the button. Settings is open while the Processor
+# tile's color is nowhere on the panel (the sheet covers the tiles).
+function SettingsOpen($shot) { return ([U]::Count($shot, $col.cpu, 6, 0, 0, $shot.W - 1, $shot.H - 1) -lt 5) }
+# The view button's middle: 2 buttons and 4 px left of the x (`close-x`).
+function ViewBtn($compact) {
+  if ($compact) { return @((380 - 7 - 28 - 4 - 2 * 28 + 14), 23) }
+  return @((380 - 9 - 30 - 4 - 2 * 30 + 15), 24)
+}
+function Case-SettingsView {
+  $case = "compact-settings-view"
+  Write-Output "$case"
+  $pn = Start-Panel $case "compact" @{ PULSE_OPEN = "settings" }
+  try {
+    $shot = Shot $pn "shown"
+    $h0 = $shot.H
+    Check $case "shown" "Settings is open" (SettingsOpen $shot) "no Processor color on the panel"
+    $b = ViewBtn $true
+    ClickAt $pn $shot $b[0] $b[1]
+    $shot = Shot $pn "button-expanded"
+    $v = Saved $pn
+    Check $case "button" "one click on the view button shows the expanded panel" ($shot.H -ge $h0 + [int](100 * $pn.s)) "height $h0 then $($shot.H)"
+    Check $case "button" "with Settings still open" (SettingsOpen $shot) "no Processor color on the panel"
+    Check $case "button" "the view is saved" ($v.view -eq "expanded") "saved $($v.view)"
+    Check $case "button" "no focus ring after a mouse click" ((Rings $pn $shot) -lt 8) "$(Rings $pn $shot) focus-colored pixels"
+    $h1 = $shot.H
+    $b = ViewBtn $false
+    ClickAt $pn $shot $b[0] $b[1]
+    $shot = Shot $pn "button-compact"
+    $v = Saved $pn
+    Check $case "button again" "one more click goes back to the compact panel" ($shot.H -le $h1 - [int](100 * $pn.s)) "height $h1 then $($shot.H)"
+    Check $case "button again" "with Settings still open" (SettingsOpen $shot) "no Processor color on the panel"
+    Check $case "button again" "the view is saved" ($v.view -eq "compact") "saved $($v.view)"
+    # The View row: Expanded, the first of two segments (the choice ends at
+    # x 371; Compact is about 64 px wide, Expanded about 69).
+    ClickAt $pn $shot (371 - 2 - 64 - 34) (RowY 7)
+    $shot = Shot $pn "row-expanded"
+    $v = Saved $pn
+    Check $case "View row" "one click on Expanded shows the expanded panel" ($shot.H -ge $h0 + [int](100 * $pn.s)) "height $($shot.H)"
+    Check $case "View row" "with Settings still open" (SettingsOpen $shot) "no Processor color on the panel"
+    Check $case "View row" "the view is saved" ($v.view -eq "expanded") "saved $($v.view)"
+    Check $case "View row" "no focus ring after a mouse click" ((Rings $pn $shot) -lt 8) "$(Rings $pn $shot) focus-colored pixels"
+    # The x closes Settings on the expanded panel it left.
+    ClickAt $pn $shot (380 - 9 - 15) 24
+    $shot = Shot $pn "closed"
+    Check $case "closed" "the x closes Settings, on the expanded panel" ((-not (SettingsOpen $shot)) -and ($shot.H -ge $h0 + [int](100 * $pn.s))) "height $($shot.H)"
   } finally { Stop-Panel $pn }
 }
 
@@ -705,8 +872,8 @@ function Case-SettingsTop {
     $v = Saved $pn
     Check $case "Long cards" "one click picks Everything" ($v.long_cards -eq "everything") "saved $($v.long_cards)"
     Check $case "Long cards" "no focus ring after a mouse click" ((Rings $pn $shot) -lt 8) "$(Rings $pn $shot) focus-colored pixels"
-    # Task Manager link (row 8): Header, the first of three.
-    ClickAt $pn $shot (371 - 160 + 28) (RowY 8)
+    # Task Manager link (row 9, after View and Compact panel taps): Header, the first of three.
+    ClickAt $pn $shot (371 - 160 + 28) (RowY 9)
     $shot = Shot $pn "task-manager-header"
     $v = Saved $pn
     Check $case "Task Manager link" "one click picks Header" ($v.task_manager -eq "header") "saved $($v.task_manager)"
@@ -751,8 +918,8 @@ function Case-SettingsChange {
     $shot = Shot $pn "card-closed"
     ClickAt $pn $shot (380 - 7 - 28 - 2 - 14) 23
     $shot = Shot $pn "settings"
+    ClickAt $pn $shot $lastSeg (RowY 9)
     ClickAt $pn $shot $lastSeg (RowY 8)
-    ClickAt $pn $shot $lastSeg (RowY 7)
     $shot = Shot $pn "hidden-expand"
     $v = Saved $pn
     Check $case "Settings" "Hidden and Expand saved, one click each" (($v.task_manager -eq "hidden") -and ($v.compact_taps -eq "expand")) "saved $($v.task_manager), $($v.compact_taps)"
@@ -935,11 +1102,13 @@ Case-SettingsTop
 Case-SettingsChange
 Case-SettingsEnd
 Case-SettingsExpanded
+Case-SettingsView
 Case-TipClick
 foreach ($v in @("expanded", "compact")) {
   Case-Star $v "drive"
   Case-Star $v "gpu"
   Case-Alerts $v
+  Case-AlertLayer $v
   $top = $(if ($v -eq "compact") { "mini" } else { "hero" })
   $low = $(if ($v -eq "compact") { "cell" } else { "tile" })
   Case-Toggle $v "cpu" $top

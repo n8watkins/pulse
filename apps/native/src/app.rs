@@ -79,6 +79,9 @@ struct Config {
     /// PULSE_TIP=<key>: show that tip without a pointer, once the panel has
     /// settled (for screenshots; the keys are listed in the README).
     tip: Option<String>,
+    /// PULSE_ALERT_HOVER=<n>: draw the alert list's row n (from 1) as if the
+    /// pointer were on it, with no pointer (for screenshots).
+    alert_hover: Option<i32>,
     /// PULSE_MEM_PCT=0..100: the memory percent the low memory alert sees, in
     /// place of the real one, and shorter waits (for trying the alert).
     mem_pct: Option<u8>,
@@ -122,6 +125,10 @@ impl Config {
                 .ok()
                 .map(|v| v.trim().to_owned())
                 .filter(|v| !v.is_empty()),
+            alert_hover: std::env::var("PULSE_ALERT_HOVER")
+                .ok()
+                .and_then(|v| v.trim().parse::<i32>().ok())
+                .filter(|n| *n >= 1),
             mem_pct: std::env::var("PULSE_MEM_PCT")
                 .ok()
                 .and_then(|v| alert::parse_forced_pct(&v)),
@@ -692,6 +699,7 @@ impl Panel {
                 detail: a.detail.into(),
                 link: a.link.into(),
                 card: a.card,
+                level: a.level,
             }),
         );
         ui.set_cpu_big(v.cpu_big.into());
@@ -2187,6 +2195,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     ui.set_apps(model.clone().into());
     let alerts = Rc::new(VecModel::<AlertItem>::default());
     ui.set_alerts(alerts.clone().into());
+    if let Some(n) = cfg.alert_hover {
+        ui.set_alert_hover(n - 1);
+    }
     // Until the first reading: the panel as high as the view is with no rows.
     let first_h = view::view_height(
         settings.view,
