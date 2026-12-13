@@ -35,6 +35,15 @@ export global Theme {
     out property <color> track: ink.with-alpha(0.16);
     // A tile that opens a card, under the pointer: halfway to the open look.
     out property <color> tap-hover: dark ? #1e2421 : #edf0ee;
+    // The alert list, a layer of its own over the panel: the panel dimmed
+    // under it (`scrim`), the list's raised surface and its clear edge, and a
+    // row pressed down. A warning's mark is `warn`; an error's is `bad`.
+    out property <color> scrim: dark ? #0000007a : #0d0f0e47;
+    out property <color> raised: dark ? #171b19 : #ffffff;
+    out property <color> edge: dark ? #353d39 : #cfd5d2;
+    out property <color> raised-hover: dark ? #222825 : #eef1ef;
+    out property <color> press: dark ? #2c3430 : #e1e6e3;
+    out property <color> bad: dark ? #ff6b6b : #dc2626;
     // The detail cards' open and close, and their More (the preview's 200 ms).
     out property <duration> card-motion: animate ? 200ms : 0ms;
     out property <color> c-cpu: dark ? #60a5fa : #2563eb;
@@ -49,12 +58,14 @@ export global Theme {
 
 // One current problem (`view::Alert` in src/view.rs): the alert line's words,
 // also its list row's title, the row's line of detail, its link ("Open
-// Memory ›") and the card the link opens (1 Memory, 4 Drives).
+// Memory ›"), the card the link opens (1 Memory, 4 Drives) and how bad it
+// is (1 a warning: nearly full; 2 an error: a drive reporting errors).
 export struct AlertItem {
     title: string,
     detail: string,
     link: string,
     card: int,
+    level: int,
 }
 
 // One graphics card as the Graphics tile shows it (`view::GpuTurn`): the tile
@@ -775,7 +786,11 @@ component AlertLine inherits Rectangle {
     width: min(root.max-w, root.fixed + txt.preferred-width);
     height: 26px;
     border-radius: 6px;
-    background: (ta.has-hover || root.open) && root.on ? Theme.soft : transparent;
+    // Open, it is drawn as the list's own surface with the list's edge,
+    // above the dimmed panel, so the list hangs from what was clicked.
+    background: root.open && root.on ? Theme.raised : (ta.has-hover && root.on ? Theme.soft : transparent);
+    border-width: root.open && root.on ? 1px : 0px;
+    border-color: Theme.edge;
     accessible-role: button;
     accessible-label: (root.n > 1 ? root.n + " problems, showing " + (root.at + 1) + ": " : "") + root.cur.title + ". Show " + (root.n > 1 ? "all problems" : "details");
     accessible-expanded: root.open;
@@ -830,7 +845,7 @@ component AlertLine inherits Rectangle {
         viewbox-width: 24;
         viewbox-height: 24;
         commands: root.open ? "M6 15 L12 9 L18 15" : "M6 9 L12 15 L18 9";
-        stroke: Theme.mute;
+        stroke: root.open && root.on ? Theme.ink : Theme.mute;
         stroke-width: 1px;
         stroke-line-cap: round;
         stroke-line-join: round;
@@ -861,21 +876,18 @@ component AlertLine inherits Rectangle {
     }
 }
 
-// A link in the alert list: "Open Memory ›".
+// The link at the end of a problem's row in the alert list: "Open Memory ›".
+// The whole row takes the click; the link is its visible cue, lit while the
+// row is under the pointer or has the keyboard focus.
 component AlertGo inherits Rectangle {
     in property <string> text;
-    callback clicked;
-    width: lbl.preferred-width + 10px;
-    height: 20px;
-    border-radius: 5px;
-    background: ta.has-hover ? Theme.sel : transparent;
-    accessible-role: button;
-    accessible-label: root.text;
-    accessible-action-default => {
-        root.clicked();
-    }
+    in property <bool> lit;
+    width: lbl.preferred-width + 12px;
+    height: 22px;
+    border-radius: 6px;
+    background: root.lit ? Theme.press : transparent;
     lbl := Text {
-        x: 5px;
+        x: 6px;
         height: parent.height;
         text: root.text;
         font-family: "Inter";
@@ -883,13 +895,138 @@ component AlertGo inherits Rectangle {
         font-weight: 600;
         color: Theme.ink;
         vertical-alignment: center;
+        accessible-role: AccessibleRole.none;
+    }
+}
+
+// A problem's mark in the alert list, from its own level: a warning (an
+// open triangle in `warn`) or an error (a circled cross in `bad`), on a
+// tint of that color. The shape tells the two apart without the color.
+component AlertMark inherits Rectangle {
+    in property <int> level;
+    property <color> c: root.level >= 2 ? Theme.bad : Theme.warn;
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    background: root.c.with-alpha(Theme.dark ? 0.16 : 0.11);
+    Path {
+        x: 4px;
+        y: 4px;
+        width: 14px;
+        height: 14px;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.level >= 2 ? "M2 12 A10 10 0 1 1 22 12 A10 10 0 1 1 2 12 Z M15 9 L9 15 M9 9 L15 15" : "M10.3 3.9 L1.8 18 A2 2 0 0 0 3.5 21 L20.5 21 A2 2 0 0 0 22.2 18 L13.7 3.9 A2 2 0 0 0 10.3 3.9 Z M12 9 L12 13 M12 17 L12.01 17";
+        stroke: root.c;
+        stroke-width: 1.5px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+}
+
+// One problem in the alert list: its mark, its title and the link to its
+// card on the first line, its detail under them in the muted color, on up
+// to two lines (longer, it ends in "..." and shows whole in a tip). Every
+// row has the same background at rest. When its card can open (`linked`)
+// all of the row opens it: it lights under the pointer, darkens while
+// pressed and shows the focus ring for keyboard focus only.
+component AlertRow inherits Rectangle {
+    in property <AlertItem> item;
+    in property <int> index;
+    in property <bool> linked;
+    // The row's width, given by the list (the detail's wrap depends on it,
+    // so it is not read back from the layout).
+    in property <length> row-w;
+    // Drawn as if under the pointer (the `PULSE_ALERT_HOVER` test hook).
+    in property <bool> force-hover;
+    callback go;
+    property <length> text-x: 44px;
+    property <length> detail-w: max(0px, root.row-w - root.text-x - 12px);
+    property <length> two-lines: two.preferred-height;
+    property <bool> cut: detail.preferred-height > root.two-lines + 0.5px;
+    property <bool> hot: root.linked && (ta.has-hover || root.force-hover);
+    height: 10px + 20px + 2px + detail.height + 10px;
+    border-radius: 8px;
+    background: root.linked && ta.pressed ? Theme.press : (root.hot ? Theme.raised-hover : transparent);
+    accessible-role: button;
+    accessible-enabled: root.linked;
+    accessible-label: root.item.title + ". " + root.item.detail + (root.linked ? ". " + root.item.link : "");
+    accessible-action-default => {
+        root.open();
+    }
+    function open() {
+        if (root.linked) {
+            root.go();
+        }
+    }
+    AlertMark {
+        x: 12px;
+        y: 9px;
+        level: root.item.level;
+    }
+
+    Text {
+        x: root.text-x;
+        y: 10px;
+        width: max(0px, (root.linked ? link.x - 8px : root.row-w - 12px) - self.x);
+        height: 20px;
+        text: root.item.title;
+        font-family: "Inter";
+        font-size: 13px;
+        font-weight: 600;
+        color: Theme.ink;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    link := AlertGo {
+        visible: root.linked;
+        x: root.row-w - 8px - self.width;
+        y: 9px;
+        text: root.item.link;
+        lit: root.hot || fs.has-focus;
+    }
+
+    // Two lines of the detail's type: the most the detail takes.
+    two := Text {
+        visible: false;
+        text: "A\nA";
+        font-family: "Inter";
+        font-size: 12px;
+    }
+
+    detail := Text {
+        x: root.text-x;
+        y: 32px;
+        width: root.detail-w;
+        height: min(self.preferred-height, root.two-lines);
+        text: root.item.detail;
+        font-family: "Inter";
+        font-size: 12px;
+        color: Theme.mute;
+        wrap: word-wrap;
+        overflow: elide;
+    }
+
+    Tip {
+        x: detail.x;
+        y: detail.y;
+        width: detail.width;
+        height: detail.height;
+        key: "alert-detail-" + root.index;
+        text: root.cut ? root.item.detail : "";
+        hover: ta.has-hover;
+        pressed: ta.pressed;
     }
 
     fs := FocusScope {
         focus-on-click: false;
+        enabled: root.linked;
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n") {
-                root.clicked();
+                root.open();
                 return accept;
             }
             return reject;
@@ -897,141 +1034,190 @@ component AlertGo inherits Rectangle {
     }
 
     ta := TouchArea {
+        mouse-cursor: root.linked ? MouseCursor.pointer : MouseCursor.default;
         clicked => {
-            root.clicked();
+            root.open();
         }
     }
 
     Ring {
         active: fs.has-focus;
-        radius: 5px;
+        radius: 8px;
     }
 }
 
-// The list under the alert line: every current problem, one compact row
-// each (the problem, one line of detail and a link to its card), the one
-// the line shows marked. `links`: the cards can open; `drive-link`: the
-// Drives tile is shown (its card stands on it).
+// The alert list (inside `AlertLayer`): a raised surface with a clear edge
+// and a strong shadow, a header ("2 problems" and a close button), then one
+// row per problem. Taller than `max-h` (four problems in the compact
+// panel), its rows scroll inside it. `links`: the cards can open;
+// `drive-link`: the Drives tile is shown (its card stands on it).
 component AlertList inherits Rectangle {
     in property <[AlertItem]> items;
-    in property <int> at;
     in property <bool> links;
     in property <bool> drive-link;
+    in property <length> max-h;
+    // The row drawn as under the pointer (`PULSE_ALERT_HOVER`), or -1.
+    in property <int> hover-row: -1;
     callback go(int);
-    height: col.preferred-height + 2px;
-    background: Theme.bg;
+    callback closed;
+    property <length> head-h: 38px;
+    property <length> row-w: root.width - 2px - 2 * 4px;
+    property <string> count: root.items.length + (root.items.length == 1 ? " problem" : " problems");
+    height: min(root.max-h, 1px + root.head-h + 1px + rows.preferred-height + 1px);
+    background: Theme.raised;
     border-width: 1px;
-    border-color: Theme.line;
-    border-radius: 10px;
-    drop-shadow-blur: 24px;
-    drop-shadow-offset-y: 8px;
-    drop-shadow-color: #0000002e;
+    border-color: Theme.edge;
+    border-radius: 12px;
+    drop-shadow-blur: 32px;
+    drop-shadow-offset-y: 12px;
+    drop-shadow-color: Theme.dark ? #000000a6 : #0d0f0e40;
     accessible-role: list;
-    accessible-label: "Current problems";
-    // The border stays clear of the rows.
+    accessible-label: "Current problems, " + root.count;
+    // A click on the list's own surface does nothing (it does not close it).
     TouchArea { }
 
-    col := VerticalLayout {
-        x: 1px;
+    Text {
+        x: 15px;
         y: 1px;
-        width: parent.width - 2px;
-        padding: 3px;
-        spacing: 1px;
-        for a[i] in root.items: Rectangle {
-            property <bool> linked: root.links && (a.card != 4 || root.drive-link);
-            height: 45px;
-            border-radius: 7px;
-            background: i == root.at ? Theme.soft : transparent;
-            // The line between two rows, in the 1 px gap above this one.
-            if i > 0: Rectangle {
-                x: 7px;
-                y: -1px;
-                width: parent.width - 14px;
-                height: 1px;
-                background: Theme.line;
-            }
-            Rectangle {
-                x: 8px;
-                y: 4px + (20px - 7px) / 2;
-                width: 7px;
-                height: 7px;
-                border-radius: 3.5px;
-                background: Theme.warn;
-            }
+        height: root.head-h;
+        text: root.count;
+        font-family: "Inter";
+        font-size: 12.5px;
+        font-weight: 600;
+        color: Theme.ink;
+        vertical-alignment: center;
+    }
 
-            Text {
-                x: 23px;
-                y: 5px;
-                width: max(0px, (parent.linked ? go.x - 7px : parent.width - 6px) - self.x);
-                height: 18px;
-                text: a.title;
-                font-family: "Inter";
-                font-size: 12.5px;
-                font-weight: 600;
-                color: Theme.ink;
-                vertical-alignment: center;
-                overflow: elide;
-            }
+    IconBtn {
+        x: root.width - 1px - 7px - self.width;
+        y: 1px + (root.head-h - self.height) / 2;
+        size: 26px;
+        source: @image-url("close.svg");
+        label: "Close the list of problems";
+        tip: "Close";
+        tip-key: "alert-close";
+        clicked => {
+            root.closed();
+        }
+    }
 
-            go := AlertGo {
-                visible: parent.linked;
-                x: parent.width - 6px - self.width;
-                y: 4px;
-                text: a.link;
-                clicked => {
+    Rectangle {
+        x: 1px;
+        y: 1px + root.head-h;
+        width: root.width - 2px;
+        height: 1px;
+        background: Theme.line;
+    }
+
+    Scroll {
+        x: 1px;
+        y: 2px + root.head-h;
+        width: root.width - 2px;
+        height: root.height - self.y - 1px;
+        content-h: rows.preferred-height;
+        fade-edges: true;
+        fade-color: Theme.raised;
+        fade-radius: 11px;
+        rows := VerticalLayout {
+            width: root.width - 2px;
+            padding: 4px;
+            spacing: 2px;
+            for a[i] in root.items: AlertRow {
+                item: a;
+                index: i;
+                row-w: root.row-w;
+                linked: root.links && (a.card != 4 || root.drive-link);
+                force-hover: i == root.hover-row;
+                go => {
                     root.go(a.card);
                 }
-            }
-
-            // Cut short, the detail shows whole in a tip (round 11).
-            TipText {
-                x: 23px;
-                y: 24px;
-                width: max(0px, parent.width - 6px - self.x);
-                height: 16px;
-                text: a.detail;
-                key: "alert-detail-" + i;
-                font-size: 12px;
-                ink: Theme.mute;
             }
         }
     }
 }
 
-// The alert list as a layer over the whole panel: it fades in 4 px above
-// its place and settles (0.15 s), and while it is open a click anywhere
-// else only closes it.
-component AlertDrop inherits Rectangle {
+// The alert line and its list, a layer over the whole panel (raised with
+// `z: 10`). The line sits on the title row. While the list is open the rest
+// of the panel is dimmed under a scrim, and the line is drawn above it in
+// its open look (the list's surface and edge, the chevron up), so the list
+// visibly hangs from what was clicked. The list fades in 4 px above its
+// place and settles (0.15 s). A click on the scrim, the line or the list's
+// close button, or Esc (src/app.rs), closes it, and that click does nothing
+// more: the title row's other buttons are under the scrim too, so a first
+// click on one only closes the list.
+component AlertLayer inherits Rectangle {
+    in property <length> line-x;
+    in property <length> line-y;
+    in property <length> line-max;
+    in property <bool> dense;
+    in property <bool> fading;
+    // The line takes clicks and shows (Settings is closed).
+    in property <bool> line-on;
     in property <length> list-y;
+    // The list's margin from the panel's sides and bottom.
+    in property <length> inset;
     in property <[AlertItem]> items;
     in property <int> at;
     in property <bool> open;
     in property <bool> links;
     in property <bool> drive-link;
+    in property <int> hover-row: -1;
+    callback toggled;
+    callback hover(bool);
     callback closed;
     callback go(int);
     property <float> shown: root.open ? 1 : 0;
     animate shown {
         duration: Theme.animate ? 150ms : 0ms;
     }
-    visible: root.shown > 0.01;
+    if root.shown > 0.01: Rectangle {
+        width: root.width;
+        height: root.height;
+        border-radius: 14px;
+        background: Theme.scrim;
+        opacity: root.shown;
+    }
+
     if root.open: TouchArea {
         clicked => {
             root.closed();
         }
     }
 
-    AlertList {
-        x: 9px;
-        y: root.list-y - 4px * (1 - root.shown);
-        width: parent.width - 18px;
-        opacity: root.shown;
+    AlertLine {
+        x: root.line-x;
+        y: root.line-y;
+        visible: root.line-on;
+        max-w: root.line-max;
         items: root.items;
         at: root.at;
+        open: root.open;
+        dense: root.dense;
+        fading: root.fading;
+        on: root.line-on;
+        toggled => {
+            root.toggled();
+        }
+        hover(h) => {
+            root.hover(h);
+        }
+    }
+
+    if root.shown > 0.01: AlertList {
+        x: root.inset;
+        y: root.list-y - 4px * (1 - root.shown);
+        width: root.width - 2 * root.inset;
+        max-h: root.height - root.list-y - root.inset;
+        opacity: root.shown;
+        items: root.items;
         links: root.links;
         drive-link: root.drive-link;
+        hover-row: root.hover-row;
         go(c) => {
             root.go(c);
+        }
+        closed => {
+            root.closed();
         }
     }
 }
@@ -5728,6 +5914,9 @@ export component PanelWindow inherits Window {
     in property <[AlertItem]> alerts;
     // The alert list is open (Esc and hiding the panel close it).
     in-out property <bool> alert-open: false;
+    // The `PULSE_ALERT_HOVER` test hook: the list's row drawn as under the
+    // pointer (from 0), or -1.
+    in property <int> alert-hover: -1;
     // A problem's link in the list was clicked: open that card.
     callback alert-go(int);
     // The panel is shown: the alert line takes turns only then.
@@ -6262,34 +6451,30 @@ export component PanelWindow inherits Window {
     // The alert line and its list. They come after the title in the compact
     // panel and after the buttons in the expanded one, as in the preview, so
     // Tab reaches them in the same order; the list follows its line.
-    if root.compact && root.alerts.length > 0: AlertLine {
-        x: root.alert-x;
-        y: root.alert-y;
-        max-w: root.alert-max;
+    if root.compact && root.alerts.length > 0: AlertLayer {
+        z: 10;
+        width: root.width;
+        height: root.height;
+        line-x: root.alert-x;
+        line-y: root.alert-y;
+        line-max: root.alert-max;
+        dense: true;
+        fading: root.alert-fading;
+        line-on: !root.settings-open;
+        list-y: root.alert-list-y;
+        inset: 9px;
         items: root.alerts;
         at: root.alert-at;
         open: root.alert-open;
-        dense: true;
-        fading: root.alert-fading;
-        on: !root.settings-open;
+        links: root.cards-tappable;
+        drive-link: root.show-drive;
+        hover-row: root.alert-hover;
         toggled => {
             root.alert-open = !root.alert-open;
         }
         hover(h) => {
             root.alert-hold = h;
         }
-    }
-
-    if root.compact && root.alerts.length > 0: AlertDrop {
-        z: 10;
-        width: root.width;
-        height: root.height;
-        list-y: root.alert-list-y;
-        items: root.alerts;
-        at: root.alert-at;
-        open: root.alert-open;
-        links: root.cards-tappable;
-        drive-link: root.show-drive;
         closed => {
             root.alert-open = false;
         }
@@ -6367,34 +6552,30 @@ export component PanelWindow inherits Window {
         }
     }
 
-    if !root.compact && root.alerts.length > 0: AlertLine {
-        x: root.alert-x;
-        y: root.alert-y;
-        max-w: root.alert-max;
+    if !root.compact && root.alerts.length > 0: AlertLayer {
+        z: 10;
+        width: root.width;
+        height: root.height;
+        line-x: root.alert-x;
+        line-y: root.alert-y;
+        line-max: root.alert-max;
+        dense: false;
+        fading: root.alert-fading;
+        line-on: !root.settings-open;
+        list-y: root.alert-list-y;
+        inset: 11px;
         items: root.alerts;
         at: root.alert-at;
         open: root.alert-open;
-        dense: false;
-        fading: root.alert-fading;
-        on: !root.settings-open;
+        links: root.cards-tappable;
+        drive-link: root.show-drive;
+        hover-row: root.alert-hover;
         toggled => {
             root.alert-open = !root.alert-open;
         }
         hover(h) => {
             root.alert-hold = h;
         }
-    }
-
-    if !root.compact && root.alerts.length > 0: AlertDrop {
-        z: 10;
-        width: root.width;
-        height: root.height;
-        list-y: root.alert-list-y;
-        items: root.alerts;
-        at: root.alert-at;
-        open: root.alert-open;
-        links: root.cards-tappable;
-        drive-link: root.show-drive;
         closed => {
             root.alert-open = false;
         }

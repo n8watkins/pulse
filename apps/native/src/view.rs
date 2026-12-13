@@ -385,14 +385,21 @@ pub struct View {
 
 /// One current problem (see [`alerts`]): the alert line's words, also its
 /// list row's title; the row's line of detail; its link and the card the
-/// link opens (`detail::Card` as a number).
+/// link opens (`detail::Card` as a number); and how bad it is, which colors
+/// its mark in the alert list ([`LEVEL_WARNING`] or [`LEVEL_ERROR`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Alert {
     pub title: String,
     pub detail: String,
     pub link: String,
     pub card: i32,
+    pub level: i32,
 }
+
+/// A problem that is getting close to trouble: memory or a drive nearly full.
+pub const LEVEL_WARNING: i32 = 1;
+/// A problem that is trouble already: a drive reporting errors.
+pub const LEVEL_ERROR: i32 = 2;
 
 /// The bottom row of tiles (and the battery tile when there is a battery).
 #[derive(Clone, Debug, PartialEq)]
@@ -799,6 +806,7 @@ pub fn alerts_at(snap: &Snapshot, mem_full: u8, alert_on: bool) -> Vec<Alert> {
             ),
             link: "Open Memory \u{203a}".into(),
             card: detail::Card::Memory as i32,
+            level: LEVEL_WARNING,
         });
     }
     // Every drive, whether or not the Drive tile is shown.
@@ -813,6 +821,7 @@ pub fn alerts_at(snap: &Snapshot, mem_full: u8, alert_on: bool) -> Vec<Alert> {
                 ),
                 link: "Open Drives \u{203a}".into(),
                 card: detail::Card::Drives as i32,
+                level: LEVEL_WARNING,
             });
         }
         // An NVMe drive that reports a warning (read while the panel is open).
@@ -830,6 +839,7 @@ pub fn alerts_at(snap: &Snapshot, mem_full: u8, alert_on: bool) -> Vec<Alert> {
                 ),
                 link: "Open Drives \u{203a}".into(),
                 card: detail::Card::Drives as i32,
+                level: LEVEL_ERROR,
             });
         }
     }
@@ -2162,6 +2172,11 @@ mod tests {
             ]
         );
         let a = alerts_at(&s, 90, true);
+        // Nearly full is a warning; a drive reporting errors is an error.
+        assert_eq!(
+            a.iter().map(|a| a.level).collect::<Vec<_>>(),
+            [LEVEL_WARNING, LEVEL_WARNING, LEVEL_ERROR]
+        );
         assert_eq!(
             a[0].detail,
             format!(
