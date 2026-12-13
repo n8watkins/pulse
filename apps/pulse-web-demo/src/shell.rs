@@ -567,18 +567,27 @@ impl Demo {
         }));
         *p.host.update.borrow_mut() = update;
         p.apply_latest();
-        if let Some(card) = scene.card {
-            p.toggle_card(card as i32);
-        }
-        if scene.alerts {
-            p.ui.set_alert_open(true);
-        }
-        if scene.settings {
-            p.open_settings();
-        }
         mark("scene", &scene.id);
-        self.mark_state();
-        self.fit();
+        // On the next turn, once the closed card has given its rows back to
+        // the list: the list at its top, as a new panel has it (a card that
+        // opened inside the list scrolled it), then the scene's own state.
+        slint::Timer::single_shot(Duration::ZERO, move || {
+            with(|d| {
+                let p = &d.panel;
+                list_to_top(&p.ui);
+                if let Some(card) = scene.card {
+                    p.toggle_card(card as i32);
+                }
+                if scene.alerts {
+                    p.ui.set_alert_open(true);
+                }
+                if scene.settings {
+                    p.open_settings();
+                }
+                d.mark_state();
+                d.fit();
+            })
+        });
     }
 
     /// `light`, `dark` or `system` (`crate::set_look`): Pulse's own
@@ -646,6 +655,20 @@ impl Demo {
             .unwrap_or(false);
         mark("focus", bool_text(has_focus));
     }
+}
+
+/// Scrolls the panel's list to its top, as a wheel turned all the way up
+/// over it would, and takes the pointer away again so nothing stays hovered.
+fn list_to_top(ui: &PanelWindow) {
+    use slint::platform::WindowEvent as Event;
+    let window = ui.window();
+    let position = slint::LogicalPosition::new(WIDTH / 2.0, 300.0);
+    window.dispatch_event(Event::PointerScrolled {
+        position,
+        delta_x: 0.0,
+        delta_y: 100_000.0,
+    });
+    window.dispatch_event(Event::PointerExited);
 }
 
 fn bool_text(b: bool) -> &'static str {
