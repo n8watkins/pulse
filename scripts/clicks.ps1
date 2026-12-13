@@ -18,6 +18,10 @@
 #     again, or opened while a bottom card was open, starts at its top: the
 #     area under the tiles is not scrolled (the tile's bottom corners are
 #     square only then) and the More row is back where it was;
+#   - an open top card is joined to its tile in both themes (square tile
+#     corners, the joiner right under the tile, the card's corner there
+#     square), also when the list was scrolled with the wheel before the
+#     card opened and after the open card was scrolled away and back;
 #   - the alert line sits on the title row, a click opens its list of
 #     problems, a click elsewhere closes it and a problem's link opens its
 #     card;
@@ -104,6 +108,21 @@ public static class U {
     return n;
   }
   public static uint Move(int x, int y) { return Send(x, y, 0x0001); }
+  // Real wheel input at (x, y): that many notches, down when positive (120
+  // each, as one click of a mouse wheel), a short pause between them.
+  public static uint Wheel(int x, int y, int notches) {
+    uint n = Send(x, y, 0x0001);
+    System.Threading.Thread.Sleep(150);
+    for (int k = 0; k < Math.Abs(notches); k++) {
+      var i = new INPUT[1];
+      i[0].type = 0;
+      i[0].mi.data = unchecked((uint)(notches > 0 ? -120 : 120));
+      i[0].mi.flags = 0x0800; // WHEEL, at the pointer
+      n += SendInput(1, i, Marshal.SizeOf(typeof(INPUT)));
+      System.Threading.Thread.Sleep(80);
+    }
+    return n;
+  }
 
   // A picture of what is on the screen in the window's rectangle.
   public class Shot {
@@ -142,6 +161,12 @@ public static class U {
   public static int Count(Shot s, int color, int tol, int x0, int y0, int x1, int y1) {
     int n = 0;
     for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) if (Diff(s.At(x, y), color) <= tol) n++;
+    return n;
+  }
+  // Pixels that differ by more than tol between two pictures, in a box.
+  public static int Changed(Shot a, Shot b, int tol, int x0, int y0, int x1, int y1) {
+    int n = 0;
+    for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) if (Diff(a.At(x, y), b.At(x, y)) > tol) n++;
     return n;
   }
   // The last row, going down from y0 at column x, that is still `color`.
@@ -359,6 +384,109 @@ function Case-Switch($view, $name, $low, $lowKind) {
     Check $case "open $name" "the $name card opens" ($o.clicks -gt 0) "$($o.clicks) click(s)"
     if ($o.clicks -eq 0) { return }
     Check $case "open $name" "the card starts at its top" (Joined $pn $o.shot $t) "tile corner"
+  } finally { Stop-Panel $pn }
+}
+
+# A top card (Processor, Memory) is joined to its tile as round 11 draws it
+# (and as the bottom cards are): the tile's bottom corners square, an 8 px
+# joiner of the tile's width in the open color right under it, the gap beside
+# the tile left as the panel's background, and the card's corner under the
+# tile square. Checked in both themes: right after the panel opens, after the
+# list under the tiles was scrolled and the card opened then (it opens at the
+# top), and after the open card was scrolled away and back (the tile rounds
+# its corners while the card is away).
+function Case-Join($view, $name, $theme) {
+  $kind = $(if ($view -eq "compact") { "mini" } else { "hero" })
+  $case = "$view-$name-join-$theme"
+  Write-Output "$case"
+  $pal = $(if ($theme -eq "light") {
+      @{ cpu = C "2563eb"; mem = C "7c3aed"; sel = C "e8ebe9"; bg = C "ffffff" }
+    } else { @{ cpu = $col.cpu; mem = $col.mem; sel = $col.sel; bg = $col.bg } })
+  $pn = Start-Panel $case $view @{ PULSE_THEME = $theme }
+  try {
+    $s = $pn.s
+    $shot = Shot $pn "shown"
+    $k = $kinds[$kind]
+    $sq = [U]::Square($shot, $pal[$name], [int][math]::Max(3, [math]::Floor(4 * $s)), 6, [int](36 * $s))
+    if ($null -eq $sq) { Check $case "shown" "the $name tile is on the panel" $false "no square of its color"; return }
+    $t = @{ kind = $kind; name = $name; x = $sq[0] - [int]($k.ox * $s); y = $sq[1] - [int]($k.oy * $s); w = [int]($k.w * $s); h = [int]($k.h * $s) }
+    $isSel = { param($sh, $x, $y) [U]::Diff($sh.At($x, $y), $pal.sel) -le 3 }
+    # The square's rounded corner puts its first whole block a px or two in
+    # from its edge, so the tile's own edges are measured once it is open:
+    # along a row near its bottom, out from the square, while in the open color.
+    $edges = {
+      param($sh)
+      $ry = $t.y + $t.h - [int](4 * $s)
+      $l = $sq[0]; while ($l -gt 0 -and (& $isSel $sh ($l - 1) $ry)) { $l-- }
+      $r = $sq[0]; while ($r -lt $sh.W - 1 -and (& $isSel $sh ($r + 1) $ry)) { $r++ }
+      return @($l, $r)
+    }
+    $bottom = $t.y + $t.h
+    $join = [int](8 * $s)
+    # The checks of one picture with the card open at its top.
+    $joined = {
+      param($sh, $step)
+      $c1 = & $isSel $sh ($t.x + 1) ($bottom - 1)
+      $c2 = & $isSel $sh ($t.x + $t.w - 2) ($bottom - 1)
+      Check $case $step "the tile's bottom corners are square" ($c1 -and $c2) "left $c1, right $c2"
+      $area = ($t.w - 2) * $join
+      $n = [U]::Count($sh, $pal.sel, 3, $t.x + 1, $bottom, $t.x + $t.w - 2, $bottom + $join - 1)
+      Check $case $step "the joiner fills the tile's width right under it, no gap" ($n -ge [int]($area * 0.98)) "$n of $area pixels in the open color"
+      # Beside the tile: the 8 px between the tiles, mid-way down the joiner.
+      $gx = $(if ($name -eq "cpu") { $t.x + $t.w + [int](4 * $s) } else { $t.x - [int](4 * $s) })
+      $gy = $bottom + [int](4 * $s)
+      $gap = [U]::Diff($sh.At($gx, $gy), $pal.bg) -le 3
+      $body = & $isSel $sh $gx ($bottom + $join + [int](3 * $s))
+      Check $case $step "the joiner is only the tile's width, the card starts under it" ($gap -and $body) "background beside the joiner $gap, card under it $body"
+      # The card's corner under the tile: its first row reaches the card's edge.
+      $ex = $(if ($name -eq "cpu") { $t.x } else { $t.x + $t.w - 1 })
+      $corner = & $isSel $sh $ex ($bottom + $join)
+      Check $case $step "the card's corner under the tile is square" $corner "open color at the card's edge"
+    }
+    # The list's band under the tiles, to see whether a wheel turn moved it.
+    $band = @([int](20 * $s), ($bottom + [int](40 * $s)), [int](360 * $s), ($bottom + [int](200 * $s)))
+    $moved = { param($a, $b) [U]::Changed($a, $b, 30, $band[0], [math]::Min($band[1], $a.H - 1), $band[2], [math]::Min($band[3], $a.H - 1)) }
+    $wheelAt = @(($shot.L + [int](190 * $s)), ($shot.T + $bottom + [int](120 * $s)))
+
+    # 1. Opened right away.
+    [void][U]::Click($shot.L + $t.x + [int]($k.cx * $s), $shot.T + $t.y + [int]($k.cy * $s))
+    Start-Sleep -Milliseconds $WaitMs
+    $shot = Shot $pn "open"
+    if (-not (& $isSel $shot ($t.x + [int]($k.sx * $s)) ($t.y + [int]($k.sy * $s)))) { Check $case "open" "one click opens the $name card" $false "tile color"; return }
+    $e = & $edges $shot
+    $w = $e[1] - $e[0] + 1
+    Check $case "open" "the open tile is found whole" ([math]::Abs($w - $t.w) -le 2) "x $($e[0]) to $($e[1]), $w px wide, $($t.w) expected"
+    $t.x = $e[0]; $t.w = $w
+    & $joined $shot "open"
+    # Closed again, the list scrolled down, then the card opened.
+    [void][U]::Click($shot.L + $t.x + [int]($k.cx * $s), $shot.T + $t.y + [int]($k.cy * $s))
+    Start-Sleep -Milliseconds $WaitMs
+    $before = Shot $pn "closed"
+    [void][U]::Wheel($wheelAt[0], $wheelAt[1], 3)
+    Start-Sleep -Milliseconds $WaitMs
+    $shot = Shot $pn "list-scrolled"
+    $m = & $moved $before $shot
+    if ($view -eq "expanded") {
+      Check $case "list scrolled" "the wheel scrolls the list under the tiles" ($m -ge [int](400 * $s * $s)) "$m pixels changed"
+    } else { Write-Output "  note: the compact list moved $m pixels on the wheel" }
+    [void][U]::Click($shot.L + $t.x + [int]($k.cx * $s), $shot.T + $t.y + [int]($k.cy * $s))
+    Start-Sleep -Milliseconds $WaitMs
+    $shot = Shot $pn "open-after-scroll"
+    & $joined $shot "opened after a scroll"
+    # The open card scrolled away: the tile rounds its corners (nothing to
+    # join); scrolled back to the top, it is joined again.
+    $before = $shot
+    [void][U]::Wheel($wheelAt[0], $wheelAt[1], 2)
+    Start-Sleep -Milliseconds $WaitMs
+    $shot = Shot $pn "card-scrolled"
+    if ((& $moved $before $shot) -ge [int](400 * $s * $s)) {
+      $c1 = & $isSel $shot ($t.x + 1) ($bottom - 1)
+      Check $case "card scrolled" "scrolled away, the tile rounds its bottom corners" (-not $c1) "corner in the open color $c1"
+    } else { Write-Output "  note: the open card does not scroll here" }
+    [void][U]::Wheel($wheelAt[0], $wheelAt[1], -6)
+    Start-Sleep -Milliseconds $WaitMs
+    $shot = Shot $pn "card-back"
+    & $joined $shot "scrolled back to the top"
   } finally { Stop-Panel $pn }
 }
 
@@ -823,6 +951,10 @@ foreach ($v in @("expanded", "compact")) {
   Case-More $v "mem"
   Case-Switch $v "cpu" "gpu" $low
   Case-Switch $v "mem" "net" $low
+  foreach ($th in @("dark", "light")) {
+    Case-Join $v "cpu" $th
+    Case-Join $v "mem" $th
+  }
 }
 
 $results | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $out "results.json")
