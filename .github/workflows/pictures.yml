@@ -66,6 +66,14 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File scripts\shots.ps1 -Exe out\exe\head.exe -Out out\shots -CasesFile scripts\shots-cards.json
           Remove-Item out\shots\pulse-shot-copy.exe -ErrorAction SilentlyContinue
           Remove-Item out\shots\settings -Recurse -ErrorAction SilentlyContinue
+      - name: TEMPORARY base pictures of the alert list cases
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out\shots-base | Out-Null
+          Get-Content -Raw scripts\shots-cards.json | ConvertFrom-Json | Where-Object { $_.name -like 'alert-layer-*' } | ConvertTo-Json -Depth 6 | Set-Content out\shots-base\cases.json
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\shots.ps1 -Exe out\exe\base.exe -Out out\shots-base -CasesFile out\shots-base\cases.json
+          Remove-Item out\shots-base\pulse-shot-copy.exe -ErrorAction SilentlyContinue
+          Remove-Item out\shots-base\settings -Recurse -ErrorAction SilentlyContinue
       - name: Memory of the base branch
         shell: pwsh
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\measure.ps1 -Exe out\exe\base.exe -Out out\measure-base -IdleSeconds 45 -SettleSeconds 10 -Open memory
@@ -102,6 +110,7 @@ jobs:
           name: pulse-pictures-and-memory
           path: |
             out/shots
+            out/shots-base
             out/clicks-base
             out/clicks-head
             out/measure-base
