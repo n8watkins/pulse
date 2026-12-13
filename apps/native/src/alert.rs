@@ -2,9 +2,10 @@
 //! says. No toolkit, no Windows types and no clock of its own (the caller
 //! passes the time in), so every rule is unit tested on any machine.
 
+use crate::clock::Instant;
 use pulse_platform::{DEFAULT_LOW_MEM_LEVEL, LOW_MEM_LEVELS};
 use pulse_readings::AppRow;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// How the alert waits. The real values are `Rules::NORMAL`; `Rules::TEST`
 /// is what `PULSE_MEM_PCT` switches to, so the alert can be triggered on
