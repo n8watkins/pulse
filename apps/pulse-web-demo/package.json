@@ -6,6 +6,8 @@
   "license": "MIT",
   "scripts": {
     "build": "./build-web-demo.sh",
+    "pack-demo": "node scripts/package-demo.mjs",
+    "test:publish": "node --test test/publish-demo.test.mjs",
     "test": "node --test --test-concurrency=1 test/demo.test.mjs"
   },
   "devDependencies": {

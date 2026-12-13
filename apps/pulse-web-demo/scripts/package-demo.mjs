@@ -15,8 +15,9 @@
 // cases); without it, the README's pictures of the panel stand in, and
 // demo.json says so.
 //
-// It publishes nothing: the release workflow uploads the folder as a
-// workflow artifact, and where it goes from there is the owner's call.
+// It publishes nothing itself: the release workflow uploads the folder as a
+// workflow artifact, and its publish job sends that to R2 with
+// scripts/publish-demo.mjs (README, "Web demo").
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
