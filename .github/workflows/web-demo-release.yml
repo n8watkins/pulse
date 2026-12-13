@@ -1,0 +1,108 @@
+# The web demo for Pulse's build page at n8builds.dev: on a release tag, the
+# demo is built from that tag's source, tested in headless Chromium, and
+# packed (apps/pulse-web-demo/scripts/package-demo.mjs) as a workflow
+# artifact: pkg/ (the wasm after wasm-opt -Oz and its JS glue), the posters
+# (the CI pictures of the expanded panel, light and dark, taken from this
+# tag's exe), demo.json and the license notices.
+# It publishes nothing: no release asset, no upload anywhere, no deployment.
+# Where the artifact goes is the owner's call.
+name: Web demo release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  posters:
+    name: Posters (the CI pictures of the expanded panel)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the Rust toolchain from rust-toolchain.toml
+        shell: bash
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build
+        run: cargo build --release --locked -p pulse-native
+      # The same cases as the pictures job (scripts/shots-cards.json): the
+      # sample the demo shows, so the poster is the demo's first scene.
+      - name: Pictures
+        shell: pwsh
+        run: |
+          $cases = Get-Content -Raw scripts\shots-cards.json | ConvertFrom-Json |
+            Where-Object { $_.name -in @("tiles-r11-expanded-light", "tiles-r11-expanded-dark") }
+          if (@($cases).Count -ne 2) { throw "shots-cards.json lacks the poster cases" }
+          ConvertTo-Json @($cases) -Depth 8 | Set-Content "$env:RUNNER_TEMP\poster-cases.json"
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\shots.ps1 -Exe target\release\pulse-native.exe -Out out\shots -CasesFile "$env:RUNNER_TEMP\poster-cases.json"
+          New-Item -ItemType Directory -Force out\posters | Out-Null
+          Copy-Item out\shots\tiles-r11-expanded-light.png out\posters\poster-light.png
+          Copy-Item out\shots\tiles-r11-expanded-dark.png out\posters\poster-dark.png
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-demo-posters
+          path: out/posters/
+          if-no-files-found: error
+          retention-days: 7
+
+  pack:
+    name: Pack the web demo
+    needs: posters
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: apps/pulse-web-demo
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/pulse-web-demo/package-lock.json
+      - name: Install the Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - run: rustup target add wasm32-unknown-unknown
+      # As the web-demo job in ci.yml: wasm-bindgen's CLI at the lock's
+      # version, binaryen's own release for wasm-opt.
+      - name: wasm-bindgen and wasm-opt
+        env:
+          BINARYEN: version_133
+        run: |
+          version=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/"/, "", $3); print $3 }' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$version" --locked
+          curl -fsSL --retry 5 -o "$RUNNER_TEMP/binaryen.tar.gz" \
+            "https://github.com/WebAssembly/binaryen/releases/download/$BINARYEN/binaryen-$BINARYEN-x86_64-linux.tar.gz"
+          tar -xzf "$RUNNER_TEMP/binaryen.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/binaryen-$BINARYEN/bin" >> "$GITHUB_PATH"
+      - run: ./build-web-demo.sh
+      - run: npm ci
+      - run: npx --no-install playwright install --with-deps chromium
+      # A demo that does not work is not packed.
+      - name: The demo in headless Chromium
+        run: npm test
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-demo-posters
+          path: ${{ runner.temp }}/posters
+      - name: Pack
+        env:
+          DEMO_POSTERS: ${{ runner.temp }}/posters
+        run: node scripts/package-demo.mjs "$RUNNER_TEMP/pulse-web-demo"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pulse-web-demo-${{ github.ref_name }}
+          path: ${{ runner.temp }}/pulse-web-demo/
+          if-no-files-found: error
+          retention-days: 90
