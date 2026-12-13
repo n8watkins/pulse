@@ -12,6 +12,12 @@ Its attribution condition is met by Slint's "Made with Slint" badge at the botto
 The badge files in `docs/media/slint/` are Slint's own, copied unchanged from <https://github.com/slint-ui/slint/tree/master/logo>; Slint licenses its logos under [CC-BY-ND-4.0](https://creativecommons.org/licenses/by-nd/4.0/) and asks that they are not modified.
 The Slint crates are dual or triple licensed (GPL-3.0-only, Slint Royalty-free, or Slint commercial); Pulse does not use the GPL option.
 
+The web demo on Pulse's build page (`apps/pulse-web-demo`) is the same panel compiled to WebAssembly on sample readings, built on the same Slint version as the app (1.19.1, checked by its test and its release pack).
+The license text in Slint 1.19.1 (`LICENSES/LicenseRef-Slint-Royalty-free-2.0.md`, Version 2.0) grants use "as part of a Desktop, Mobile, or Web Application" and calls a Web Application "a computer program that is designed to run in the sandbox environment provided by a web browser".
+Its attribution option (b) asks for the Slint attribution badge "on a public webpage, preferably where the binaries of your Application can be downloaded from, in such a way that it can be easily found by any visitor to that page": the build page shows the badge near the demo, and the demo's own Settings shows it too.
+Section 3 forbids exposing Slint's APIs and making Slint available alone: the demo gives the page only Pulse's own `set_scene`, `reset` and `set_look`.
+Whether a demo of a desktop app counts as a Web Application in its own right is not spelled out in the text; the question is open with Slint (info@slint.dev).
+
 ## Skia
 
 Pulse draws with Skia, through the `skia-safe` and `skia-bindings` crates.
