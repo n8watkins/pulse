@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "apps/*"]
+# The web demo is a workspace of its own: its own lockfile, FemtoVG only there.
+exclude = ["apps/pulse-web-demo"]
 
 [workspace.package]
 version = "0.9.0"
