@@ -3882,8 +3882,11 @@ component CardFrame inherits Rectangle {
     // width (358 px there, 362 in the compact panel).
     property <length> radius: root.under-row ? 10px : (root.dense && root.width > 360px ? 10px : 14px);
     height: root.join + root.body-h;
+    // `y: 0` is needed: without it Slint centers the joiner in the frame,
+    // behind the body, and the tile is left 8 px apart from its card.
     if root.join > 0px: Rectangle {
         x: root.join-x;
+        y: 0;
         width: root.join-w;
         height: root.join + 1px;
         background: Theme.sel;
