@@ -70,7 +70,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force out\shots-base | Out-Null
-          Get-Content -Raw scripts\shots-cards.json | ConvertFrom-Json | Where-Object { $_.name -like 'alert-layer-*' } | ConvertTo-Json -Depth 6 | Set-Content out\shots-base\cases.json
+          Get-Content -Raw scripts\shots-cards.json | ConvertFrom-Json | Where-Object { $_.name -like 'alert-layer-*' -or $_.name -like 'settings-view-*' } | ConvertTo-Json -Depth 6 | Set-Content out\shots-base\cases.json
           powershell -NoProfile -ExecutionPolicy Bypass -File scripts\shots.ps1 -Exe out\exe\base.exe -Out out\shots-base -CasesFile out\shots-base\cases.json
           Remove-Item out\shots-base\pulse-shot-copy.exe -ErrorAction SilentlyContinue
           Remove-Item out\shots-base\settings -Recurse -ErrorAction SilentlyContinue
