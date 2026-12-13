@@ -713,12 +713,6 @@ impl<H: Host> Panel<H> {
         }
     }
 
-    /// The Appearance setting and the PULSE_THEME hook, as the window's
-    /// theme asks.
-    fn theme_force(&self) -> i32 {
-        crate::logic::theme_force(self.theme_override, self.settings.borrow().appearance)
-    }
-
     /// Whether the window shows the dark look for the system's light or
     /// dark state.
     pub fn set_system_dark(&self, dark: bool) {
