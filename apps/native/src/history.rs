@@ -17,7 +17,9 @@
 //! Plain code with no toolkit types, unit tested on any machine.
 
 use std::collections::VecDeque;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+// std's `Instant` on Windows (a re-export); the browser's clock in the web demo.
+use web_time::Instant;
 
 /// A chart's time range. The cards open on [`Range::DEFAULT`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -4,7 +4,9 @@
 use pulse_platform::{Appearance, TilesShown};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+// std's `Instant` on Windows (a re-export); the browser's clock in the web demo.
+use web_time::Instant;
 
 /// The panel's forced theme for the UI: 0 follows the system, 1 light, 2 dark.
 /// `PULSE_THEME` (a test override, `env` 1 or 2) wins over the setting.

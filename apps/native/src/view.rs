@@ -10,7 +10,9 @@ use pulse_platform::{PanelView, Sort, TilesShown};
 use pulse_readings::{AppRow, Drive, Gpu, GpuEngine, Snapshot, Wsl, WslProc, WslSession};
 use std::collections::VecDeque;
 use std::fmt::Write as _;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+// std's `Instant` on Windows (a re-export); the browser's clock in the web demo.
+use web_time::Instant;
 
 const GB: f64 = 1_073_741_824.0;
 

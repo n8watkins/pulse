@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pulse web demo (spike)</title>
+<style>
+  html, body { margin: 0; background: #e9ecef; }
+  body.dark { background: #0d1117; }
+  /* The panel at its real logical size; on a narrow screen the frame scales
+     down with CSS (the canvas keeps its own pixels, so text stays drawn at
+     the device's ratio before the scale). */
+  #frame { width: 380px; margin: 24px auto; transform-origin: top center; }
+  #canvas { display: block; outline: none; border-radius: 12px; }
+</style>
+</head>
+<body>
+<!-- Slint sizes this canvas to the panel's preferred size (its real 380 px
+     width and the height the view code asks for), at the device's ratio. -->
+<div id="frame"><canvas id="canvas" data-slint-auto-resize-to-preferred="true"></canvas></div>
+<script type="module">
+  import init, * as pulse from "./pkg/pulse_web_demo.js";
+  const t0 = performance.now();
+  window.pulseReady = (async () => {
+    try {
+      await init();
+    } catch (e) {
+      // winit on the web leaves its event loop with an exception on purpose.
+      if (!String(e).includes("Using exceptions for control flow")) throw e;
+    }
+    window.pulse = pulse;
+    const dark = matchMedia("(prefers-color-scheme: dark)");
+    const still = matchMedia("(prefers-reduced-motion: reduce)");
+    const apply = () => {
+      pulse.set_dark(dark.matches);
+      document.body.classList.toggle("dark", dark.matches);
+      pulse.set_animate(!still.matches);
+    };
+    apply();
+    dark.addEventListener("change", apply);
+    still.addEventListener("change", apply);
+    const frame = document.getElementById("frame");
+    const fit = () => {
+      const s = Math.min(1, (window.innerWidth - 16) / 380);
+      frame.style.transform = s < 1 ? `scale(${s})` : "";
+    };
+    fit();
+    setInterval(fit, 500);
+    addEventListener("resize", fit);
+    window.pulseInitMs = performance.now() - t0;
+  })();
+</script>
+</body>
+</html>
