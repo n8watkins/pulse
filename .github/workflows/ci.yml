@@ -110,6 +110,15 @@ jobs:
         run: npm test
         env:
           DEMO_PICTURES: ${{ runner.temp }}/web-demo-pictures
+      # What a release tag packs (web-demo-release.yml), so the packer is
+      # tested before a tag needs it. The README's pictures stand in for the
+      # posters a release takes on Windows.
+      - name: Pack, as a release does
+        run: |
+          node scripts/package-demo.mjs "$RUNNER_TEMP/pulse-web-demo"
+          test -s "$RUNNER_TEMP/pulse-web-demo/demo.json"
+          test -s "$RUNNER_TEMP/pulse-web-demo/pkg/pulse_web_demo_bg.wasm"
+          test -s "$RUNNER_TEMP/pulse-web-demo/notices/OFL-SpaceGrotesk.txt"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
