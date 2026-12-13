@@ -108,7 +108,7 @@ public static class U {
     return n;
   }
   public static uint Move(int x, int y) { return Send(x, y, 0x0001); }
-  // Real wheel input at (x, y): `notches` turns, down when positive (120
+  // Real wheel input at (x, y): that many notches, down when positive (120
   // each, as one click of a mouse wheel), a short pause between them.
   public static uint Wheel(int x, int y, int notches) {
     uint n = Send(x, y, 0x0001);
@@ -163,7 +163,7 @@ public static class U {
     for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) if (Diff(s.At(x, y), color) <= tol) n++;
     return n;
   }
-  // Pixels that differ by more than `tol` between two pictures, in a box.
+  // Pixels that differ by more than tol between two pictures, in a box.
   public static int Changed(Shot a, Shot b, int tol, int x0, int y0, int x1, int y1) {
     int n = 0;
     for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) if (Diff(a.At(x, y), b.At(x, y)) > tol) n++;
