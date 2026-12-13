@@ -5,13 +5,13 @@
 //! The sizes here are the ones in `ui/panel.slint` (`Card` and the card
 //! components): change them together.
 
+use crate::clock::Instant;
 use crate::history::{self, Grower, Point, Range, Series, Store};
 use crate::stars;
 use crate::view::{self, AppView};
 use pulse_platform::{CardChoice, Sort};
 use pulse_readings::Snapshot;
 use std::fmt::Write as _;
-use std::time::Instant;
 
 const GB: f64 = 1_073_741_824.0;
 

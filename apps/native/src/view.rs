@@ -1,6 +1,7 @@
 //! Turns readings into the strings, colors and sparkline paths the panel shows.
 //! No toolkit types here, so it is plain code and unit tested on any machine.
 
+use crate::clock::Instant;
 use crate::detail;
 use crate::marks::{self, Mark};
 use crate::sessions::{self, Line};
@@ -10,7 +11,7 @@ use pulse_platform::{PanelView, Sort, TilesShown};
 use pulse_readings::{AppRow, Drive, Gpu, GpuEngine, Snapshot, Wsl, WslProc, WslSession};
 use std::collections::VecDeque;
 use std::fmt::Write as _;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const GB: f64 = 1_073_741_824.0;
 

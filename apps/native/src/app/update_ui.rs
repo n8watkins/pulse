@@ -29,8 +29,9 @@ thread_local! {
 
 /// Starts the checks for this copy, when it updates itself at all
 /// (`update::policy`; `installed` is the installed exe with no test hook
-/// set). Otherwise nothing runs: no timer, no thread, no request.
-pub(super) fn start(installed: bool, panel: &Panel) {
+/// set). Otherwise nothing runs: no timer, no thread, no request. The row's
+/// button reaches [`clicked`] through the panel (`Host::update_clicked`).
+pub(super) fn start(installed: bool) {
     let Policy::On { feed } = update::current_policy(installed) else {
         return;
     };
@@ -40,7 +41,6 @@ pub(super) fn start(installed: bool, panel: &Panel) {
         update::FIRST_CHECK
     };
     update::cleanup_in_background();
-    panel.ui.on_update_clicked(clicked);
     let every = slint::Timer::default();
     every.start(slint::TimerMode::Repeated, update::CHECK_EVERY, check_now);
     slint::Timer::single_shot(first, check_now);
@@ -66,7 +66,7 @@ fn with_updater<T>(f: impl FnOnce(&mut Updater) -> T) -> Option<T> {
 fn show(status: Status) {
     with_updater(|u| u.status = status);
     with_panel(|p| {
-        if p.visible.get() {
+        if p.host.visible.get() {
             sync(p);
         }
     });
@@ -75,15 +75,10 @@ fn show(status: Status) {
 /// Puts the kept status into the panel; `Panel::show` calls it as the panel
 /// opens.
 pub(super) fn sync(panel: &Panel) {
-    let Some(line) = with_updater(|u| update::line(&u.status)) else {
+    let Some(line) = with_updater(|u| crate::update_line::line(&u.status)) else {
         return;
     };
-    let ui = &panel.ui;
-    ui.set_update_title(line.title.into());
-    ui.set_update_note(line.note.into());
-    ui.set_update_button(line.button.into());
-    ui.set_update_short(line.short.into());
-    ui.set_update_state(line.state);
+    panel.show_update(line);
 }
 
 fn check_now() {
@@ -119,13 +114,14 @@ fn checked(result: Result<Option<n8_update::Release>, n8_update::Error>) {
     // The check's buffers are freed: give the pages back while hidden, as
     // a hide does.
     with_panel(|p| {
-        if p.trim && !p.visible.get() {
+        if p.host.trim && !p.host.visible.get() {
             win::trim_working_set();
         }
     });
 }
 
-fn clicked() {
+/// The update row's button (Install, Try again).
+pub(super) fn clicked() {
     let ready =
         with_updater(|u| matches!(u.status, Status::Available { .. } | Status::Failed { .. }));
     if ready == Some(true) {

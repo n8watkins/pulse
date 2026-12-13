@@ -16,8 +16,9 @@
 //!
 //! Plain code with no toolkit types, unit tested on any machine.
 
+use crate::clock::Instant;
 use std::collections::VecDeque;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// A chart's time range. The cards open on [`Range::DEFAULT`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
