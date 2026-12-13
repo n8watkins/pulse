@@ -11,7 +11,8 @@ use crate::view::{self, AppView};
 use pulse_platform::{CardChoice, Sort};
 use pulse_readings::Snapshot;
 use std::fmt::Write as _;
-use std::time::Instant;
+// std's `Instant` on Windows (a re-export); the browser's clock in the web demo.
+use web_time::Instant;
 
 const GB: f64 = 1_073_741_824.0;
 

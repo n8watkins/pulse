@@ -1,0 +1,42 @@
+{
+  "light": {
+    "initMs": 261.79999999981374,
+    "firstFrameMs": -28
+  },
+  "canvas": {
+    "w": 760,
+    "h": 1240,
+    "cssW": 380,
+    "cssH": 620,
+    "panelH": 620
+  },
+  "afterTileClickH": 620,
+  "compactH": 361,
+  "lightLogs": [
+    "[warning] [.WebGL-0x235c038e9200]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels",
+    "[warning] [.WebGL-0x235c038e9200]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels",
+    "[warning] [.WebGL-0x235c038e9200]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels",
+    "[warning] [.WebGL-0x235c038e9200]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels (this message will no longer repeat)"
+  ],
+  "darkDpr1": {
+    "initMs": 292.5,
+    "firstFrameMs": 550
+  },
+  "darkLogs": [
+    "[warning] [.WebGL-0x2e3403720600]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels",
+    "[warning] [.WebGL-0x2e3403720600]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels",
+    "[warning] [.WebGL-0x2e3403720600]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels",
+    "[warning] [.WebGL-0x2e3403720600]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels (this message will no longer repeat)"
+  ],
+  "phoneReduced": {
+    "initMs": 253.29999999981374,
+    "firstFrameMs": 632
+  },
+  "phoneTransform": "scale(0.984211)",
+  "phoneLogs": [
+    "[warning] [.WebGL-0x71403901200]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels",
+    "[warning] [.WebGL-0x71403901200]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels",
+    "[warning] [.WebGL-0x71403901200]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels",
+    "[warning] [.WebGL-0x71403901200]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels (this message will no longer repeat)"
+  ]
+}

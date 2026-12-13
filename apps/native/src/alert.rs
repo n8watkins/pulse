@@ -4,7 +4,9 @@
 
 use pulse_platform::{DEFAULT_LOW_MEM_LEVEL, LOW_MEM_LEVELS};
 use pulse_readings::AppRow;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+// std's `Instant` on Windows (a re-export); the browser's clock in the web demo.
+use web_time::Instant;
 
 /// How the alert waits. The real values are `Rules::NORMAL`; `Rules::TEST`
 /// is what `PULSE_MEM_PCT` switches to, so the alert can be triggered on

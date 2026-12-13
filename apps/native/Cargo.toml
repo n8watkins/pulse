@@ -23,6 +23,9 @@ pulse-platform = { path = "../../crates/pulse-platform" }
 # The self-updater's mechanism (the feed, the download, the minisign check, the
 # setup's arguments), shared with Traybay and Scribe; by release tag.
 n8-update = { git = "https://github.com/n8watkins/native-kit", tag = "v0.1.0" }
+# std's `Instant` on Windows (a plain re-export, nothing extra); the browser's
+# clock when the panel's view code is built for the web demo.
+web-time = "1.1"
 
 [target.'cfg(windows)'.dependencies]
 slint = { version = "1.19", default-features = false, features = ["std", "backend-winit", "renderer-skia", "compat-1-2", "raw-window-handle-06", "unstable-winit-030"] }
