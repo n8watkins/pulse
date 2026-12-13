@@ -4,8 +4,11 @@
 # artifact: pkg/ (the wasm after wasm-opt -Oz and its JS glue), the posters
 # (the CI pictures of the expanded panel, light and dark, taken from this
 # tag's exe), demo.json and the license notices.
-# It publishes nothing: no release asset, no upload anywhere, no deployment.
-# Where the artifact goes is the owner's call.
+# Job publish then uploads that pack to the R2 bucket n8builds-demos as
+# pulse/<version>/... and pulse/latest.json (apps/pulse-web-demo/scripts/
+# publish-demo.mjs, the same script as Traybay's), in the environment
+# demo-publish, where the owner approves each run. README, "Web demo", says
+# why and how. It changes no release, installer, updater feed or version.
 name: Web demo release
 
 on:
@@ -106,3 +109,35 @@ jobs:
           path: ${{ runner.temp }}/pulse-web-demo/
           if-no-files-found: error
           retention-days: 90
+
+  # Needs pack, the job that uploads the finished artifact (posters included).
+  publish:
+    name: Publish the web demo to R2
+    needs: pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: demo-publish
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pulse-web-demo-${{ github.ref_name }}
+          path: ${{ runner.temp }}/pulse-web-demo
+      # The AWS CLI is on GitHub's ubuntu runners; nothing is installed.
+      - run: aws --version
+      - name: Upload
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          node apps/pulse-web-demo/scripts/publish-demo.mjs --app pulse --version "${TAG#v}" \
+            --dir "$RUNNER_TEMP/pulse-web-demo" --bucket n8builds-demos

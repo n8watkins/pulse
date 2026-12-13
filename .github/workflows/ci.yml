@@ -119,6 +119,14 @@ jobs:
           test -s "$RUNNER_TEMP/pulse-web-demo/demo.json"
           test -s "$RUNNER_TEMP/pulse-web-demo/pkg/pulse_web_demo_bg.wasm"
           test -s "$RUNNER_TEMP/pulse-web-demo/notices/OFL-SpaceGrotesk.txt"
+      # The key list the release uploads (publish-demo.mjs), checked on every
+      # pull request; the version is the packed one. Calls nothing.
+      - name: Publish, as a dry run
+        run: |
+          version=$(node -p 'require(process.argv[1]).version' "$RUNNER_TEMP/pulse-web-demo/demo.json")
+          node scripts/publish-demo.mjs --app pulse --version "$version" \
+            --dir "$RUNNER_TEMP/pulse-web-demo" --bucket n8builds-demos --dry-run
+      - run: npm run test:publish
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

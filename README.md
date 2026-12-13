@@ -579,6 +579,28 @@ Uninstall keeps the settings in `%APPDATA%\Pulse` unless you answer yes (a silen
 
 The installer and the exe are not code signed, so Windows SmartScreen will warn ("Windows protected your PC") on first run; choose "More info", then "Run anyway".
 
+### Web demo
+
+The demo on Pulse's build page at [n8builds.dev](https://n8builds.dev) is Pulse's own panel compiled to WebAssembly on sample readings (`apps/pulse-web-demo`); it is a demo, never a product, and Pulse itself stays Windows-only.
+On a release tag, `.github/workflows/web-demo-release.yml` builds it from the tag's source, runs its headless Chromium test, takes the posters (the CI pictures of the expanded panel, light and dark) on a Windows runner, and packs it with `apps/pulse-web-demo/scripts/package-demo.mjs` as the workflow artifact `pulse-web-demo-<tag>`.
+The pack is `pkg/` (the wasm after `wasm-opt -Oz` and its JavaScript glue), `poster-light.png` and `poster-dark.png`, `demo.json` (version, commit, Slint's version, every file's size and SHA-256, the functions, scenes, looks, `data-` attributes and events) and `notices/` (a Slint attribution note, Slint's badge files unchanged, and the SIL Open Font License texts of Inter and Space Grotesk).
+It changes no installer, updater feed, release file or version.
+
+Where it is published (the owner's decision of 2026-12-13, the same for every desktop app's demo):
+
+- Job `publish` needs the pack job, downloads its artifact and runs `apps/pulse-web-demo/scripts/publish-demo.mjs --app pulse`, the same script as Traybay's.
+  It uploads to the Cloudflare R2 bucket `n8builds-demos`, from which the website loads the demo.
+- It runs in the GitHub environment `demo-publish`, where the owner is a required reviewer, with the environment secrets `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` (an R2 API token with Object Read & Write on `n8builds-demos` only) and `CLOUDFLARE_ACCOUNT_ID`, and `contents: read`.
+- It uploads with the AWS CLI already on GitHub's ubuntu runners (`s3api put-object`) to R2's S3-compatible API at `https://<account id>.r2.cloudflarestorage.com`, region `auto`.
+  A token limited to one bucket is an object-level token, and Cloudflare documents those as working only with the S3-compatible API, not the REST API that `wrangler r2 object put` uses.
+  Checksums are sent only when an operation requires them (`AWS_REQUEST_CHECKSUM_CALCULATION=when_required`), as Cloudflare does not document R2 support for the checksum trailer recent AWS CLI versions add.
+- The keys are `pulse/<version>/<pack files>` (the version without its leading `v`), then `pulse/latest.json` last: `{ "version", "path", "demo" }` with the pack's `demo.json` inside.
+  Versioned files are sent with `Cache-Control: public, max-age=31536000, immutable`, `latest.json` with `public, max-age=300`, and each file's content type by its extension (an unknown extension fails the job).
+- A version is never overwritten: the script stops when `head-object` finds `pulse/<version>/demo.json`, and when `head-object` fails with anything but a 404 (a 403 or a network error never counts as free).
+  It also stops when the tag's version differs from the pack's.
+  `demo.json` is the last versioned file uploaded, so a run cut short can be run again.
+- Every pull request's "Web demo" CI job packs the demo and runs the script with `--dry-run` on that pack, printing each key, content type and cache header without calling anything, and runs `npm run test:publish`.
+
 ## Built with
 
 Pulse's interface is built with [Slint](https://slint.dev), used under the Slint Royalty-free Desktop, Mobile, and Web Applications License v2.0.
