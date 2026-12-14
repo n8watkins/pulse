@@ -7,8 +7,14 @@
 //! key, when, and what the panel says.
 //!
 //! - **When:** [`FIRST_CHECK`] after start, then every [`CHECK_EVERY`], each
-//!   check a short-lived thread that reads a feed of a few hundred bytes.
-//!   Nothing is downloaded or installed without a click.
+//!   check a short-lived thread that reads a feed of a few hundred bytes;
+//!   never with "Updates" Off (Check now still looks once).
+//! - **What then** (the "Updates" setting): Install automatically downloads
+//!   and checks a newer version in the background and keeps it ([`stage`])
+//!   for the next start, which installs it silently before the panel does
+//!   anything else; Pulse never installs while it runs. Ask me shows it in
+//!   Settings and installs it on a click. A failed automatic install is never
+//!   tried again by itself.
 //! - **Who:** only the installed copy (`Pulse.exe`, no test hook set) checks
 //!   and installs, and only when a public key is built in ([`policy`]). Any
 //!   other copy (a development build, a test run, a measuring run) does
@@ -16,9 +22,14 @@
 //!   never run a real signed setup over the real install.
 //! - **Test builds** (the `test-updates` feature) trust a throwaway key given
 //!   at compile time, accept a feed on this computer over plain HTTP, and
-//!   read the test switch `--install-update` (install as soon as a check
-//!   finds a newer version, as a click would).
+//!   read the test switches `--install-update` (install as soon as a check
+//!   finds a newer version, as a click would) and `--check-now` (Check now,
+//!   as a click would, 2 s after start). A test build may also be built as
+//!   another version (`PULSE_TEST_VERSION` at compile time), so CI can
+//!   install a really newer copy over an older one.
 #![forbid(unsafe_code)]
+
+pub mod stage;
 
 use std::ffi::OsString;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,7 +38,13 @@ use std::time::Duration;
 use n8_update::{Error, InstallMode, Installer, Limits, Release, SignedVersion, Trust};
 
 /// This build's version, as the feed's is compared with it.
+#[cfg(not(feature = "test-updates"))]
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+#[cfg(feature = "test-updates")]
+pub const VERSION: &str = match option_env!("PULSE_TEST_VERSION") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
 
 /// The feed every installed copy reads: the newest published release's
 /// `pulse-windows.json` (README, "Release").
@@ -65,21 +82,24 @@ pub const PUBLIC_KEY: &str = env!(
 /// looks for it and refuses to build a release setup from such an exe.
 pub const NO_KEY_MARKER: &str = "pulse-update: no updater key compiled in";
 
-/// The first check, after start (the panel and the reader come first).
-pub const FIRST_CHECK: Duration = Duration::from_secs(30);
-/// Then a check this often.
-pub const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+/// The first check, a minute after start (the panel, the reader and
+/// whatever else starts at sign-in come first).
+pub const FIRST_CHECK: Duration = Duration::from_secs(60);
+/// Then a check once a day.
+pub const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// The setup is a few MB; anything near this is not Pulse.
-const MAX_SETUP_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) const MAX_SETUP_BYTES: u64 = 64 * 1024 * 1024;
 /// Download folders older than this were left by a run that exited
 /// mid-download or by a setup that has long finished.
 pub const STALE_DOWNLOADS: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The test switch that installs at once (test builds only).
 pub const INSTALL_SWITCH: &str = "--install-update";
+/// The test switch that clicks Check now (test builds only).
+pub const CHECK_SWITCH: &str = "--check-now";
 /// The arguments that never go to the copy the setup starts again: the
-/// installer's quit request and the test switch that would install again.
-const NOT_RESTARTED: &[&str] = &["--quit", INSTALL_SWITCH];
+/// installer's quit request and the test switches that would act again.
+const NOT_RESTARTED: &[&str] = &["--quit", INSTALL_SWITCH, CHECK_SWITCH];
 
 /// Why a copy does not update itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,6 +160,12 @@ fn feed_override() -> Option<String> {
 /// builds only; other builds never read it).
 pub fn install_at_once() -> bool {
     cfg!(feature = "test-updates") && std::env::args_os().any(|a| a == INSTALL_SWITCH)
+}
+
+/// Whether this launch asked to click Check now (`--check-now`, test builds
+/// only; other builds never read it).
+pub fn check_at_once() -> bool {
+    cfg!(feature = "test-updates") && std::env::args_os().any(|a| a == CHECK_SWITCH)
 }
 
 /// The rules every request follows.
@@ -255,6 +281,19 @@ pub fn check_in_background(
     let _ = std::thread::Builder::new()
         .name("pulse-update-check".into())
         .spawn(move || done(check(&feed, VERSION, &limits())));
+}
+
+/// Keeps `release` in `dir` for the next start ([`stage::stage`]) on a thread
+/// of its own, which ends with it, and hands the outcome (the version kept)
+/// to `done` on that thread.
+pub fn stage_in_background(
+    release: Release,
+    dir: std::path::PathBuf,
+    done: impl FnOnce(Result<String, Error>) + Send + 'static,
+) {
+    let _ = std::thread::Builder::new()
+        .name("pulse-update-stage".into())
+        .spawn(move || done(stage::stage(&release, VERSION, PUBLIC_KEY, &limits(), &dir)));
 }
 
 /// One install at a time.
@@ -643,6 +682,86 @@ mod tests {
         ));
     }
 
+    fn stage_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("pulse-staged-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    /// Keeps what `feed` names in `dir`, as a check under "Install
+    /// automatically" does.
+    fn stage_from(feed: &str, key: &str, dir: &std::path::Path) -> Result<String, Error> {
+        let release = check(feed, VERSION, &limits())?.expect("a newer version");
+        stage::stage(&release, VERSION, key, &limits(), dir)
+    }
+
+    #[test]
+    fn a_newer_version_is_kept_for_the_next_start_and_checks_out_again_then() {
+        let key = Key::new();
+        let setup = setup_bytes();
+        let version = newer();
+        let feed = serve(&version, &key.sign(&setup, Some(&version)), setup.clone());
+        let dir = stage_dir("good");
+        assert_eq!(stage_from(&feed, &key.public, &dir).unwrap(), version);
+        let kept = stage::staged(&dir).expect("kept");
+        assert_eq!(kept.version, version);
+        assert_eq!(std::fs::read(&kept.setup).unwrap(), setup);
+        // Kept outside the temp folder's download folders, which are
+        // removed after a day.
+        assert!(!kept.setup.to_string_lossy().contains("n8-update-"));
+        let held = stage::hold(&dir, VERSION, &key.public).unwrap();
+        assert_eq!(held.version, version);
+        // Not on this computer's own version once it is in.
+        drop(held);
+        assert!(matches!(
+            stage::hold(&dir, &version, &key.public),
+            Err(Error::NotNewer { .. })
+        ));
+        // Staging again replaces it, and discarding leaves nothing to start.
+        assert_eq!(stage_from(&feed, &key.public, &dir).unwrap(), version);
+        stage::discard(&dir);
+        assert_eq!(stage::staged(&dir), None);
+        assert!(!kept.setup.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_kept_setup_that_changed_or_is_signed_by_another_key_never_starts() {
+        let key = Key::new();
+        let other = Key::new();
+        let setup = setup_bytes();
+        let version = newer();
+        let feed = serve(&version, &key.sign(&setup, Some(&version)), setup.clone());
+        let dir = stage_dir("tampered");
+        stage_from(&feed, &key.public, &dir).unwrap();
+        // One byte changed while it waited for the next start.
+        let kept = stage::staged(&dir).unwrap();
+        let mut bytes = std::fs::read(&kept.setup).unwrap();
+        bytes[100] ^= 1;
+        std::fs::write(&kept.setup, &bytes).unwrap();
+        assert!(matches!(
+            stage::hold(&dir, VERSION, &key.public),
+            Err(Error::BadSignature(_))
+        ));
+        // Another build's key.
+        std::fs::write(&kept.setup, &setup).unwrap();
+        assert!(stage::hold(&dir, VERSION, &other.public).is_err());
+        assert!(stage::hold(&dir, VERSION, &key.public).is_ok());
+        // A bad download is never kept.
+        let bad = serve(&version, &other.sign(&setup, Some(&version)), setup.clone());
+        let dir2 = stage_dir("bad");
+        assert!(stage_from(&bad, &key.public, &dir2).is_err());
+        assert_eq!(stage::staged(&dir2), None);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dir2);
+    }
+
+    #[test]
+    fn checks_are_daily_and_start_a_minute_in() {
+        assert_eq!(FIRST_CHECK, Duration::from_secs(60));
+        assert_eq!(CHECK_EVERY, Duration::from_secs(24 * 60 * 60));
+    }
+
     #[test]
     fn a_feed_must_be_https_outside_this_computer() {
         assert!(matches!(
@@ -770,7 +889,9 @@ mod tests {
         assert_eq!(restart_args(args("")), args(""));
         assert_eq!(restart_args(args("--from-sign-in")), args("--from-sign-in"));
         assert_eq!(
-            restart_args(args("--install-update --a --quit b --install-update")),
+            restart_args(args(
+                "--install-update --a --quit b --install-update --check-now"
+            )),
             args("--a b")
         );
         // Arguments with spaces stay one argument (the setup quotes them).
