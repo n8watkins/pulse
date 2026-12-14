@@ -166,6 +166,8 @@ try {
   Case "2. Off: no request; Check now looks once" {
   $s = NewCase "off" '{"updates":"off"}'
   $before = Requests "/off/"
+  # Every feed points at the same /setup.exe, which case 1 fetched: count from here.
+  $setups = Requests "/setup.exe"
   $p = StartPulse $s "off" @("--e2e")
   Start-Sleep -Seconds 15
   Alive $p "Off"
@@ -176,18 +178,19 @@ try {
   Start-Sleep -Seconds 6
   Alive $p "Check now with Off"
   if ((Kept $s).Count -ne 0) { Fail "Check now with Off kept a setup" }
-  if ((Requests "/setup.exe") -ne 0) { Fail "Check now with Off downloaded the setup" }
+  if ((Requests "/setup.exe") -ne $setups) { Fail "Check now with Off downloaded the setup" }
   if ((Installed) -ne $Old) { Fail "Check now with Off installed $(Installed)" }
   }
 
   Case "3. Ask me: shown, nothing downloaded or installed" {
   $s = NewCase "ask" '{"updates":"ask"}'
+  $setups = Requests "/setup.exe"
   $p = StartPulse $s "ask" @("--e2e")
   WaitFor { (UpdateLog $s) -match "available $([regex]::Escape($New))" } 30 "Ask me to find $New"
   Start-Sleep -Seconds 8
   Alive $p "Ask me"
   if ((Kept $s).Count -ne 0) { Fail "Ask me kept a setup" }
-  if ((Requests "/setup.exe") -ne 0) { Fail "Ask me downloaded the setup" }
+  if ((Requests "/setup.exe") -ne $setups) { Fail "Ask me downloaded the setup" }
   if ((SetupRuns $New).Count -ne 0) { Fail "Ask me ran a setup" }
   }
 
