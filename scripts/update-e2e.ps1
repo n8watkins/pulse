@@ -66,7 +66,23 @@ New-Item -ItemType Directory -Force $root | Out-Null
 function Ours { @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and ($_.ExecutablePath -ieq $exe) }) }
 function Installed { (Get-ItemProperty -Path $uninstallKey -ErrorAction SilentlyContinue).DisplayVersion }
 function Fail([string]$why) { throw "FAILED: $why" }
-function Step([string]$what) { Write-Output ""; Write-Output "=== $what" }
+# Runs one case to its end: a failure is reported and the next case still runs, each on a
+# stopped Pulse.
+$results = [ordered]@{}
+function Case([string]$what, [scriptblock]$body) {
+  Write-Output ""
+  Write-Output "=== $what"
+  try {
+    & $body
+    $results[$what] = "passed"
+    Write-Output "passed: $what"
+  } catch {
+    $results[$what] = "$_"
+    Write-Output "FAILED: $what ($_)"
+  } finally {
+    try { StopAll } catch { Write-Output "$_" }
+  }
+}
 
 function InstallOld {
   $setup = Start-Process -FilePath (Join-Path $SetupDir "$name-$Old-setup.exe") -ArgumentList "/S", "/NORUN" -PassThru
@@ -137,7 +153,7 @@ try {
   InstallOld
   Write-Output "Installed $name $Old at $exe"
 
-  Step "1. A bad signature, Ask me, a click: nothing installed"
+  Case "1. A bad signature, Ask me, a click: nothing installed" {
   $s = NewCase "bad" '{"updates":"ask"}'
   $p = StartPulse $s "bad" @("--install-update", "--e2e")
   Start-Sleep -Seconds 25
@@ -145,9 +161,9 @@ try {
   if ((Installed) -ne $Old) { Fail "a bad signature installed $(Installed)" }
   if ((SetupRuns $New).Count -ne 0) { Fail "a setup of $New ran on a bad signature" }
   if ((Kept $s).Count -ne 0) { Fail "a bad download was kept" }
-  StopAll
+  }
 
-  Step "2. Off: no request; Check now looks once"
+  Case "2. Off: no request; Check now looks once" {
   $s = NewCase "off" '{"updates":"off"}'
   $before = Requests "/off/"
   $p = StartPulse $s "off" @("--e2e")
@@ -162,9 +178,9 @@ try {
   if ((Kept $s).Count -ne 0) { Fail "Check now with Off kept a setup" }
   if ((Requests "/setup.exe") -ne 0) { Fail "Check now with Off downloaded the setup" }
   if ((Installed) -ne $Old) { Fail "Check now with Off installed $(Installed)" }
-  StopAll
+  }
 
-  Step "3. Ask me: shown, nothing downloaded or installed"
+  Case "3. Ask me: shown, nothing downloaded or installed" {
   $s = NewCase "ask" '{"updates":"ask"}'
   $p = StartPulse $s "ask" @("--e2e")
   WaitFor { (UpdateLog $s) -match "available $([regex]::Escape($New))" } 30 "Ask me to find $New"
@@ -173,9 +189,9 @@ try {
   if ((Kept $s).Count -ne 0) { Fail "Ask me kept a setup" }
   if ((Requests "/setup.exe") -ne 0) { Fail "Ask me downloaded the setup" }
   if ((SetupRuns $New).Count -ne 0) { Fail "Ask me ran a setup" }
-  StopAll
+  }
 
-  Step "4. Install automatically: kept after a check, never installed while running"
+  Case "4. Install automatically: kept after a check, never installed while running" {
   $s = NewCase "auto" ""
   $p = StartPulse $s "good" @("--e2e")
   WaitFor { (Kept $s).Count -eq 1 -and (UpdateLog $s) -match "staged $([regex]::Escape($New))" } 60 "the newer setup to be kept"
@@ -186,9 +202,12 @@ try {
   if ((SetupRuns $New).Count -ne 0) { Fail "a setup ran while Pulse was running" }
   if ((Kept $s)[0].Name -ne "Pulse-$New-setup.exe") { Fail "kept $((Kept $s)[0].Name)" }
   ShowLog $s
-  StopAll
+  }
 
-  Step "5. A kept setup that changed is discarded at the next start and never run"
+  Case "5. A kept setup that changed is discarded at the next start and never run" {
+  # What case 4 kept.
+  $s = Join-Path $root "auto"
+  if ((Kept $s).Count -ne 1) { Fail "nothing kept by case 4" }
   $kept = (Kept $s)[0].FullName
   $bytes = [System.IO.File]::ReadAllBytes($kept)
   $bytes[4096] = $bytes[4096] -bxor 1
@@ -201,9 +220,10 @@ try {
   if ((UpdateLog $s) -notmatch "discarded the kept $([regex]::Escape($New))") { ShowLog $s; Fail "no word of the discard" }
   if ((SetupRuns $New).Count -ne 0) { Fail "the changed setup ran" }
   if ((Installed) -ne $Old) { Fail "installed $(Installed)" }
-  StopAll
+  }
 
-  Step "6. An install at start that fails is never tried again by itself"
+  Case "6. An install at start that fails is never tried again by itself" {
+  $s = NewCase "failed" ""
   $p = StartPulse $s "good" @("--e2e")
   WaitFor { (Kept $s).Count -eq 1 } 60 "the setup to be kept again"
   StopAll
@@ -222,7 +242,7 @@ try {
   Start-Sleep -Seconds 20
   if ((SetupRuns $New).Count -ne 1) { Fail "the failed version ran $((SetupRuns $New).Count) times" }
   if ((Installed) -ne $Old) { Fail "installed $(Installed)" }
-  if ((Kept $s).Count -ne 0) { Fail "the failed version was kept again" }
+  WaitFor { (Kept $s).Count -eq 0 } 20 "the failed version's setup to be removed"
   if ((Ours).Count -ne 1) { Fail "$((Ours).Count) copies of Pulse are running" }
   StopAll
   # The next sign-in: still not tried.
@@ -231,9 +251,10 @@ try {
   Alive $p "the start after a failed install"
   if ((SetupRuns $New).Count -ne 1) { Fail "the failed version was tried again at the next start" }
   ShowLog $s
-  StopAll
+  }
 
-  Step "7. A click installs with a progress bar, and Pulse comes back with its arguments"
+  Case "7. A click installs with a progress bar, and Pulse comes back with its arguments" {
+  InstallOld
   $s = NewCase "click" '{"updates":"ask"}'
   $p = StartPulse $s "good" @("--install-update", "--e2e", "`"two words`"")
   $back = $null
@@ -250,9 +271,9 @@ try {
   if ($line -match '--install-update') { Fail "the restart kept the test switch: $line" }
   if ((SetupRuns $New)[-1] -notmatch '/P /UPDATE /R /ARGS') { Fail "a click's setup ran as: $((SetupRuns $New)[-1])" }
   if (Test-Path "$exe.old") { Fail "$exe.old was left behind" }
-  StopAll
+  }
 
-  Step "8. Install automatically: silent, at the next start, before the panel shows"
+  Case "8. Install automatically: silent, at the next start, before the panel shows" {
   InstallOld
   $s = NewCase "silent" ""
   $p = StartPulse $s "good" @("--e2e")
@@ -280,7 +301,8 @@ try {
   $line = $script:back.CommandLine
   if ($line -notmatch '--e2e' -or $line -notmatch '"two words"') { Fail "the restart lost the arguments: $line" }
   WaitFor { (UpdateLog $s) -match "notice (sent|refused): Pulse updated to $([regex]::Escape($New))\." } 30 "the updated notice"
-  if ((Kept $s).Count -ne 0) { Fail "the installed setup was left kept" }
+  # The setup may still be closing when the new Pulse starts: removed within seconds.
+  WaitFor { (Kept $s).Count -eq 0 } 30 "the installed setup to be removed"
   if (Test-Path "$exe.old") { Fail "$exe.old was left behind" }
   StopAll
   # Once only.
@@ -290,9 +312,14 @@ try {
   $said = ([regex]::Matches((UpdateLog $s), "Pulse updated to $([regex]::Escape($New))\.")).Count
   if ($said -ne 1) { Fail "the updated notice was asked for $said times" }
   ShowLog $s
-  StopAll
+  }
+
   Write-Output ""
-  Write-Output "All update cases passed."
+  Write-Output "=== Summary"
+  $results.GetEnumerator() | ForEach-Object { Write-Output ("{0,-8} {1}" -f $(if ($_.Value -eq "passed") { "passed" } else { "FAILED" }), $_.Key) }
+  $failed = @($results.Values | Where-Object { $_ -ne "passed" }).Count
+  if ($failed) { throw "$failed of $($results.Count) update cases failed" }
+  Write-Output "All $($results.Count) update cases passed."
 } finally {
   Ours | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
   Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
