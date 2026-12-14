@@ -269,7 +269,9 @@ try {
   Write-Output "Updated to $New; Pulse started again: $line"
   if ($line -notmatch '--e2e' -or $line -notmatch '"two words"') { Fail "the restart lost the arguments: $line" }
   if ($line -match '--install-update') { Fail "the restart kept the test switch: $line" }
-  if ((SetupRuns $New)[-1] -notmatch '/P /UPDATE /R /ARGS') { Fail "a click's setup ran as: $((SetupRuns $New)[-1])" }
+  # @(): one run comes back as a bare string, whose [-1] is its last letter.
+  $last = @(SetupRuns $New)[-1]
+  if ($last -notmatch '/P /UPDATE /R /ARGS') { Fail "a click's setup ran as: $last" }
   if (Test-Path "$exe.old") { Fail "$exe.old was left behind" }
   }
 
@@ -295,7 +297,7 @@ try {
     return [bool]$script:back
   } 180 "the install at start and the restart"
   if (Test-Path $setupLog) { Write-Output "--- $setupLog"; Get-Content $setupLog }
-  $ran = SetupRuns $New
+  $ran = @(SetupRuns $New)
   if ($ran.Count -ne $runs + 1) { Fail "the setup ran $($ran.Count - $runs) times" }
   if ($ran[-1] -notmatch ' /S /UPDATE /R /ARGS ') { Fail "not a silent install: $($ran[-1])" }
   $line = $script:back.CommandLine
