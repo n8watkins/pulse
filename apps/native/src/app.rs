@@ -322,6 +322,7 @@ impl Host for WinHost {
         if let Some(t) = p.host.tray.borrow().as_ref() {
             t.keep.set_checked(s.keep_open);
         }
+        update_ui::settings_changed(s.updates, s.update_notices);
     }
 
     fn set_shortcut(p: &Panel, combo: Option<Combo>) -> Result<(), HotkeyError> {
@@ -917,11 +918,21 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     ) else {
         return Ok(());
     };
+    let exe = std::env::current_exe().unwrap_or_default();
+    // Updates check and install only for the installed copy, by the same
+    // rule as Start with Windows. An update kept for this start ("Install
+    // automatically") installs now, silently, before the panel, the tray or
+    // the reader exist, and only now that no other Pulse runs: Pulse leaves,
+    // and the setup starts it again when it is done.
+    let installed = autostart::auto_sync_allowed(&exe, cfg.test_run);
+    let Some(updates) = update_ui::at_start(installed, settings.updates) else {
+        drop(instance);
+        std::process::exit(0);
+    };
     // Start with Windows follows the setting only for the installed exe
     // (`Pulse.exe`; development builds are `pulse-native.exe`) and never in a
     // test run; it never takes the value over from another existing copy.
-    let exe = std::env::current_exe().unwrap_or_default();
-    if autostart::auto_sync_allowed(&exe, cfg.test_run) {
+    if installed {
         let _ = autostart::sync(settings.autostart);
     }
 
@@ -996,7 +1007,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         host,
         Start {
             settings: settings.clone(),
-            version: env!("CARGO_PKG_VERSION"),
+            version: crate::update::VERSION,
             latest,
             store,
             system_drive: pulse_readings::system_drive(),
@@ -1011,8 +1022,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(note) = hotkey_note {
         panel.set_note(&note, true);
     }
-    // Updates: the installed copy only, by the same rule as Start with Windows.
-    update_ui::start(autostart::auto_sync_allowed(&exe, cfg.test_run));
+    // The checks on a timer, as "Updates" says.
+    update_ui::start(updates, settings.updates, settings.update_notices);
 
     // Tray: left click toggles, right click opens the menu.
     let menu = Menu::new();
@@ -1099,7 +1110,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .with_tooltip("Pulse")
         .with_icon(initial_tray_icon())
         .build()?;
-    // A click on the low memory notice opens the panel.
+    // A click on a notice (low memory, an update) opens the panel.
     notice::attach(tray_icon.window_handle(), || {
         let _ = slint::invoke_from_event_loop(|| with_panel(|p| p.present()));
     });

@@ -144,4 +144,8 @@ pub(super) fn wire<H: Host>(panel: &Rc<Panel<H>>) {
     ui.on_card_link_alt(move |i| on(&p, |p| p.card_link_alt(i)));
     let p = w.clone();
     ui.on_update_clicked(move || on(&p, |p| H::update_clicked(p)));
+    let p = w.clone();
+    ui.on_updates_picked(move |i| on(&p, |p| p.set_updates(i)));
+    let p = w.clone();
+    ui.on_update_notices_toggled(move |v| on(&p, |p| p.set_update_notices(v)));
 }

@@ -87,20 +87,41 @@ pub fn staged(dir: &Path) -> Option<Staged> {
     })
 }
 
-/// Removes the kept setup (the memory and the log stay). A setup that is
-/// running cannot be removed; the next start tries again.
-pub fn discard(dir: &Path) {
+/// Removes the kept setup (the memory and the log stay); false when a file
+/// is left (a setup still running from it, or a scanner holding it).
+pub fn discard(dir: &Path) -> bool {
     let _ = std::fs::remove_file(dir.join(STAGED_FILE));
     let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
+        return true;
     };
+    let mut all = true;
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if name.starts_with("Pulse-") && (name.ends_with("-setup.exe") || name.ends_with(".part")) {
-            let _ = std::fs::remove_file(entry.path());
+        if name.starts_with("Pulse-")
+            && (name.ends_with("-setup.exe") || name.ends_with(".part"))
+            && std::fs::remove_file(entry.path()).is_err()
+        {
+            all = false;
         }
     }
+    all
+}
+
+/// [`discard`] until it works, for up to about 20 s, on a thread of its own
+/// that ends then: right after an install the setup that ran from the
+/// folder may still be closing.
+pub fn discard_in_background(dir: PathBuf) {
+    let _ = std::thread::Builder::new()
+        .name("pulse-update-discard".into())
+        .spawn(move || {
+            for _ in 0..40 {
+                if discard(&dir) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+        });
 }
 
 /// Downloads `release`'s setup, checks its signature against `public_key`
@@ -346,6 +367,9 @@ pub struct Plan {
     /// A version whose automatic install failed (now or at an earlier
     /// start) and is still newer: Settings says so, with Try again.
     pub failed: Option<String>,
+    /// This start found that failure: the setup handed over at the last
+    /// start did not install.
+    pub failed_now: bool,
 }
 
 fn newer(a: &str, b: &str) -> bool {
@@ -365,6 +389,7 @@ pub fn plan(memory: &mut Memory, current: &str, kept: Option<&str>, auto: bool) 
         && newer(&v, current)
     {
         memory.failed = Some(v);
+        plan.failed_now = true;
     }
     if memory
         .last_run
@@ -462,6 +487,7 @@ mod tests {
         let mut m = mem(Some("0.10.0"), Some("0.11.0"), None);
         let p = plan(&mut m, "0.10.0", Some("0.11.0"), true);
         assert_eq!(p.failed.as_deref(), Some("0.11.0"));
+        assert!(p.failed_now);
         assert_eq!((p.install, p.discard), (None, true));
         assert_eq!(m.failed.as_deref(), Some("0.11.0"));
         assert_eq!(m.attempted, None);
@@ -470,6 +496,7 @@ mod tests {
             let p = plan(&mut m, "0.10.0", Some("0.11.0"), true);
             assert_eq!(p.install, None);
             assert_eq!(p.failed.as_deref(), Some("0.11.0"));
+            assert!(!p.failed_now);
         }
         // A newer version than the failed one installs as usual.
         let p = plan(&mut m, "0.10.0", Some("0.12.0"), true);

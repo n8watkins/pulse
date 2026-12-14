@@ -6118,14 +6118,24 @@ export component PanelWindow inherits Window {
     // Whether the tiles (and the compact footer figures) open their cards.
     property <bool> cards-tappable: !root.settings-open;
     in property <string> version: "";
-    // The updater (src/app/update_ui.rs): 0 nothing to show, 1 a newer
-    // version, 2 downloading or installing, 3 failed.
+    // The updater (src/app/update_ui.rs, words in src/update_line.rs): 0 no
+    // row (this copy does not update itself), 1 a newer version (Install),
+    // 2 busy, 3 failed (Try again, or Check now), 4 nothing new (Check now),
+    // 5 kept for the next start (Install now). The gear has a dot for 1 and 5.
     in property <int> update-state: 0;
     in property <string> update-title;
     in property <string> update-note;
     in property <string> update-button;
     in property <string> update-short;
     callback update-clicked;
+    property <bool> update-known: root.update-state == 1 || root.update-state == 5;
+    // "Updates": 0 Install automatically, 1 Ask me, 2 Off; its note says
+    // what the choice does. "Update notifications".
+    in property <int> updates: 0;
+    in property <string> updates-note;
+    callback updates-picked(int);
+    in property <bool> update-notices: true;
+    callback update-notices-toggled(bool);
     callback close-clicked;
     callback sort-picked(int);
     callback keep-toggled(bool);
@@ -6545,7 +6555,7 @@ export component PanelWindow inherits Window {
         y: 9px;
         size: root.ib;
         source: @image-url("settings.svg");
-        label: root.update-state == 1 ? "Settings, an update is available" : "Settings";
+        label: root.update-state == 1 ? "Settings, an update is available" : root.update-state == 5 ? "Settings, an update is ready" : "Settings";
         tip: "Settings";
         tip-key: "settings";
         on: !root.settings-open;
@@ -6554,8 +6564,9 @@ export component PanelWindow inherits Window {
         }
     }
 
-    // A newer version: a dot on the gear, whose Settings screen installs it.
-    if root.update-state == 1 && !root.settings-open: Rectangle {
+    // A newer version, available or kept for the next start: a dot on the
+    // gear, whose Settings screen installs it.
+    if root.update-known && !root.settings-open: Rectangle {
         x: root.close-x - 2px - 9px;
         y: 9px + 5px;
         width: 7px;
@@ -7753,7 +7764,47 @@ export component PanelWindow inherits Window {
                     }
                 }
 
-                // A newer version: install it, how it goes, or why it failed.
+                // "Updates": how a newer version reaches this PC. Expanded:
+                // the choices under the name and its note; compact: one line.
+                SetRow {
+                    compact: root.compact;
+                    stacked: !root.compact;
+                    name: "Updates";
+                    note: root.updates-note;
+                    icon: @image-url("refresh.svg");
+                    ctl-w: up-seg.width;
+                    ctl-h: up-seg.height;
+                    extra-h: root.compact ? 0px : up-seg.height;
+                    up-seg := Seg {
+                        x: 0;
+                        y: 0;
+                        r11: true;
+                        dense: root.compact;
+                        label: "Updates";
+                        labels: ["Install automatically", "Ask me", "Off"];
+                        current: root.updates;
+                        picked(i) => {
+                            root.updates-picked(i);
+                        }
+                    }
+                }
+
+                SetRow {
+                    compact: root.compact;
+                    name: "Update notifications";
+                    note: "When an update is ready, and once it is in.";
+                    icon: @image-url("bell.svg");
+                    PSwitch {
+                        label: "Update notifications";
+                        checked: root.update-notices;
+                        toggled(v) => {
+                            root.update-notices-toggled(v);
+                        }
+                    }
+                }
+
+                // Where the update stands: Check now, a newer version to
+                // install, how it goes, or why it failed.
                 if root.update-state > 0: SetRow {
                     compact: root.compact;
                     name: root.compact ? root.update-short : root.update-title;
@@ -7765,7 +7816,7 @@ export component PanelWindow inherits Window {
                     up-b := PButton {
                         visible: root.update-state != 2;
                         text: root.update-button;
-                        primary: root.update-state == 1;
+                        primary: root.update-known;
                         clicked => {
                             root.update-clicked();
                         }

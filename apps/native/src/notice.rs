@@ -11,8 +11,8 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::UI::Shell::{
-    DefSubclassProc, NIF_INFO, NIIF_WARNING, NIM_MODIFY, NOTIFYICONDATAW, SetWindowSubclass,
-    Shell_NotifyIconW,
+    DefSubclassProc, NIF_INFO, NIIF_INFO, NIIF_WARNING, NIM_MODIFY, NOTIFYICONDATAW,
+    SetWindowSubclass, Shell_NotifyIconW,
 };
 
 /// The tray icon's own (hidden) window, which owns the notification.
@@ -65,9 +65,20 @@ fn fill<const N: usize>(dst: &mut [u16; N], text: &str) {
     }
 }
 
-/// Shows a notice with a warning symbol. False when it could not be sent
-/// (no tray icon yet, or the notification area refused).
+/// Shows a notice with a warning symbol (the low memory alert). False when
+/// it could not be sent (no tray icon yet, or the notification area
+/// refused).
 pub fn show(title: &str, body: &str) -> bool {
+    send(title, body, NIIF_WARNING)
+}
+
+/// Shows a plain notice of one sentence or two, with no title of its own
+/// (Windows heads it with the app's name, "Pulse"): the update notices.
+pub fn show_info(body: &str) -> bool {
+    send("", body, NIIF_INFO)
+}
+
+fn send(title: &str, body: &str, icon: u32) -> bool {
     let hwnd = TARGET.load(Ordering::Acquire) as HWND;
     if hwnd.is_null() {
         return false;
@@ -80,7 +91,7 @@ pub fn show(title: &str, body: &str) -> bool {
             hWnd: hwnd,
             uID: uid,
             uFlags: NIF_INFO,
-            dwInfoFlags: NIIF_WARNING,
+            dwInfoFlags: icon,
             ..Default::default()
         };
         fill(&mut nid.szInfoTitle, title);

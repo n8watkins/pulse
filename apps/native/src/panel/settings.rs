@@ -7,7 +7,9 @@ use crate::record::{self, Mods};
 use crate::ui::Theme;
 use crate::view;
 use pulse_platform::hotkey::Combo;
-use pulse_platform::{Appearance, Choice, HistoryRange, PanelView, Settings, Sort, autostart};
+use pulse_platform::{
+    Appearance, Choice, HistoryRange, PanelView, Settings, Sort, Updates, autostart,
+};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 fn refresh_index(secs: u8) -> i32 {
@@ -42,6 +44,10 @@ impl<H: Host> Panel<H> {
         ui.set_task_manager(at(s.task_manager.index()));
         ui.set_gpu_temp(s.gpu_temp);
         ui.set_history_range(i32::try_from(s.history_range.index()).unwrap_or(1));
+        let updates = s.updates.index();
+        ui.set_updates(at(updates));
+        ui.set_updates_note(crate::update_line::MODE_NOTES[updates].into());
+        ui.set_update_notices(s.update_notices);
         ui.set_tile_gpu(s.tiles.graphics);
         ui.set_tile_drive(s.tiles.drive);
         ui.set_tile_net(s.tiles.network);
@@ -187,6 +193,21 @@ impl<H: Host> Panel<H> {
     /// "History opens on" in Settings: the range the next card opens on.
     pub(super) fn set_history_range(&self, i: i32) {
         self.settings.borrow_mut().history_range = HistoryRange::from_index(i);
+        self.save();
+        self.sync_settings_ui();
+    }
+
+    /// "Updates": Install automatically, Ask me or Off. The host hears of it
+    /// with the rest of the settings (`Host::settings_shown`).
+    pub(super) fn set_updates(&self, i: i32) {
+        self.settings.borrow_mut().updates = Updates::from_index(i);
+        self.save();
+        self.sync_settings_ui();
+    }
+
+    /// "Update notifications".
+    pub(super) fn set_update_notices(&self, on: bool) {
+        self.settings.borrow_mut().update_notices = on;
         self.save();
         self.sync_settings_ui();
     }

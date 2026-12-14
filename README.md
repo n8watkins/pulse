@@ -66,7 +66,7 @@ The rows, in round 11's order (with the owner's View row added), with what `sett
 - Graphics temperature: on the Graphics tile and in its card, on by default (`gpu_temp`); off, neither shows a temperature or "N/A".
 - Show battery: always listed, dimmed with "No battery found on this PC." on a PC without one (`tiles.battery`).
 
-Pulse's own rows follow, which round 11 does not have: Low memory alert, Show (the Graphics, Drive and Network tiles) and, when there is one, an update.
+Pulse's own rows follow, which round 11 does not have: Low memory alert, Show (the Graphics, Drive and Network tiles), Updates (Install automatically, Ask me or Off, `updates`; the choices under the name in the expanded sheet), Update notifications (`update_notices`) and, in the copy that updates itself, where the update stands with Check now, Install, Install now or Try again (see "Updates").
 At the very bottom: "Pulse 0.7.1 · GitHub" (a link to the repository), whose version names where the licenses are in its tip, and Slint's "Made with Slint" badge.
 Switches are round 7's: green (`#15803d` light, `#34d399` dark) with a white knob at the right when on, a muted track and knob at the left when off.
 
@@ -493,8 +493,10 @@ Environment hooks, for tests and screenshots:
 - `PULSE_SETTINGS_DIR=<folder>` keeps `settings.json` in that folder instead of `%APPDATA%\Pulse` (test runs use it).
 - `PULSE_INSTANCE_NAME=<name>` gives a test run its own single-instance name, so it never pokes the real panel.
 - `PULSE_AUTOSTART_NAME=<name>` names the Run-key value a test run would write.
-- `PULSE_UPDATE_FEED=<address>` makes any copy check that feed for updates (2 s after start, then every 6 hours) and install from it on a click; without it only the installed `Pulse.exe` checks (see "Updates").
+- `PULSE_UPDATE_FEED=<address>` makes any copy check that feed for updates (2 s after start, then once a day) and act on it as "Updates" says; without it only the installed `Pulse.exe` checks (see "Updates").
   A release build accepts only `https:` feeds; a `test-updates` build also accepts `http://127.0.0.1`.
+  The updater's folder is then `<PULSE_SETTINGS_DIR>\update` when that is set.
+- `PULSE_DEMO_UPDATE=idle|off|checking|uptodate|checkfailed|available|staging|staged|downloading|failed` shows that state of the update row in any build, to picture it; nothing is checked or installed.
 - With any of `PULSE_SAMPLE`, `PULSE_SHOW`, `PULSE_SELFTEST`, `PULSE_MEM_PCT`, `PULSE_SETTINGS_DIR` or `PULSE_INSTANCE_NAME` set, the app does not bring the Run key in line with the setting at start.
   Neither does any exe not named `Pulse.exe` (development builds are `pulse-native.exe`).
   The check at start never takes the Run value over from another existing copy of Pulse; the Settings switch and the tray item write it for the running exe.
@@ -550,13 +552,38 @@ Then build, sign and publish from the merged commit, as below; the release is a 
 
 ### Updates
 
-Pulse 0.7.0 and later update themselves, as Traybay does (`apps/native/src/update.rs`, on `n8-update` from [native-kit](https://github.com/n8watkins/native-kit)):
+Pulse 0.7.0 and later update themselves, as Traybay does (`apps/native/src/update.rs` and `update/stage.rs`, on `n8-update` from [native-kit](https://github.com/n8watkins/native-kit)).
+From 0.10.0 the owner's policy decides how, with one setting, **Updates**, at the end of Settings (`updates` in `settings.json`):
 
-- The installed copy reads `https://github.com/n8watkins/pulse/releases/latest/download/pulse-windows.json` 30 s after it starts and every 6 hours, each time on a short-lived thread (a few hundred bytes; the working set is trimmed again afterwards while the panel is hidden).
-- A newer version puts a dot on the Settings gear and a row in Settings ("Pulse x.y.z is available", Install); the compact view has the same row, one line, with its Install button.
-- Nothing is downloaded or installed without that click.
-  The click reads the feed again, downloads the setup, checks its minisign signature against the public key built into the exe (`PULSE_KEY`) and that it was signed for the version the feed announces, starts it with `/P /UPDATE /R /ARGS <Pulse's own arguments>` (a progress bar, no questions) and closes Pulse; the setup closes any Pulse still running from its folder, installs, and starts Pulse again with the same arguments.
+- **Install automatically** (the default): after a check finds a newer signed version, Pulse downloads it and checks its signature in the background, and keeps it in `%LOCALAPPDATA%\Pulse\update`.
+  The next time Pulse starts (at sign-in or by hand), before the panel, the tray icon or the reader exist, it checks the kept setup once more, holds it so no other program can change it, starts it silently (`/S /UPDATE /R /ARGS <Pulse's own arguments>`, no window at all) and leaves; the setup installs and starts Pulse again with the same arguments.
+- **Ask me**: a newer version puts a dot on the Settings gear and a row in Settings ("Pulse x.y.z is available", Install); nothing is downloaded or installed without that click.
+- **Off**: Pulse never checks by itself: no timer, no thread, no request.
+
+Why it works this way:
+
+- Pulse never installs while it runs, only at a start.
+  An install closes Pulse and runs a setup, and nothing may take the focus while the owner plays a full-screen game; at a start nothing of Pulse is on screen yet, and the setup runs silently.
+- A failed automatic install is never tried again by itself.
+  If the setup cannot install (it cannot close or replace Pulse, say), it starts the Pulse that was there again, which says so in Settings ("The update was not installed", with Try again) and remembers that version: it is never kept or installed automatically again, at that start or any later one, only by a click.
+  A newer version than the failed one is kept and installed as usual.
+  So a broken release, or a PC where installing fails, can never put Pulse in a loop of installs at every sign-in.
+- A kept setup that fails its check at start (changed on disk, another key, not newer) is discarded and never run, and Pulse starts as usual.
+- Pulse never asks for administrator rights: the setup is per-user.
+
+The rest, in every mode:
+
+- The installed copy reads `https://github.com/n8watkins/pulse/releases/latest/download/pulse-windows.json` a minute after it starts and then once a day, each time on a short-lived thread (a few hundred bytes; the working set is trimmed again afterwards while the panel is hidden).
+  The background download is a short-lived thread too: no updater thread stays alive while Pulse sits idle.
+- The last row of the update part of Settings says where it stands, with one button: Check now (nothing newer known yet, also with Off, where it looks once), Install (Ask me), Install now (a kept update: it starts the kept setup at once with a progress bar and closes Pulse) or Try again.
+  The compact view has the same rows, one line each.
+- **Update notifications** (`update_notices`, on by default): a notice when an update is kept ("Pulse x.y.z is ready. It installs the next time Pulse starts.") and on the first start of the new version ("Pulse updated to x.y.z."), each once.
+  They are the tray icon's own notifications, like the low memory alert, so Do Not Disturb and full-screen games hold them back.
+- Every download is checked the same way: its minisign signature against the public key built into the exe (`PULSE_KEY`), signed for the version the feed announces, a Windows program, newer than the running Pulse.
+  A click on Install reads the feed again, downloads, checks, starts the setup with `/P /UPDATE /R /ARGS <Pulse's own arguments>` (a progress bar, no questions) and closes Pulse; the setup closes any Pulse still running from its folder, installs, and starts Pulse again with the same arguments.
   A bad or missing signature installs nothing, and the row says so with Try again.
+- What the updater did is logged, a line each, in `update.log` next to the kept setup (cut to its newer half beyond 64 KB), notices included, since a notice can be held back; its memory between starts (`state.txt`: the version last run, the version handed to the setup at start, a failed version, the version whose notice was shown) sits there too.
+- Pulse stays on the stable releases only; there is no beta channel.
 - Only `Pulse.exe` with no test hook set checks or installs (the same rule as "Start with Windows").
   Development builds, test runs and measuring runs do nothing, unless a test names a feed of its own with `PULSE_UPDATE_FEED`.
 - A build whose `PULSE_KEY` is empty checks and installs nothing at all, and `build-installer.ps1` refuses to make a release setup from it.
@@ -566,7 +593,9 @@ Pulse 0.7.0 and later update themselves, as Traybay does (`apps/native/src/updat
 - The updater key is permanent: every installed copy trusts only the public key it was built with, so a new key pair means a hand install for everyone.
   The public half is `PULSE_KEY` in `apps/native/src/update.rs` (base64 of minisign's public key file, as `tauri signer generate` writes the `.pub` file); the private half and its password live only in the password store.
   The pair was made once with `scripts/make-updater-key.sh`, which refuses to run again while the entry exists; back up the password store, because a lost private key cannot be replaced.
-- `.github/workflows/update.yml` tests all of this on GitHub's runners with a throwaway key made in the run: the signing steps above, and on Windows a test build (`--features test-updates`, which trusts the throwaway key and a feed on `127.0.0.1`, and reads the test switch `--install-update`) installed as "Pulse Test", refusing a bad signature, then updating itself from a good feed and coming back with its arguments; it also takes pictures of the update row and measures memory with and without a feed.
+- `.github/workflows/update.yml` tests all of this on GitHub's runners with a throwaway key made in the run: the signing steps above, and on Windows a test build (`--features test-updates`, which trusts the throwaway key and a feed on `127.0.0.1`, and reads the test switches `--install-update` and `--check-now`) installed as "Pulse Test", with the same code built as a newer version (`PULSE_TEST_VERSION` at compile time, test builds only).
+  `scripts/update-e2e.ps1` then runs every case: a bad signature installs nothing; Off makes no request and Check now looks once; Ask me only shows; Install automatically keeps the newer setup without installing while Pulse runs and asks for the "ready" notice; a kept setup changed on disk is discarded; an install at start that fails (the installed exe held open) brings the old Pulse back and is never tried again, at that start or the next; a click installs with a progress bar; and the install at the next start is silent, comes before the panel shows (checked with `PULSE_SHOW=1`), brings Pulse back with its arguments and asks for the "updated" notice once.
+  The workflow also takes pictures of the update rows, checks that no updater thread is alive while Pulse sits hidden, and measures processor time and memory with and without a feed.
 
 The installer is per-user (no administrator rights): it installs to `%LOCALAPPDATA%\Programs\Pulse`, adds a Start menu shortcut and an Add/Remove Programs entry under HKCU, and closes a running Pulse from that folder first: it runs the installed `Pulse.exe --quit` (only when that exe is version 0.1.0 or later; waits up to 10 s, and ends that one launched process if it is still there), then, as a last resort only, ends any process still running from that exact folder (matched by full path, so a copy running from another folder is left alone).
 Silent install: `/S` (starts Pulse at the end unless `/NORUN` is given).
