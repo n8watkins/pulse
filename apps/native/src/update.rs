@@ -757,6 +757,23 @@ mod tests {
     }
 
     #[test]
+    fn pulse_and_its_setup_never_ask_for_administrator_rights() {
+        let manifest = include_str!("../assets/pulse.manifest");
+        assert!(manifest.contains(r#"level="asInvoker""#));
+        assert!(!manifest.contains("requireAdministrator"));
+        assert!(!manifest.contains("highestAvailable"));
+        let setup = include_str!("../../../installer/pulse.nsi");
+        assert!(
+            setup
+                .lines()
+                .any(|l| l.trim() == "RequestExecutionLevel user"),
+            "the setup is per-user"
+        );
+        assert!(!setup.contains("RequestExecutionLevel admin"));
+        assert!(!setup.contains("RequestExecutionLevel highest"));
+    }
+
+    #[test]
     fn checks_are_daily_and_start_a_minute_in() {
         assert_eq!(FIRST_CHECK, Duration::from_secs(60));
         assert_eq!(CHECK_EVERY, Duration::from_secs(24 * 60 * 60));

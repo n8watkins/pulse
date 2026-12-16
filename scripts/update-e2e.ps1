@@ -15,6 +15,7 @@
 #   7. A click (--install-update) installs with a progress bar and Pulse comes back.
 #   8. The install at the next start: silent (/S), before the panel shows, Pulse comes back with
 #      its arguments, and "Pulse updated to <new>." is asked for once.
+#   9. Update notifications off: the update is still kept and installed, and no notice is asked for.
 #
 #   pwsh -File scripts\update-e2e.ps1 -Old <x.y.z> -New <x.y.z> -SetupDir <folder> -FeedDir <folder>
 param(
@@ -316,6 +317,25 @@ try {
   Alive $p "the second start of $New"
   $said = ([regex]::Matches((UpdateLog $s), "Pulse updated to $([regex]::Escape($New))\.")).Count
   if ($said -ne 1) { Fail "the updated notice was asked for $said times" }
+  ShowLog $s
+  }
+
+  Case "9. Update notifications off: the update is kept and installed, and no notice is asked for" {
+  InstallOld
+  $s = NewCase "quiet" '{"update_notices":false}'
+  $p = StartPulse $s "good" @("--e2e")
+  WaitFor { (Kept $s).Count -eq 1 } 60 "the newer setup to be kept"
+  WaitFor { (UpdateLog $s) -match "notice off: Pulse $([regex]::Escape($New)) is ready\." } 20 "the ready notice to be held back"
+  if ((UpdateLog $s) -match "notice (sent|refused)") { Fail "a notice was asked for with Update notifications off" }
+  StopAll
+  # The install at the next start still happens, and its notice is held back too.
+  $p = StartPulse $s "good" @("--e2e")
+  WaitFor {
+    if ((Installed) -ne $New) { return $false }
+    return [bool](Ours | Where-Object { $_.CommandLine -notmatch '--quit' } | Select-Object -First 1)
+  } 180 "the install at start and the restart"
+  WaitFor { (UpdateLog $s) -match "notice off: Pulse updated to $([regex]::Escape($New))\." } 30 "the updated notice to be held back"
+  if ((UpdateLog $s) -match "notice (sent|refused)") { Fail "a notice was asked for with Update notifications off" }
   ShowLog $s
   }
 
