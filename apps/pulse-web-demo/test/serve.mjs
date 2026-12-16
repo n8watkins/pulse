@@ -11,10 +11,17 @@ const TYPES = {
   ".json": "application/json",
 };
 
-/** Serves `root` on `port`; resolves to the server once it listens. */
-export function serve(root, port) {
+/** Serves `root` on `port` (0: any free one, `server.address().port`);
+ * resolves to the server once it listens. `pages` maps a path to an HTML
+ * string served in place of a file. */
+export function serve(root, port, pages = {}) {
   const server = createServer(async (req, res) => {
     const path = new URL(req.url, "http://x").pathname;
+    if (Object.hasOwn(pages, path)) {
+      res.writeHead(200, { "content-type": TYPES[".html"] });
+      res.end(pages[path]);
+      return;
+    }
     const file = normalize(join(root, path.endsWith("/") ? `${path}index.html` : path));
     if (!file.startsWith(root + sep) && file !== root) {
       res.writeHead(403).end();

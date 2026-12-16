@@ -40,6 +40,14 @@ function pulseVersion() {
   return m[1];
 }
 
+/** The expanded panel's height, the tallest the canvas gets: `EXPANDED_H` in
+ * apps/native/src/view.rs. A page reserves this much before the demo runs. */
+function expandedHeight() {
+  const m = readFileSync(join(ROOT, "apps", "native", "src", "view.rs"), "utf8").match(/^pub const EXPANDED_H: f32 = ([0-9.]+);/m);
+  if (!m) throw new Error("no EXPANDED_H in apps/native/src/view.rs");
+  return Number(m[1]);
+}
+
 /** A crate's version in a Cargo.lock. */
 function locked(lock, name) {
   const m = readFileSync(lock, "utf8").match(new RegExp(`\\[\\[package\\]\\]\\nname = "${name}"\\nversion = "([^"]+)"`));
@@ -129,7 +137,7 @@ const demo = {
   commit: process.env.GITHUB_SHA ?? null,
   slint,
   entry: "pkg/pulse_web_demo.js",
-  canvas: { id: "canvas", width: 380 },
+  canvas: { id: "canvas", width: 380, maxHeight: expandedHeight() },
   exports: ["default (init)", "set_scene", "reset", "set_look"],
   scenes,
   looks: ["system", "light", "dark"],
