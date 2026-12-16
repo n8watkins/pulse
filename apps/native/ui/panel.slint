@@ -23,9 +23,10 @@ export global Theme {
     out property <color> warn: dark ? #ff9b6b : #c2410c;
     out property <color> focus: dark ? #7dd3fc : #2563eb;
     out property <color> track-off: dark ? #3a423e : #c9cfcc;
-    // Switches (round 7, one look everywhere): on is green with the knob on
-    // the right; off is a muted track with a muted knob on the left.
-    out property <color> switch-on: dark ? #34d399 : #15803d;
+    // Switches (round 7, one look everywhere): on is blue with the knob on
+    // the right; off is a muted track with a muted knob on the left. The blue
+    // is Traybay's accent, so the two apps' switches match.
+    out property <color> switch-on: dark ? #3b82f6 : #2563eb;
     out property <color> switch-off: dark ? #353c38 : #c9cfcc;
     out property <color> knob-off: dark ? #7c8581 : #ffffff;
     // The open look: an open tile, the joiner under it and its detail card.
@@ -468,7 +469,7 @@ component PButton inherits Rectangle {
     }
 }
 
-// A switch, round 7's one look: on green with a white knob at the right, off
+// A switch, round 7's one look: on blue with a white knob at the right, off
 // a muted track with a muted knob at the left. `small` is the Show switch of
 // Settings' "Graphics cards" (34 x 20). A switch that cannot change now
 // (`on: false`) says why in its `tip`, and an off one that cannot is faded.
