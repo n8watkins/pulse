@@ -64,6 +64,9 @@ async function visit(server, path, ratio, name, forced = true) {
       viewport: { width: 440, height: 900 },
       deviceScaleFactor: ratio,
       colorScheme: "light",
+      // The sample's readings move every 2 s; asking for less motion holds
+      // them, so a picture at one ratio can be compared with another's.
+      reducedMotion: "reduce",
     });
     const page = await context.newPage();
     const errors = [];
@@ -193,7 +196,10 @@ describe("the demo at other pixel ratios", () => {
             let diff = 0;
             for (let i = 0; i < a.length; i++) diff += Math.abs(a[i] - b[i]);
             const mean = diff / a.length;
-            assert.ok(mean < 6, `mean difference from the 1x picture is ${mean.toFixed(1)} of 255`);
+            // A zoomed, cropped panel differs by 24 or more; a canvas that
+            // sits on a fractional device pixel (the index page at 1.25x)
+            // shifts the picture by a pixel and differs by up to about 7.
+            assert.ok(mean < 12, `mean difference from the 1x picture is ${mean.toFixed(1)} of 255`);
             assert.equal(got.card, "processor", "a click on the Processor tile opens its card");
           } finally {
             s.close();
