@@ -715,7 +715,7 @@ impl Demo {
         mark("card", card);
         mark("settings", bool_text(ui.get_settings_open()));
         mark("update", &ui.get_update_title());
-        mark("updateRow",bool_text(ui.get_update_row_in_view()));
+        mark("updateRow", bool_text(ui.get_update_row_in_view()));
         mark("alerts", bool_text(ui.get_alert_open()));
         mark("compact", bool_text(ui.get_compact()));
         let has_focus = ui
