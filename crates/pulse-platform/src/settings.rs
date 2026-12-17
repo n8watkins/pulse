@@ -225,6 +225,19 @@ pub enum TaskManagerLink {
     Hidden,
 }
 
+/// "Updates": how a newer version reaches this PC. Install automatically
+/// (the default) downloads and checks it in the background and installs it
+/// the next time Pulse starts, never while it runs; Ask me shows it in
+/// Settings and installs it only on a click; Off never checks (Check now
+/// still looks once). Stored as `auto`, `ask` and `off`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Updates {
+    Auto,
+    Ask,
+    Off,
+}
+
 /// The choices of a Settings row of words, in the order the row shows them:
 /// its place there and back (anything out of range is the default).
 pub trait Choice: Copy + PartialEq + 'static {
@@ -259,6 +272,11 @@ impl Choice for CompactTaps {
 impl Choice for TaskManagerLink {
     const ALL: &'static [Self] = &[Self::Header, Self::Cards, Self::Hidden];
     const DEFAULT: Self = Self::Cards;
+}
+
+impl Choice for Updates {
+    const ALL: &'static [Self] = &[Self::Auto, Self::Ask, Self::Off];
+    const DEFAULT: Self = Self::Auto;
 }
 
 /// A graphics card, by what survives a restart: its name, and which of the
@@ -326,6 +344,12 @@ pub struct Settings {
     pub task_manager: TaskManagerLink,
     /// The range every detail card opens on (1 hour by default).
     pub history_range: HistoryRange,
+    /// "Updates": install automatically at the next start (the default),
+    /// ask me, or off.
+    pub updates: Updates,
+    /// "Update notifications": a notice when an update is ready and when
+    /// Pulse starts on a new version. On by default.
+    pub update_notices: bool,
 }
 
 /// The levels the low memory alert offers, and the default.
@@ -356,6 +380,8 @@ impl Default for Settings {
             compact_taps: CompactTaps::Open,
             task_manager: TaskManagerLink::Cards,
             history_range: HistoryRange::Hour1,
+            updates: Updates::Auto,
+            update_notices: true,
         }
     }
 }
@@ -582,6 +608,12 @@ impl Settings {
         {
             out.history_range = v;
         }
+        if let Some(v) = pick("updates").and_then(|v| serde_json::from_value(v).ok()) {
+            out.updates = v;
+        }
+        if let Some(b) = map.get("update_notices").and_then(Value::as_bool) {
+            out.update_notices = b;
+        }
         // The single field of older files is the compact view's state.
         if let Some(b) = map.get("wsl_open").and_then(Value::as_bool) {
             out.groups_open.set(PanelView::Compact, "wsl", b);
@@ -637,6 +669,38 @@ mod tests {
         assert!(s.gpu_temp);
         assert!(s.cards_hidden.is_empty());
         assert_eq!(s.history_range, HistoryRange::Hour1);
+        assert_eq!(s.updates, Updates::Auto);
+        assert!(s.update_notices);
+    }
+
+    /// "Updates": install automatically (the default), ask me, or off; and
+    /// "Update notifications", on by default. Each falls back on its own.
+    #[test]
+    fn update_choices() {
+        for (text, want) in [
+            ("auto", Updates::Auto),
+            ("ask", Updates::Ask),
+            ("off", Updates::Off),
+        ] {
+            let s = Settings::from_json(&format!(r#"{{"updates":"{text}"}}"#));
+            assert_eq!(s.updates, want, "{text}");
+            let back = serde_json::to_value(&s).unwrap();
+            assert_eq!(back["updates"], text);
+        }
+        assert_eq!(
+            Settings::from_json(r#"{"updates":"sometimes"}"#).updates,
+            Updates::Auto
+        );
+        assert_eq!(Settings::from_json("{}").updates, Updates::Auto);
+        assert!(!Settings::from_json(r#"{"update_notices":false}"#).update_notices);
+        assert!(Settings::from_json(r#"{"update_notices":"no"}"#).update_notices);
+        assert_eq!(
+            Updates::ALL,
+            &[Updates::Auto, Updates::Ask, Updates::Off],
+            "the Settings row's order"
+        );
+        assert_eq!(Updates::from_index(2), Updates::Off);
+        assert_eq!(Updates::from_index(9), Updates::Auto);
     }
 
     #[test]
@@ -928,6 +992,8 @@ mod tests {
             compact_taps: CompactTaps::Expand,
             task_manager: TaskManagerLink::Hidden,
             history_range: HistoryRange::Min3,
+            updates: Updates::Ask,
+            update_notices: false,
         };
         s.save_to(&path).unwrap();
         assert!(!dir.join("settings.json.tmp").exists());

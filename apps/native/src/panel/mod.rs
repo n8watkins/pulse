@@ -69,7 +69,7 @@ pub trait Host: Sized + 'static {
     /// The panel asks to be hidden: the x, Esc with nothing open, the
     /// window's close request.
     fn hide(panel: &Panel<Self>);
-    /// The update row's button (Install, Try again).
+    /// The update row's button (Check now, Install, Install now, Try again).
     fn update_clicked(panel: &Panel<Self>);
 }
 

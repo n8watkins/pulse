@@ -264,5 +264,16 @@
   { "name": "wsl-everything-expanded-light", "settings": { "long_cards": "everything" }, "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "light", "PULSE_VIEW": "expanded", "PULSE_OPEN": "wsl" } },
   { "name": "wsl-tm-hidden-compact-light", "settings": { "task_manager": "hidden" }, "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "light", "PULSE_VIEW": "compact", "PULSE_OPEN": "wsl" } },
   { "name": "wsl-processor-sort-expanded-dark", "settings": { "sort": "processor" }, "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "expanded", "PULSE_OPEN": "wsl" } },
-  { "name": "wsl-real-expanded-dark", "env": { "PULSE_THEME": "dark", "PULSE_VIEW": "expanded", "PULSE_OPEN": "wsl" } }
+  { "name": "wsl-real-expanded-dark", "env": { "PULSE_THEME": "dark", "PULSE_VIEW": "expanded", "PULSE_OPEN": "wsl" } },
+  { "name": "settings-update-idle-end-expanded-light", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "light", "PULSE_VIEW": "expanded", "PULSE_OPEN": "settings-end", "PULSE_DEMO_UPDATE": "idle" } },
+  { "name": "settings-update-staged-end-expanded-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "expanded", "PULSE_OPEN": "settings-end", "PULSE_DEMO_UPDATE": "staged" } },
+  { "name": "settings-update-staged-end-compact-light", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "light", "PULSE_VIEW": "compact", "PULSE_OPEN": "settings-end", "PULSE_DEMO_UPDATE": "staged" } },
+  { "name": "settings-update-staged-gear-expanded-light", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "light", "PULSE_VIEW": "expanded", "PULSE_DEMO_UPDATE": "staged" } },
+  { "name": "settings-update-failed-end-expanded-light", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "light", "PULSE_VIEW": "expanded", "PULSE_OPEN": "settings-end", "PULSE_DEMO_UPDATE": "failed" } },
+  { "name": "settings-update-failed-end-compact-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "compact", "PULSE_OPEN": "settings-end", "PULSE_DEMO_UPDATE": "failed" } },
+  { "name": "settings-update-ask-available-end-expanded-dark", "settings": { "updates": "ask" }, "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "expanded", "PULSE_OPEN": "settings-end", "PULSE_DEMO_UPDATE": "available" } },
+  { "name": "settings-update-off-end-expanded-light", "settings": { "updates": "off", "update_notices": false }, "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "light", "PULSE_VIEW": "expanded", "PULSE_OPEN": "settings-end", "PULSE_DEMO_UPDATE": "off" } },
+  { "name": "settings-update-off-end-compact-dark", "settings": { "updates": "off", "update_notices": false }, "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "compact", "PULSE_OPEN": "settings-end", "PULSE_DEMO_UPDATE": "off" } },
+  { "name": "settings-update-uptodate-end-compact-light", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "light", "PULSE_VIEW": "compact", "PULSE_OPEN": "settings-end", "PULSE_DEMO_UPDATE": "uptodate" } },
+  { "name": "settings-update-staging-end-expanded-dark", "env": { "PULSE_SAMPLE": "1", "PULSE_THEME": "dark", "PULSE_VIEW": "expanded", "PULSE_OPEN": "settings-end", "PULSE_DEMO_UPDATE": "staging" } }
 ]

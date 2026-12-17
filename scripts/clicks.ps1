@@ -953,10 +953,12 @@ function Case-SettingsEnd {
   try {
     $shot = Shot $pn "shown"
     $H = $shot.H / $pn.s
-    # From the bottom: About (34.4 and 4 under it), Show, Low memory alert,
-    # Show battery, Graphics temperature, then Graphics cards (106), whose
-    # card lines start 46 px into it, 26 apart.
-    $about = $H - 4 - 34.4
+    # From the bottom: About (34.4 and 4 under it), Update notifications,
+    # Updates (one line each in the compact sheet; a test copy has no update
+    # status row), Show, Low memory alert, Show battery, Graphics
+    # temperature, then Graphics cards (106), whose card lines start 46 px
+    # into it, 26 apart.
+    $about = $H - 4 - 34.4 - 2 * 32
     $batY = $about - 3 * 32 + 15.5
     $tempY = $about - 4 * 32 + 15.5
     $gc = $about - 4 * 32 - 106

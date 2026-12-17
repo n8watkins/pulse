@@ -11,7 +11,7 @@ mod settings;
 pub use settings::{
     Appearance, CardChoice, CardDetail, Choice, CompactTaps, DEFAULT_HIDDEN_REFRESH_S,
     DEFAULT_HOTKEY, DEFAULT_LOW_MEM_LEVEL, GroupsOpen, HistoryRange, LOW_MEM_LEVELS, LongCards,
-    PanelView, Settings, Sort, TaskManagerLink, TilesShown, settings_path,
+    PanelView, Settings, Sort, TaskManagerLink, TilesShown, Updates, settings_path,
 };
 
 /// Whether the user wants animations (Windows "Animation effects" setting).
