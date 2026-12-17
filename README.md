@@ -68,7 +68,7 @@ The rows, in round 11's order (with the owner's View row added), with what `sett
 
 Pulse's own rows follow, which round 11 does not have: Low memory alert, Show (the Graphics, Drive and Network tiles), Updates (Install automatically, Ask me or Off, `updates`; the choices under the name in the expanded sheet), Update notifications (`update_notices`) and, in the copy that updates itself, where the update stands with Check now, Install, Install now or Try again (see "Updates").
 At the very bottom: "Pulse 0.7.1 · GitHub" (a link to the repository), whose version names where the licenses are in its tip, and Slint's "Made with Slint" badge.
-Switches are round 7's: green (`#15803d` light, `#34d399` dark) with a white knob at the right when on, a muted track and knob at the left when off.
+Switches are round 7's: blue, Traybay's accent (`#2563eb` light, `#3b82f6` dark), with a white knob at the right when on, a muted track and knob at the left when off.
 
 Built: tray icon with live bars and a tooltip, open and close by click or a global shortcut, Processor and Memory tiles with sparklines, Top apps with real icons sorted by memory or processor, the WSL breakdown with coding agents marked, Graphics, Drive, Network and Battery tiles, Settings, a low memory alert (a notification, on at 90 percent by default), start with Windows, a light, dark or system appearance, and a per-user installer (`scripts/build-installer.ps1`).
 
