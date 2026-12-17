@@ -183,6 +183,28 @@ describe("the demo in a browser", () => {
     await until(shows(SCENES[0]), "an unknown scene shows the panel");
   });
 
+  test("the update scene shows the update ready, in view, in every look", async () => {
+    for (const look of ["light", "dark"]) {
+      await page.evaluate(async ([m, l]) => (await import(m)).set_look(l), [MODULE, look]);
+      await scene("update");
+      await until({ settings: "true", updateRow: "true" }, `the update row in view (${look})`);
+      const { update } = await state();
+      assert.match(update, /^Pulse \d+\.\d+\.\d+ is ready$/, "the update is kept ready");
+      await picture(`update-scene-${look}`);
+    }
+    // Install now does not pretend to restart: it says what it does on a real PC.
+    await click(315, -162);
+    const { update: ready } = await state();
+    const version = ready.match(/^Pulse (\S+) is ready$/)[1];
+    await saysRealPc("Install now", `closes Pulse, installs Pulse ${version} and starts it again`);
+    assert.equal((await state()).settings, "true", "Pulse is still open");
+    // Another scene leaves the end behind: Settings from the gear starts at its top.
+    await scene("panel");
+    await click(324, 24);
+    await until({ settings: "true", updateRow: "false" }, "Settings from the gear starts at the top");
+    await page.evaluate(async (m) => (await import(m)).set_look("system"), MODULE);
+  });
+
   test("the page's buttons call set_scene, set_look and reset", async () => {
     await page.click('#scenes button[data-scene="history"]');
     await until({ scene: "history", card: "memory" }, "the History button");
@@ -258,6 +280,8 @@ describe("the demo in a browser", () => {
     await picture("tip-hide");
 
     await scene("update");
+    // The scene opens Settings at its end; the rows tested here are at its top.
+    await wheel(-3000);
     await click(343, 191);
     await saysRealPc("Start with Windows", "starts Pulse when you sign in to Windows");
     await picture("tip-autostart");

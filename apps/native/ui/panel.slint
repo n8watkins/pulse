@@ -6060,6 +6060,14 @@ export component PanelWindow inherits Window {
     // or its middle (`settings-mid`, 0.5).
     in property <bool> scroll-end: false;
     in property <float> scroll-hold: -1;
+    // Whether the update row is whole inside Settings' scrolling area, for
+    // the web demo's test of its update scene.
+    // (The row and the scrolling area copy their place here as it changes.)
+    property <length> up-row-y: 0px;
+    property <length> up-row-h: 0px;
+    property <length> set-offset: 0px;
+    property <length> set-area-h: 0px;
+    out property <bool> update-row-in-view: root.settings-open && root.update-state > 0 && root.up-row-h > 0px && root.up-row-y - root.set-offset >= 0px && root.up-row-y + root.up-row-h - root.set-offset <= root.set-area-h;
     // The "Open or close Pulse" row: the saved keys as caps, waiting for new
     // keys (and the modifiers held so far), the keys differ from Alt, Shift,
     // P (Reset shows) or are switched off (an older Pulse's switch), the note
@@ -7345,6 +7353,16 @@ export component PanelWindow inherits Window {
             width: root.width;
             height: root.height - self.y - (root.compact ? 0px : 62px);
             thumb-inset: 7px;
+            init => {
+                root.set-offset = self.offset;
+                root.set-area-h = self.height;
+            }
+            changed offset => {
+                root.set-offset = self.offset;
+            }
+            changed height => {
+                root.set-area-h = self.height;
+            }
             content-h: set-rows.preferred-height + (root.compact ? 4px : 0px);
             set-rows := VerticalLayout {
                 x: root.compact ? 13px : 17px;
@@ -7814,6 +7832,16 @@ export component PanelWindow inherits Window {
                     icon: @image-url("download.svg");
                     ctl-w: root.update-state != 2 ? up-b.width : 0px;
                     ctl-h: 32px;
+                    init => {
+                        root.up-row-y = self.y;
+                        root.up-row-h = self.height;
+                    }
+                    changed y => {
+                        root.up-row-y = self.y;
+                    }
+                    changed height => {
+                        root.up-row-h = self.height;
+                    }
                     up-b := PButton {
                         visible: root.update-state != 2;
                         text: root.update-button;
