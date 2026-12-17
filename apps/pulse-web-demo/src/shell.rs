@@ -14,7 +14,8 @@
 //! The page reads how the demo is doing from the canvas's `data-`
 //! attributes (`data-ready`, `data-failed`, `data-scene`, `data-look`,
 //! `data-tip`, and the panel's state: `data-card`, `data-settings`,
-//! `data-alerts`, `data-compact`) and two events (`pulse-demo-ready`,
+//! `data-alerts`, `data-compact`, `data-update` the update row's title and
+//! `data-update-row` whether it is whole in view in Settings) and two events (`pulse-demo-ready`,
 //! `pulse-demo-error`), not from any function.
 
 use std::cell::{Cell, RefCell};
@@ -44,6 +45,9 @@ const WIDTH: f32 = 380.0;
 const TICK: Duration = Duration::from_secs(2);
 /// How long an "On a real PC, this ..." tip stays.
 const TIP_FOR: Duration = Duration::from_millis(3500);
+/// How long a scene's Settings holds its end in view while the sheet takes
+/// its size.
+const SCROLL_HOLD: Duration = Duration::from_millis(600);
 /// The sample: the CI pictures' `tiles-r11` case (`scripts/shots-cards.json`),
 /// whose pictures are the demo's poster. Two drives, C: and a made-up D:
 /// that is nearly full (`PULSE_DRIVES=2`), so the alert line has a problem
@@ -282,7 +286,7 @@ impl Host for WebHost {
         let version = panel.host.update.borrow().clone().unwrap_or_default();
         WebHost::on_a_real_pc(
             panel,
-            &format!("downloads Pulse {version}, installs it and starts it again"),
+            &format!("closes Pulse, installs Pulse {version} and starts it again"),
         );
     }
 }
@@ -300,6 +304,8 @@ struct Scene {
     alerts: bool,
     settings: bool,
     update: bool,
+    /// Settings opens scrolled to its end, where the Updates rows are.
+    scroll_end: bool,
     star_drives: bool,
 }
 
@@ -333,6 +339,7 @@ fn scenes() -> Vec<Scene> {
             alerts: flag(s, "alerts"),
             settings: flag(s, "settings"),
             update: flag(s, "update"),
+            scroll_end: flag(s, "scroll_end"),
             star_drives: flag(s, "star_drives"),
         })
         .collect()
@@ -572,6 +579,7 @@ impl Demo {
         mark("tip", "");
         p.ui.set_alert_open(false);
         p.close_settings();
+        p.ui.set_scroll_end(false);
         p.close_card();
         // The settings a new install has, in the look the page asked for.
         let mut settings = Settings {
@@ -605,10 +613,11 @@ impl Demo {
         *p.settings.borrow_mut() = settings;
         p.host.autostart.set(false);
         p.sync_settings_ui();
-        // An update on offer: the next minor version, as a release names it.
+        // An update kept ready, as "Install automatically" (the default)
+        // has it: the next minor version, as a release names it.
         let update = scene.update.then(next_version);
         p.show_update(line(&match &update {
-            Some(version) => Status::Available {
+            Some(version) => Status::Staged {
                 version: version.clone(),
             },
             None => Status::None,
@@ -630,7 +639,17 @@ impl Demo {
                     p.ui.set_alert_open(true);
                 }
                 if scene.settings {
+                    // The panel's own hook for Settings at its end (the
+                    // app's `PULSE_OPEN=settings-end`): it keeps the end in
+                    // view whatever the sheet's height, then lets go so a
+                    // visitor's scrolling and the View switch are their own.
+                    p.ui.set_scroll_end(scene.scroll_end);
                     p.open_settings();
+                    if scene.scroll_end {
+                        slint::Timer::single_shot(SCROLL_HOLD, || {
+                            with(|d| d.panel.ui.set_scroll_end(false));
+                        });
+                    }
                 }
                 d.mark_state();
                 d.fit();
@@ -695,6 +714,8 @@ impl Demo {
         };
         mark("card", card);
         mark("settings", bool_text(ui.get_settings_open()));
+        mark("update", &ui.get_update_title());
+        mark("updateRow",bool_text(ui.get_update_row_in_view()));
         mark("alerts", bool_text(ui.get_alert_open()));
         mark("compact", bool_text(ui.get_compact()));
         let has_focus = ui

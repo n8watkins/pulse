@@ -1,12 +1,12 @@
 {
-  "about": "The demo's scenes, the states the build page's feature list puts the panel in (components/builds/demos/pulse/state.ts in n8builds-web). set_scene(id) shows one, from the panel as a new install has it on the sample readings; the release's demo.json lists the ids. A scene may name a card to open (memory, processor, wsl, graphics, drives, network), the range cards open on (3m, 1h, 24h), the compact view, the alert list open, Settings open, an update on offer, and every drive starred.",
+  "about": "The demo's scenes, the states the build page's feature list puts the panel in (components/builds/demos/pulse/state.ts in n8builds-web). set_scene(id) shows one, from the panel as a new install has it on the sample readings; the release's demo.json lists the ids. A scene may name a card to open (memory, processor, wsl, graphics, drives, network), the range cards open on (3m, 1h, 24h), the compact view, the alert list open, Settings open (scroll_end: scrolled to its end, where the Updates rows are), an update kept ready as Install automatically has it, and every drive starred.",
   "scenes": [
     { "id": "panel", "title": "The panel" },
     { "id": "history", "title": "History", "card": "memory", "range": "24h" },
     { "id": "wsl", "title": "WSL", "card": "wsl" },
     { "id": "alerts", "title": "Alerts", "alerts": true },
     { "id": "pins", "title": "Pinned drives", "card": "drives", "star_drives": true },
-    { "id": "update", "title": "Updates", "settings": true, "update": true },
+    { "id": "update", "title": "Updates", "settings": true, "scroll_end": true, "update": true },
     { "id": "compact", "title": "Compact", "compact": true }
   ]
 }
