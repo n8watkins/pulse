@@ -1,0 +1,72 @@
+# Dependabot for Pulse, the same policy as Traybay's: weekly, patch and minor
+# updates in one pull request per ecosystem, which auto-merge.yml merges once
+# every check passes, and major updates in another, which waits for a person.
+# A cooldown lets a bad release be pulled before it reaches the repo.
+# Security updates come as soon as an alert appears, with no cooldown. Don't add
+# an allow list: Dependabot applies it to security updates too.
+# Nothing here releases anything: a merged update ships with the next release.
+version: 2
+updates:
+  # Two Rust workspaces: the app and the web demo. One entry, so a group's pull
+  # request moves both lockfiles together: the demo's test fails when a crate it
+  # shares with the app is at another version. Slint draws every pixel and
+  # n8-update installs the updates, so each has a pull request of its own that
+  # waits for a person (.release.json "autoMerge"); a group listed first takes
+  # its crates from the later ones.
+  - package-ecosystem: cargo
+    directories:
+      - /
+      - /apps/pulse-web-demo
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 3
+      semver-major-days: 7
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      slint:
+        patterns: ["slint", "slint-build", "i-slint-*"]
+      updater:
+        patterns: ["n8-update"]
+      cargo-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      cargo-minor-patch:
+        update-types: [minor, patch]
+      cargo-major:
+        update-types: [major]
+  # The web demo's browser test.
+  - package-ecosystem: npm
+    directory: /apps/pulse-web-demo
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 3
+      semver-major-days: 7
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      npm-minor-patch:
+        update-types: [minor, patch]
+      npm-major:
+        update-types: [major]
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /.github/actions/*
+    schedule:
+      interval: weekly
+    # Days per semver level are not available for github-actions.
+    cooldown:
+      default-days: 3
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      actions-minor-patch:
+        update-types: [minor, patch]
+      actions-major:
+        update-types: [major]

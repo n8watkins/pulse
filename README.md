@@ -523,6 +523,14 @@ From WSL:
 - `cargo test --workspace`
 - The Windows-only reader tests run with `cargo.exe test -p pulse-readings`.
 
+## Dependency updates
+
+Dependabot (`.github/dependabot.yml`) looks once a week for newer crates, npm packages and GitHub Actions, and opens a pull request at once for a security fix.
+The app and the web demo move together in one pull request, because the demo's test fails when a crate they share is at two versions.
+`.github/workflows/auto-merge.yml` merges patch and minor updates once every check has passed.
+Major updates, minor updates of crates below 1.0, Slint and `n8-update` wait for a person; `.release.json` holds only that list.
+A merged update never releases anything: it ships with the next release.
+
 ## Release
 
 The version is the workspace version in the root `Cargo.toml`; the exe, its version details, the About line in Settings and the installer name all take it from there.

@@ -1,0 +1,34 @@
+# Merges Dependabot's patch and minor updates once every check on them has
+# passed, with release-kit's shared policy (docs/AUTO_MERGE.md in release-kit).
+# A minor update first waits 3 days. A major update, a minor update of a crate
+# below 1.0 and the packages held in .release.json "autoMerge" wait for a person.
+# workflow_run lists every workflow that runs on pull requests, so the one that
+# finishes last still triggers a look: add a new one here too.
+name: Auto-merge
+
+on:
+  pull_request:
+  workflow_run:
+    workflows: ["CI", "Update", "Pictures and memory"]
+    types: [completed]
+  schedule:
+    - cron: "37 7 * * *" # look again at the updates that wait
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  auto-merge:
+    # Only update pull requests, so other pull requests cost no runner time.
+    if: >-
+      (github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]')
+      || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
+          && github.event.workflow_run.actor.login == 'dependabot[bot]')
+      || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: write # merge the pull request
+      pull-requests: write # turn on auto-merge
+      checks: read # merge when green: read the checks on the pull request
+      statuses: read
+    uses: n8watkins/release-kit/.github/workflows/auto-merge.yml@v2.12.1

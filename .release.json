@@ -1,0 +1,5 @@
+{
+  "autoMerge": {
+    "hold": ["slint", "slint-build", "i-slint-*", "n8-update"]
+  }
+}
