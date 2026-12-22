@@ -660,7 +660,15 @@ The demo on Pulse's build page at [n8builds.dev](https://n8builds.dev) is Pulse'
 For a release tag, `.github/workflows/web-demo-release.yml` builds it from the tag's source, runs its headless Chromium test, takes the posters (the CI pictures of the expanded panel, light and dark) on a Windows runner, and packs it with `apps/pulse-web-demo/scripts/package-demo.mjs` as the workflow artifact `pulse-web-demo-<tag>`.
 The pack is `pkg/` (the wasm after `wasm-opt -Oz` and its JavaScript glue), `poster-light.png` and `poster-dark.png`, `demo.json` (version, commit, Slint's version, every file's size and SHA-256, the functions, scenes, looks, `data-` attributes and events) and `notices/` (a Slint attribution note, Slint's badge files unchanged, and the SIL Open Font License texts of Inter and Space Grotesk).
 It changes no installer, updater feed, release file or version.
-The release workflow starts it on the new tag once the release is served; it can also be run by hand ("Run workflow", choosing the tag under "Use workflow from"), and it refuses anything but a `v*` tag.
+The release workflow starts it on the new tag once the release is served; it can also be run by hand ("Run workflow", choosing the tag under "Use workflow from"), and it refuses anything but a `v*` tag whose release is public and has `pulse-windows.json`.
+
+The demo always matches the version people can install (the owner's policy of 2026-12-22, the same for Traybay):
+
+- One approval releases the app, and its demo follows by itself; a rejected or failed release leaves the live demo as it was.
+- Pull requests build and test the demo and publish nothing, so the page never shows a feature nobody can download.
+- A pull request that adds a feature people see also shows it in the demo, or says why it cannot (it needs real Windows data, say).
+  CI fails when the demo breaks, not when a feature is missing from it, so this is for the author and the reviewer.
+- A fix to the demo alone ships in a patch release, so the two versions never differ.
 
 Where it is published (the owner's decision of 2026-12-13, the same for every desktop app's demo):
 

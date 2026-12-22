@@ -13,7 +13,8 @@
 #
 # It runs on a pushed v* tag, and by hand or from release.yml on a tag (a tag
 # that release.yml makes with GITHUB_TOKEN triggers no workflow by itself).
-# Any other ref is refused.
+# Any other ref is refused, and so is a tag whose release is not public or has
+# no pulse-windows.json.
 name: Web demo release
 
 on:
@@ -30,7 +31,7 @@ env:
 
 jobs:
   ref:
-    name: A release tag
+    name: A release people can install
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -40,6 +41,22 @@ jobs:
             echo "::error::The web demo is released from a vX.Y.Z tag only, not $GITHUB_REF (choose the tag under 'Use workflow from')."
             exit 1
           fi
+      # The demo never shows a version nobody can install: the release's feed
+      # is on it only after the owner approved it (README, "Web demo").
+      - name: Pulse's feed is on the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          for try in 1 2 3 4 5; do
+            found="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets \
+              --jq '(.isDraft | not) and any(.assets[]; .name == "pulse-windows.json")' || true)"
+            if [ "$found" = "true" ]; then exit 0; fi
+            echo "Try $try: $TAG has no public release with pulse-windows.json yet."
+            if [ "$try" -lt 5 ]; then sleep 10; fi
+          done
+          echo "::error::$TAG is not a release people can install, so its web demo is not published. Finish the release first."
+          exit 1
 
   posters:
     name: Posters (the CI pictures of the expanded panel)
