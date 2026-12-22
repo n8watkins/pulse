@@ -534,29 +534,67 @@ A merged update never releases anything: it ships with the next release.
 ## Release
 
 The version is the workspace version in the root `Cargo.toml`; the exe, its version details, the About line in Settings and the installer name all take it from there.
+GitHub builds, signs and publishes a release (`.github/workflows/release.yml`), and nothing is signed with the updater key or published until the owner approves that run.
+Every installed Pulse 0.7.0 or later offers whatever is published as the latest release.
 
 Every installer that is handed out has its own version number, so two builds are never told apart by date alone.
-Raise the version in a pull request before building one: the middle number for a round with new features (0.2.0 to 0.3.0), the last number for a round of fixes only (0.2.0 to 0.2.1).
-Run `cargo update --workspace` so `Cargo.lock` follows.
-Then build, sign and publish from the merged commit, as below; the release is a draft until the owner publishes it, and nothing reaches an installed Pulse before that.
 
-1. Build the exe with the Windows toolchain: `cargo.exe build --release -p pulse-native`, with `--target-dir` pointing at a Windows folder when the source is inside WSL.
-   `apps/native/build.rs` embeds the icon (`apps/native/assets/pulse.ico`), the version details (ProductName and FileDescription "Pulse", company "n8builds.dev") and a manifest (per-monitor-v2 DPI, Windows 10 and 11) through `rc.exe`.
-   The resource step runs only when the build host is Windows, so `cargo clippy --target x86_64-pc-windows-msvc` from WSL needs no resource tools.
-2. The icon is generated, not drawn by hand: `python3 scripts/make-icon.py` (needs Python 3 and Pillow) rewrites `apps/native/assets/pulse.ico` with 16, 20, 24, 32, 48, 64 and 256 px images in the style of `apps/native/ui/logo.svg`.
-3. `THIRD-PARTY-NOTICES.md` is generated from `cargo metadata` for the Windows target: `python3 scripts/gen-notices.py` (hand-written part in `scripts/notices-head.md`).
-   Regenerate it after dependency changes; the script prints any crate whose license is copyleft-only or unclear.
-4. Build the installer on Windows: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-installer.ps1 -Exe <pulse-native.exe> -Out <folder>` writes `Pulse-<version>-setup.exe`.
-   It uses the `makensis.exe` of the NSIS that Tauri downloaded (`%LOCALAPPDATA%\tauri\NSIS`), or one on PATH, or `-Makensis <path>`.
-   `-TestName "Pulse Test"` builds an installer that uses that name for the folder, shortcut, uninstall entry, Run-key value and settings folder, so it never touches a real Pulse install.
-   Without `-TestName` it refuses an exe that has no updater key or was built with the `test-updates` feature (see "Updates" below), so a release can never ship either.
-5. Sign the setup and write the update feed, in WSL from the repository root at the same commit: `pass-env run -- scripts/sign-release.sh <folder>/Pulse-<version>-setup.exe`.
-   It signs with `tauri signer sign --app-version <version>` (Tauri CLI 2.12.4 through `npx`), which writes `Pulse-<version>-setup.exe.sig`; checks that signature with Pulse's own code and the key built into this commit (`update::tests::release_setup_verifies`); and writes `pulse-windows.json` with `scripts/write-feed.py`, naming the setup at `https://github.com/n8watkins/pulse/releases/download/v<version>/Pulse-<version>-setup.exe`.
-   The key comes from the password store through `pass-env` (`.env.pass` maps `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` to their entries); it is never typed, printed or stored in the repository.
-6. Make a draft release with the three files: `gh release create v<version> --draft --target <commit> --title "Pulse <version>" --notes-file <notes> <folder>/Pulse-<version>-setup.exe <folder>/Pulse-<version>-setup.exe.sig <folder>/pulse-windows.json`.
-7. The owner reviews the draft and publishes it.
-   Publishing creates the tag and makes it the latest release, and from then on every installed Pulse 0.7.0 or later offers it.
-   An agent never publishes a release or creates a tag.
+1. In a pull request, raise the version (the middle number for a round with new features, the last number for a round of fixes only), run `cargo update --workspace` so `Cargo.lock` follows, and add `release-notes/<version>.md` ([format](release-notes/README.md)).
+2. Merge it.
+3. On GitHub: Actions, "Release", "Run workflow", branch `main`, the version without a `v`, and `dry_run` unticked.
+4. The run checks the request and builds the installer, then waits at "Sign with the updater key".
+   The owner checks the version in the run's name and that the commit is the one he expects on `main`, then clicks "Review deployments", ticks `release` and clicks "Approve and deploy".
+   "Reject" stops the run with nothing signed or published; a run not approved within 30 days fails.
+5. The run signs, checks the signature with Pulse's own code against the key built into that commit, writes the feed and the checksums, and publishes "Pulse <version>" with its tag as the latest release.
+   It then checks that the public addresses serve the new files, and starts the web demo release, which asks for its own approval ("Web demo" below).
+
+A run refuses before building when the version is not the one in `Cargo.toml`, is not newer than the latest release, already has a tag or release, or has no notes; when it is not on `main`; or when the environment `release` is not set up as below.
+An agent never approves a release, publishes one or creates a tag.
+
+The release holds `Pulse-<version>-setup.exe`, its signature `.sig`, `pulse-windows.json` (the update feed) and `Pulse-<version>-SHA256SUMS.txt`.
+
+**Dry run.** With `dry_run` ticked (the default), from any branch, the same run signs with a throwaway key made on the spot, waits for no one, publishes nothing and leaves the files as the artifact `release-files`.
+
+**When a run fails.**
+Before "Publish the GitHub Release" nothing is public: fix the cause and start a new run.
+If publishing stopped and left a draft, delete the draft on the Releases page, then "Re-run failed jobs" (the signature is reused).
+If only "The public addresses serve it" failed, GitHub was slow: "Re-run failed jobs" asks again and then starts the web demo.
+If GitHub refuses to publish because workflow files on `main` changed while the run waited, start a new run.
+
+### One-time setup (the owner)
+
+These are the owner's own steps; agents do not change environments or secrets.
+In the repository's Settings, Environments:
+
+1. "New environment" (or open it, if it is there already), named `release`.
+2. Tick "Required reviewers", add `n8watkins` and nobody else, and leave "Prevent self-review" unticked (the owner starts the runs he approves).
+3. Untick "Allow administrators to bypass configured protection rules".
+4. Under "Deployment branches and tags" choose "Selected branches and tags", "Add deployment branch or tag rule", type Branch, name `main`, and add no other rule.
+5. Press "Save protection rules".
+6. Under "Environment secrets" add `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, the values of the password store entries of the same names under `pulse/`.
+   Keep them out of the repository's own secrets, where any workflow could read them.
+
+The run checks steps 1 to 5 (`scripts/release-environment.sh`) and refuses until they match.
+The web demo keeps its own environment, `demo-publish`; if it is limited to certain refs, allow tags `v*`.
+
+### By hand, if GitHub cannot
+
+1. On Windows, at the merged commit: `cargo.exe build --release --locked -p pulse-native` (with `--target-dir` in a Windows folder when the source is inside WSL), then `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-installer.ps1 -Exe <pulse-native.exe> -Out <folder>`.
+2. In WSL, from the repository root at the same commit: `pass-env run -- scripts/sign-release.sh <folder>/Pulse-<version>-setup.exe` signs the setup, checks the signature and writes `pulse-windows.json`.
+3. `gh release create v<version> --draft --target <commit> --title "Pulse <version>" --notes-file release-notes/<version>.md` with the setup, its `.sig` and `pulse-windows.json`; the owner reviews the draft and publishes it.
+
+### Building the installer
+
+- `apps/native/build.rs` embeds the icon (`apps/native/assets/pulse.ico`), the version details (ProductName and FileDescription "Pulse", company "n8builds.dev") and a manifest (per-monitor-v2 DPI, Windows 10 and 11) through `rc.exe`.
+  The resource step runs only when the build host is Windows, so `cargo clippy --target x86_64-pc-windows-msvc` from WSL needs no resource tools.
+- The icon is generated, not drawn by hand: `python3 scripts/make-icon.py` (needs Python 3 and Pillow) rewrites `apps/native/assets/pulse.ico` with 16, 20, 24, 32, 48, 64 and 256 px images in the style of `apps/native/ui/logo.svg`.
+- `THIRD-PARTY-NOTICES.md` is generated from `cargo metadata` for the Windows target: `python3 scripts/gen-notices.py` (hand-written part in `scripts/notices-head.md`).
+  Regenerate it after dependency changes; the script prints any crate whose license is copyleft-only or unclear.
+- `scripts\build-installer.ps1` writes `Pulse-<version>-setup.exe`.
+  It uses the `makensis.exe` of the NSIS that Tauri downloaded (`%LOCALAPPDATA%\tauri\NSIS`), or one on PATH, or `-Makensis <path>`.
+  `-TestName "Pulse Test"` builds an installer that uses that name for the folder, shortcut, uninstall entry, Run-key value and settings folder, so it never touches a real Pulse install.
+  Without `-TestName` it refuses an exe that has no updater key or was built with the `test-updates` feature (see "Updates" below), so a release can never ship either.
+- The signer is the Tauri CLI locked in `scripts/signer` (`npm ci --ignore-scripts`), run by `scripts/sign-setup.sh`; CI tests the same version (`TAURI_CLI` in `update.yml`), and `scripts/test_release.py` keeps the two equal.
 
 ### Updates
 
@@ -599,7 +637,7 @@ The rest, in every mode:
 - Every release from 0.7.0 on must carry `pulse-windows.json`; a latest release without one means installed copies see no update (they say nothing and look again later).
   A draft or pre-release is never "latest", so it is never offered.
 - The updater key is permanent: every installed copy trusts only the public key it was built with, so a new key pair means a hand install for everyone.
-  The public half is `PULSE_KEY` in `apps/native/src/update.rs` (base64 of minisign's public key file, as `tauri signer generate` writes the `.pub` file); the private half and its password live only in the password store.
+  The public half is `PULSE_KEY` in `apps/native/src/update.rs` (base64 of minisign's public key file, as `tauri signer generate` writes the `.pub` file); the private half and its password live in the password store and, for releases, as secrets of the GitHub environment `release`.
   The pair was made once with `scripts/make-updater-key.sh`, which refuses to run again while the entry exists; back up the password store, because a lost private key cannot be replaced.
 - `.github/workflows/update.yml` tests all of this on GitHub's runners with a throwaway key made in the run: the signing steps above, and on Windows a test build (`--features test-updates`, which trusts the throwaway key and a feed on `127.0.0.1`, and reads the test switches `--install-update` and `--check-now`) installed as "Pulse Test", with the same code built as a newer version (`PULSE_TEST_VERSION` at compile time, test builds only).
   `scripts/update-e2e.ps1` then runs every case: a bad signature installs nothing; Off makes no request and Check now looks once; Ask me only shows; Install automatically keeps the newer setup without installing while Pulse runs and asks for the "ready" notice; a kept setup changed on disk is discarded; an install at start that fails (the installed exe held open) brings the old Pulse back and is never tried again, at that start or the next; a click installs with a progress bar; and the install at the next start is silent, comes before the panel shows (checked with `PULSE_SHOW=1`), brings Pulse back with its arguments and asks for the "updated" notice once.
@@ -619,9 +657,10 @@ The installer and the exe are not code signed, so Windows SmartScreen will warn 
 ### Web demo
 
 The demo on Pulse's build page at [n8builds.dev](https://n8builds.dev) is Pulse's own panel compiled to WebAssembly on sample readings (`apps/pulse-web-demo`); it is a demo, never a product, and Pulse itself stays Windows-only.
-On a release tag, `.github/workflows/web-demo-release.yml` builds it from the tag's source, runs its headless Chromium test, takes the posters (the CI pictures of the expanded panel, light and dark) on a Windows runner, and packs it with `apps/pulse-web-demo/scripts/package-demo.mjs` as the workflow artifact `pulse-web-demo-<tag>`.
+For a release tag, `.github/workflows/web-demo-release.yml` builds it from the tag's source, runs its headless Chromium test, takes the posters (the CI pictures of the expanded panel, light and dark) on a Windows runner, and packs it with `apps/pulse-web-demo/scripts/package-demo.mjs` as the workflow artifact `pulse-web-demo-<tag>`.
 The pack is `pkg/` (the wasm after `wasm-opt -Oz` and its JavaScript glue), `poster-light.png` and `poster-dark.png`, `demo.json` (version, commit, Slint's version, every file's size and SHA-256, the functions, scenes, looks, `data-` attributes and events) and `notices/` (a Slint attribution note, Slint's badge files unchanged, and the SIL Open Font License texts of Inter and Space Grotesk).
 It changes no installer, updater feed, release file or version.
+The release workflow starts it on the new tag once the release is served; it can also be run by hand ("Run workflow", choosing the tag under "Use workflow from"), and it refuses anything but a `v*` tag.
 
 Where it is published (the owner's decision of 2026-12-13, the same for every desktop app's demo):
 

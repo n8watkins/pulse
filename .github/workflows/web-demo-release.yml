@@ -9,11 +9,16 @@
 # publish-demo.mjs, the same script as Traybay's), in the environment
 # demo-publish, where the owner approves each run. README, "Web demo", says
 # why and how. It changes no release, installer, updater feed or version.
+#
+# It runs on a pushed v* tag, and by hand or from release.yml on a tag (a tag
+# that release.yml makes with GITHUB_TOKEN triggers no workflow by itself).
+# Any other ref is refused.
 name: Web demo release
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -23,8 +28,21 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
+  ref:
+    name: A release tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Only a vX.Y.Z tag
+        run: |
+          if ! [[ "$GITHUB_REF" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The web demo is released from a vX.Y.Z tag only, not $GITHUB_REF (choose the tag under 'Use workflow from')."
+            exit 1
+          fi
+
   posters:
     name: Posters (the CI pictures of the expanded panel)
+    needs: ref
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
