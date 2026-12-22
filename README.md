@@ -546,7 +546,7 @@ Every installer that is handed out has its own version number, so two builds are
    The owner checks the version in the run's name and that the commit is the one he expects on `main`, then clicks "Review deployments", ticks `release` and clicks "Approve and deploy".
    "Reject" stops the run with nothing signed or published; a run not approved within 30 days fails.
 5. The run signs, checks the signature with Pulse's own code against the key built into that commit, writes the feed and the checksums, and publishes "Pulse <version>" with its tag as the latest release.
-   It then checks that the public addresses serve the new files, and starts the web demo release, which asks for its own approval ("Web demo" below).
+   It then checks that the public addresses serve the new files, and starts the web demo release, which needs no second approval ("Web demo" below).
 
 A run refuses before building when the version is not the one in `Cargo.toml`, is not newer than the latest release, already has a tag or release, or has no notes; when it is not on `main`; or when the environment `release` is not set up as below.
 An agent never approves a release, publishes one or creates a tag.
@@ -575,7 +575,7 @@ In the repository's Settings, Environments:
    Keep them out of the repository's own secrets, where any workflow could read them.
 
 The run checks steps 1 to 5 (`scripts/release-environment.sh`) and refuses until they match.
-The web demo keeps its own environment, `demo-publish`; if it is limited to certain refs, allow tags `v*`.
+The web demo keeps its own environment, `demo-publish`, with no reviewer and one deployment rule: tags `v*`.
 
 ### By hand, if GitHub cannot
 
@@ -666,7 +666,7 @@ Where it is published (the owner's decision of 2026-12-13, the same for every de
 
 - Job `publish` needs the pack job, downloads its artifact and runs `apps/pulse-web-demo/scripts/publish-demo.mjs --app pulse`, the same script as Traybay's.
   It uploads to the Cloudflare R2 bucket `n8builds-demos`, from which the website loads the demo.
-- It runs in the GitHub environment `demo-publish`, where the owner is a required reviewer, with the environment secrets `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` (an R2 API token with Object Read & Write on `n8builds-demos` only) and `CLOUDFLARE_ACCOUNT_ID`, and `contents: read`.
+- It runs in the GitHub environment `demo-publish`, which only `v*` tags may use and which asks for no approval (the owner's decision of 2026-12-21: approving the release covers its demo), with the environment secrets `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` (an R2 API token with Object Read & Write on `n8builds-demos` only) and `CLOUDFLARE_ACCOUNT_ID`, and `contents: read`.
 - It uploads with the AWS CLI already on GitHub's ubuntu runners (`s3api put-object`) to R2's S3-compatible API at `https://<account id>.r2.cloudflarestorage.com`, region `auto`.
   A token limited to one bucket is an object-level token, and Cloudflare documents those as working only with the S3-compatible API, not the REST API that `wrangler r2 object put` uses.
   Checksums are sent only when an operation requires them (`AWS_REQUEST_CHECKSUM_CALCULATION=when_required`), as Cloudflare does not document R2 support for the checksum trailer recent AWS CLI versions add.

@@ -217,6 +217,13 @@ class Publish(Base):
         self.assertIn("--latest", edit)
         self.assertIn("--draft=false", edit)
 
+    def test_the_tag_must_show_up_after_publishing(self):
+        # This fake gh publishes without ever making the tag.
+        result = self.run_script("publish-release.sh", "release-files", TAG_WAIT="0")
+        self.assertRefused(result, "does not show its tag")
+        asked = [json.loads(line) for line in (self.dir / "calls").read_text().splitlines()]
+        self.assertEqual(sum(call[:2] == ["api", self.tag] for call in asked), 11)
+
     def test_nothing_is_made_when_something_is_wrong(self):
         self.api[self.tag] = [0, SHA]
         self.assertRefused(self.run_script("publish-release.sh", "release-files"), "already exists")

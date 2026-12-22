@@ -40,6 +40,15 @@ uploaded="$(gh release view "v$version" --repo "$repo" --json assets --jq '.asse
 
 gh release edit "v$version" --repo "$repo" --draft=false --latest
 
-tagged="$(gh api "repos/$repo/git/ref/tags/v$version" --jq .object.sha)"
-[ "$tagged" = "$sha" ] || refuse "v$version points at $tagged, not the built commit $sha: check the release now."
+# GitHub can take a moment to show the tag it just made. The release is public
+# by now, so a slow answer must not fail the job and skip the checks after it.
+# TAG_WAIT (seconds between tries) is for the tests.
+tagged=""
+for _ in {1..10}; do
+  tagged="$(gh api "repos/$repo/git/ref/tags/v$version" --jq .object.sha 2> /dev/null)" && break
+  tagged=""
+  sleep "${TAG_WAIT:-6}"
+done
+[ -n "$tagged" ] || refuse "Pulse $version is published, but GitHub does not show its tag v$version: check the release now."
+[ "$tagged" = "$sha" ] ||refuse "v$version points at $tagged, not the built commit $sha: check the release now."
 echo "Published Pulse $version at $sha."

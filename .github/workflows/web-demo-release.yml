@@ -7,8 +7,9 @@
 # Job publish then uploads that pack to the R2 bucket n8builds-demos as
 # pulse/<version>/... and pulse/latest.json (apps/pulse-web-demo/scripts/
 # publish-demo.mjs, the same script as Traybay's), in the environment
-# demo-publish, where the owner approves each run. README, "Web demo", says
-# why and how. It changes no release, installer, updater feed or version.
+# demo-publish, which only v* tags may use; it asks for no approval, as the
+# release was approved. README, "Web demo", says why and how. It changes no
+# release, installer, updater feed or version.
 #
 # It runs on a pushed v* tag, and by hand or from release.yml on a tag (a tag
 # that release.yml makes with GITHUB_TOKEN triggers no workflow by itself).
