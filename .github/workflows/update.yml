@@ -8,6 +8,8 @@ name: Update
 #                with `tauri signer sign --app-version`, the feed written by
 #                scripts/write-feed.py, and the signature checked by the app's
 #                own code (update::tests::release_setup_verifies).
+#   release-scripts  (Linux) the tests of the scripts release.yml runs, and its
+#                locked signer.
 #   end-to-end   (Windows) a test build (feature test-updates, trusting the
 #                throwaway key, feed on 127.0.0.1) installed as "Pulse Test",
 #                and the same code built as a newer version; then every case of
@@ -28,6 +30,11 @@ on:
       - "installer/**"
       - "scripts/build-installer.ps1"
       - "scripts/write-feed.py"
+      - "scripts/*release*"
+      - "scripts/sign-setup.sh"
+      - "scripts/verify-published.sh"
+      - "scripts/signer/**"
+      - ".github/workflows/release.yml"
       - "scripts/shots.ps1"
       - "scripts/measure.ps1"
       - "scripts/shots-update.json"
@@ -52,6 +59,28 @@ env:
   TAURI_CLI: "@tauri-apps/cli@2.12.4"
 
 jobs:
+  release-scripts:
+    name: Release workflow scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The refusals, the publish order and the signing job's isolation of
+      # .github/workflows/release.yml, with a fake gh.
+      - run: python3 -B -m unittest discover -s scripts -p 'test_release.py' -v
+      # The signer of release.yml installs from its lockfile and signs.
+      - name: The locked signer signs a stand-in setup with a throwaway key
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --prefix scripts/signer
+          scripts/signer/node_modules/.bin/tauri signer generate --ci -w "$RUNNER_TEMP/throwaway.key" > /dev/null
+          printf 'MZ' > "$RUNNER_TEMP/Pulse-9.8.7-setup.exe"
+          TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/throwaway.key")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" \
+            bash scripts/sign-setup.sh "$RUNNER_TEMP/Pulse-9.8.7-setup.exe" 9.8.7
+          test -s "$RUNNER_TEMP/Pulse-9.8.7-setup.exe.sig"
+
   signing:
     name: Release signing (Linux)
     runs-on: ubuntu-latest
