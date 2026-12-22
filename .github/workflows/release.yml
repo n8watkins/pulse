@@ -31,8 +31,6 @@ name: Release
 run-name: Release ${{ inputs.version }}${{ inputs.dry_run && ' (dry run)' || '' }}
 
 on:
-  push: # TEMPORARY: a dry run from this branch before the workflow is on main
-    branches: [feat/github-release]
   workflow_dispatch:
     inputs:
       version:
@@ -73,7 +71,7 @@ jobs:
       - name: The release may happen
         id: check
         env:
-          VERSION: ${{ inputs.version || '0.10.0' }} # TEMPORARY fallback
+          VERSION: ${{ inputs.version }}
           # Anything but a run by hand with dry_run explicitly off is a dry
           # run (an absent input equals false in an expression).
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == false && 'false' || 'true' }}
