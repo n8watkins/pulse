@@ -3365,7 +3365,7 @@ dependencies = [
 
 [[package]]
 name = "pulse-native"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "base64",
  "embed-resource",
@@ -3381,7 +3381,7 @@ dependencies = [
 
 [[package]]
 name = "pulse-platform"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -3390,7 +3390,7 @@ dependencies = [
 
 [[package]]
 name = "pulse-readings"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "serde",
  "windows-sys 0.61.2",
