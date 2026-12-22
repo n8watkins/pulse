@@ -25,6 +25,12 @@ updates:
     commit-message:
       prefix: build
       include: scope
+    ignore:
+      # tray-icon, muda and Slint's winit stack still build against windows-sys
+      # 0.61, so a newer one would only be a second copy in the lockfile. Lift
+      # this when tray-icon (cargo tree -i windows-sys) has moved to it.
+      - dependency-name: windows-sys
+        versions: [">=0.62"]
     groups:
       slint:
         patterns: ["slint", "slint-build", "i-slint-*"]

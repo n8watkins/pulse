@@ -412,7 +412,9 @@ mod tests {
 
     impl Key {
         fn new() -> Key {
-            let pair = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+            let pair =
+                minisign::KeyPair::generate_unencrypted_keypair(minisign::KeyAlgorithm::Ed25519)
+                    .unwrap();
             let public = STANDARD.encode(pair.pk.to_box().unwrap().to_string().as_bytes());
             Key { public, pair }
         }
