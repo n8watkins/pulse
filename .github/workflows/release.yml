@@ -72,8 +72,9 @@ jobs:
         id: check
         env:
           VERSION: ${{ inputs.version }}
-          # Anything but an explicit "off" is a dry run.
-          DRY_RUN: ${{ inputs.dry_run == false && 'false' || 'true' }}
+          # Anything but a run by hand with dry_run explicitly off is a dry
+          # run (an absent input equals false in an expression).
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == false && 'false' || 'true' }}
           OWNER: ${{ github.repository_owner }}
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/release-check.sh | tee -a "$GITHUB_STEP_SUMMARY"
