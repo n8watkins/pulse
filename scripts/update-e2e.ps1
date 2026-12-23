@@ -16,6 +16,7 @@
 #   8. The install at the next start: silent (/S), before the panel shows, Pulse comes back with
 #      its arguments, and "Pulse updated to <new>." is asked for once.
 #   9. Update notifications off: the update is still kept and installed, and no notice is asked for.
+#  10. An uninstall removes the updater's folder (the log, a kept setup) and keeps the settings.
 #
 #   pwsh -File scripts\update-e2e.ps1 -Old <x.y.z> -New <x.y.z> -SetupDir <folder> -FeedDir <folder>
 param(
@@ -337,6 +338,24 @@ try {
   WaitFor { (UpdateLog $s) -match "notice off: Pulse updated to $([regex]::Escape($New))\." } 30 "the updated notice to be held back"
   if ((UpdateLog $s) -match "notice (sent|refused)") { Fail "a notice was asked for with Update notifications off" }
   ShowLog $s
+  }
+
+  # Last, because it removes "Pulse Test". The cases above keep the updater's folder in their own
+  # settings folders, so the one an installed copy uses is filled by hand here.
+  Case "10. Uninstall removes the updater's folder and keeps the settings" {
+  InstallOld
+  $local = Join-Path $env:LOCALAPPDATA $name
+  $roaming = Join-Path $env:APPDATA $name
+  New-Item -ItemType Directory -Force (Join-Path $local "update"), $roaming | Out-Null
+  Set-Content -Path (Join-Path $local "update\update.log") -Value "a line"
+  Set-Content -Path (Join-Path $local "update\Pulse-$New-setup.exe") -Value "a kept setup"
+  Set-Content -Path (Join-Path $roaming "settings.json") -Value "{}"
+  # The uninstaller goes on in a copy of itself, so its own exit says nothing.
+  Start-Process -FilePath (Join-Path $dir "Uninstall.exe") -ArgumentList "/S"
+  WaitFor { -not (Test-Path $uninstallKey) } 60 "the uninstall entry to go"
+  WaitFor { -not (Test-Path $local) } 20 "the updater's folder to go ($local)"
+  if (-not (Test-Path (Join-Path $roaming "settings.json"))) { Fail "a silent uninstall removed the settings" }
+  Remove-Item -Recurse $roaming
   }
 
   Write-Output ""
