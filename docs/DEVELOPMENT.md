@@ -57,7 +57,8 @@ From WSL:
 
 ## Measure
 
-Measure with `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\measure.ps1 -Exe <exe> -Out <folder>`.
+`scripts/measure.ps1` measures memory and open time and takes screenshots.
+Run it with `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\measure.ps1 -Exe <exe> -Out <folder>`.
 It sends no keys, makes no clicks, does not touch the clipboard and never takes focus.
 Its hidden figures (`hidden`, `hiddenNoTrim` in `report.json`) use the real reader and include the processor time over the wait; `hiddenSample` and `hiddenSampleNoTrim` use the sample reader and are only for comparing two builds.
 

@@ -74,7 +74,7 @@ pub struct Snapshot {
     /// found.
     pub gpus: Vec<Gpu>,
     /// Every drive the reader counts, in the system's order (letter order on
-    /// Windows: fixed local volumes with a letter, see the README). Empty when
+    /// Windows: fixed local volumes with a letter, see docs/FEATURES.md). Empty when
     /// none could be read.
     pub drives: Vec<Drive>,
     /// Drive C: (or the first drive when there is no C:), bytes. Kept for
@@ -512,7 +512,7 @@ pub struct Wsl {
     /// `procs`: the number of agents is [`Wsl::agent_count`].
     pub sessions: Vec<WslSession>,
     /// How many dev servers run in Linux (Linux processes listening on a TCP
-    /// port that are development programs, see the README), counted from all
+    /// port that are development programs, see docs/FEATURES.md), counted from all
     /// processes, not only those among `procs`. `None` when it could not be
     /// read: then no count is shown, never a wrong one.
     pub dev_servers: Option<u32>,

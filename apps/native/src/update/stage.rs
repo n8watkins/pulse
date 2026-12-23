@@ -1,4 +1,4 @@
-//! An update kept ready for the next start (README, "Updates").
+//! An update kept ready for the next start (docs/RELEASING.md, "Updates").
 //!
 //! With "Install automatically" a newer version is downloaded and its
 //! signature checked in the background, then kept in Pulse's own folder

@@ -47,7 +47,7 @@ pub const VERSION: &str = match option_env!("PULSE_TEST_VERSION") {
 };
 
 /// The feed every installed copy reads: the newest published release's
-/// `pulse-windows.json` (README, "Release").
+/// `pulse-windows.json` (docs/RELEASING.md, "Release").
 pub const FEED_URL: &str =
     "https://github.com/n8watkins/pulse/releases/latest/download/pulse-windows.json";
 
@@ -55,7 +55,7 @@ pub const FEED_URL: &str =
 pub const FEED_ENV: &str = "PULSE_UPDATE_FEED";
 
 /// Pulse's updater key: the public half of the key that signs every release
-/// (README, "Release"), as `tauri signer generate` writes it (base64 of
+/// (docs/RELEASING.md, "Updates"), as `tauri signer generate` writes it (base64 of
 /// minisign's public key file). Every installed copy trusts only this key,
 /// so once a release with it is out it must never change.
 ///
@@ -491,7 +491,7 @@ mod tests {
         format!("{base}/pulse-windows.json")
     }
 
-    /// A feed in the release's form (README, "Release"), naming `/setup.exe`
+    /// A feed in the release's form (docs/RELEASING.md, "Release"), naming `/setup.exe`
     /// on this server for every target this test may run on.
     fn serve(version: &str, signature: &str, setup: Vec<u8>) -> String {
         let (version, signature) = (version.to_string(), signature.to_string());
@@ -993,7 +993,7 @@ mod tests {
         assert_eq!(percent(300, Some(200)), Some(100));
     }
 
-    /// Release step (README, "Release"): the signed setup verifies against
+    /// Release step (docs/RELEASING.md, "Release"): the signed setup verifies against
     /// the key built into this build, for the version it is published as.
     /// Runs only when asked: `PULSE_VERIFY_SETUP=<setup> PULSE_VERIFY_SIG=<sig>
     /// PULSE_VERIFY_VERSION=<version> cargo test -p pulse-native --

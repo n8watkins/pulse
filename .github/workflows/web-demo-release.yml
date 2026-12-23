@@ -8,7 +8,7 @@
 # pulse/<version>/... and pulse/latest.json (apps/pulse-web-demo/scripts/
 # publish-demo.mjs, the same script as Traybay's), in the environment
 # demo-publish, which only v* tags may use; it asks for no approval, as the
-# release was approved. README, "Web demo", says why and how. It changes no
+# release was approved. docs/RELEASING.md, "Web demo", says why and how. It changes no
 # release, installer, updater feed or version.
 #
 # It runs on a pushed v* tag, and by hand or from release.yml on a tag (a tag
@@ -42,7 +42,7 @@ jobs:
             exit 1
           fi
       # The demo never shows a version nobody can install: the release's feed
-      # is on it only after the owner approved it (README, "Web demo").
+      # is on it only after the owner approved it (docs/RELEASING.md, "Web demo").
       - name: Pulse's feed is on the release
         env:
           GH_TOKEN: ${{ github.token }}

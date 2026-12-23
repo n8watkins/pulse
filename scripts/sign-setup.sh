@@ -14,7 +14,7 @@ setup="${1:?usage: scripts/sign-setup.sh <setup> <version>}"
 version="${2:?usage: scripts/sign-setup.sh <setup> <version>}"
 cli="$(cd "$(dirname "$0")" && pwd)/signer/node_modules/.bin/tauri"
 if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
-  echo "::error::TAURI_SIGNING_PRIVATE_KEY is not set: the environment 'release' needs the secret (README, \"Release\"), or run through pass-env."
+  echo "::error::TAURI_SIGNING_PRIVATE_KEY is not set: the environment 'release' needs the secret (docs/RELEASING.md, \"One-time setup\"), or run through pass-env."
   exit 1
 fi
 # An unset password would make the CLI ask for one and wait.

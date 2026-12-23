@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes Pulse's update feed, pulse-windows.json (README, "Release").
+"""Writes Pulse's update feed, pulse-windows.json (docs/RELEASING.md, "Release").
 
 Every installed Pulse reads the newest release's copy of this file
 (https://github.com/n8watkins/pulse/releases/latest/download/pulse-windows.json)

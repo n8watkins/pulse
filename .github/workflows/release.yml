@@ -1,4 +1,4 @@
-# Builds, signs and publishes a release of Pulse (README, "Release"): "Run
+# Builds, signs and publishes a release of Pulse (docs/RELEASING.md, "Release"): "Run
 # workflow" on main with the version, then one approval click by the owner.
 # Every installed Pulse updates itself from what this publishes.
 #

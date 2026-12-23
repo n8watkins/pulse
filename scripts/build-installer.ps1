@@ -61,7 +61,7 @@ if ($TestVersion) {
 if (-not $TestName) {
     $text = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes($Exe))
     $refusals = [ordered]@{
-        "pulse-update: no updater key compiled in"          = "it has no updater key (set PULSE_KEY in apps/native/src/update.rs, see README 'Release')"
+        "pulse-update: no updater key compiled in"          = "it has no updater key (set PULSE_KEY in apps/native/src/update.rs, see docs/RELEASING.md 'Updates')"
         "n8-update: loopback-http test feature compiled in" = "it was built with the test-updates feature"
     }
     foreach ($marker in $refusals.Keys) {

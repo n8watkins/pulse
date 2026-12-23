@@ -4,7 +4,7 @@ name: Update
 # only (never on a person's PC). Everything is signed with a throwaway key made
 # in the run; Pulse's own updater key is never used here.
 #
-#   signing      (Linux) the release steps of README "Release": a setup signed
+#   signing      (Linux) the release steps of docs/RELEASING.md "Release": a setup signed
 #                with `tauri signer sign --app-version`, the feed written by
 #                scripts/write-feed.py, and the signature checked by the app's
 #                own code (update::tests::release_setup_verifies).
@@ -55,7 +55,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
-  # The release steps' signer (README "Release"); the same CLI Traybay signs with.
+  # The release steps' signer (docs/RELEASING.md "Release"); the same CLI Traybay signs with.
   TAURI_CLI: "@tauri-apps/cli@2.12.4"
 
 jobs:
