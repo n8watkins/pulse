@@ -30,7 +30,7 @@ Nothing releases by itself: a merged update ships with the next release.
 
 ## Never lose or change
 
-Installed copies depend on each of these; changing one strands them.
+Installed copies and releases depend on each of these.
 
 - **The updater key.** Installed copies accept updates only from it.
   A new key means every user installs by hand again.
