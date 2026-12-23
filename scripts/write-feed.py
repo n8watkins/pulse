@@ -3,14 +3,13 @@
 
 Every installed Pulse reads the newest release's copy of this file
 (https://github.com/n8watkins/pulse/releases/latest/download/pulse-windows.json)
-and offers the version it names. The format is the one tauri-plugin-updater
-and n8-update read:
+and offers the version it names. The format is the one n8-update reads:
 
     {"version": "0.7.1", "notes": "...", "pub_date": "2026-12-08T00:00:00Z",
      "platforms": {"windows-x86_64": {"url": "...", "signature": "..."}}}
 
 The signature is the content of the .sig file that
-`tauri signer sign --app-version <version>` writes next to the setup.
+the update signer writes next to the setup when given `--app-version`.
 
     python3 scripts/write-feed.py --version 0.7.1 --sig Pulse-0.7.1-setup.exe.sig \
         --out pulse-windows.json [--url <setup url>] [--notes "..."]
@@ -43,7 +42,7 @@ def main() -> int:
         sys.exit(f"--version must be x.y.z: {a.version}")
     with open(a.sig, encoding="utf-8") as f:
         signature = f.read().strip()
-    # A Tauri signature is the base64 of minisign's text; its trusted comment
+    # A signature is the base64 of minisign's text; its trusted comment
     # must name this version (`--app-version`), or every Pulse refuses it.
     try:
         text = base64.b64decode(signature, validate=True).decode("utf-8")

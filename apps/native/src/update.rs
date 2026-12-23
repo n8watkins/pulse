@@ -55,7 +55,7 @@ pub const FEED_URL: &str =
 pub const FEED_ENV: &str = "PULSE_UPDATE_FEED";
 
 /// Pulse's updater key: the public half of the key that signs every release
-/// (docs/RELEASING.md, "Updates"), as `tauri signer generate` writes it (base64 of
+/// (docs/RELEASING.md, "Updates"), in the minisign key format (base64 of
 /// minisign's public key file). Every installed copy trusts only this key,
 /// so once a release with it is out it must never change.
 ///
@@ -178,7 +178,7 @@ pub fn limits() -> Limits {
 }
 
 /// What an update must prove: a signature by `public_key` that names the
-/// version the feed announces (`tauri signer sign --app-version`), so an
+/// version the feed announces (the signer's `--app-version`), so an
 /// older signed setup can never be offered as a newer version.
 pub fn trust(public_key: &str) -> Trust<'_> {
     Trust {
@@ -403,8 +403,8 @@ mod tests {
 
     use super::*;
 
-    /// A throwaway key pair in Tauri's form (the public key as base64 of
-    /// minisign's public key file), as `tauri signer generate` makes one.
+    /// A throwaway key pair in the minisign key format (the public key as
+    /// base64 of minisign's public key file), as the update signer makes one.
     struct Key {
         public: String,
         pair: minisign::KeyPair,
@@ -419,7 +419,7 @@ mod tests {
             Key { public, pair }
         }
 
-        /// What `tauri signer sign --app-version <version>` writes (without a
+        /// What the update signer writes with `--app-version <version>` (without a
         /// version when `version` is `None`).
         fn sign(&self, data: &[u8], version: Option<&str>) -> String {
             let mut comment = "timestamp:1796000000\tfile:Pulse-setup.exe".to_string();
@@ -949,8 +949,8 @@ mod tests {
         }
     }
 
-    /// The key built in is empty (updates off) or a minisign public key in
-    /// Tauri's form, and a release build trusts exactly it.
+    /// The key built in is empty (updates off) or a public key in the minisign
+    /// key format, and a release build trusts exactly it.
     #[test]
     fn the_key_built_in_is_a_minisign_public_key_or_none() {
         if !cfg!(feature = "test-updates") {

@@ -1,7 +1,7 @@
 {
   "name": "pulse-release-signer",
   "private": true,
-  "description": "The Tauri CLI that signs Pulse's installer (docs/RELEASING.md, Release), pinned by version and hash. Only its signer is used.",
+  "description": "The update signer for Pulse's installer (docs/RELEASING.md, Release), pinned by version and hash. Only its signer is used.",
   "devDependencies": {
     "@tauri-apps/cli": "2.12.4"
   }

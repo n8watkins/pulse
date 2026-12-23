@@ -6,7 +6,7 @@
 #   npm ci --ignore-scripts --prefix scripts/signer   # first, without the key
 #   scripts/sign-setup.sh <setup> <x.y.z>
 #
-# The signer is the Tauri CLI of scripts/signer's lockfile, so what runs with
+# The signer is the one in scripts/signer's lockfile, so what runs with
 # the key is pinned by hash. Nothing is downloaded here.
 set -euo pipefail
 

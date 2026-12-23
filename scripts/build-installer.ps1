@@ -10,7 +10,7 @@
   # so it never touches a real Pulse install:
   ... -File scripts\build-installer.ps1 -Exe <exe> -Out <folder> -TestName "Pulse Test"
 
-  -Makensis  path to makensis.exe (default: the NSIS that Tauri downloaded, or one on PATH)
+  -Makensis  path to makensis.exe (default: %LOCALAPPDATA%\tauri\NSIS, an installed NSIS, or one on PATH)
   -TestVersion  test installers only (with -TestName): the version the installer claims, instead
              of the workspace version (CI's update test offers the same exe as a newer version)
 
