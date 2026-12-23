@@ -17,7 +17,7 @@
 //
 // It publishes nothing itself: the release workflow uploads the folder as a
 // workflow artifact, and its publish job sends that to R2 with
-// scripts/publish-demo.mjs (README, "Web demo").
+// scripts/publish-demo.mjs (docs/RELEASING.md, "Web demo").
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";

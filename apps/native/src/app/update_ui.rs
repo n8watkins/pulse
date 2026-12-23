@@ -179,7 +179,7 @@ pub(super) fn start(started: Started, mode: Updates, notices: bool) {
 }
 
 /// `PULSE_DEMO_UPDATE=<state>`: shows that state of the update row, to
-/// picture it (README, "Build and measure").
+/// picture it (docs/DEVELOPMENT.md, "Test switches").
 fn demo_status() -> Option<Status> {
     let v = "0.99.0".to_owned();
     let status = match std::env::var("PULSE_DEMO_UPDATE").ok()?.trim() {

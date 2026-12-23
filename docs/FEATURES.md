@@ -1,0 +1,408 @@
+# How Pulse behaves
+
+Every part of the panel, and what each figure is read from.
+To install Pulse, start at the [README](../README.md).
+To build and test it, see [DEVELOPMENT.md](DEVELOPMENT.md).
+"Round 11" and the like name the rounds of the panel's design previews that a behavior comes from.
+
+## The panel
+
+It lives only in the system tray: no taskbar button and no Alt+Tab entry.
+
+Two views: the expanded one (380 x 620, the "B Tighter" layout with room for a detail card) and a compact one (380 wide, about 360 to 400 tall: Processor and Memory as mini tiles, one-line apps under the WSL row, which opens the WSL card, and round 11's small Graphics, Drives and Network tiles at the bottom, with the battery's on a row of its own).
+The compact panel keeps room under its tiles for the tallest detail card and fills that room with app rows while no card is open.
+The Settings sheet has a one-line-per-setting form in the compact view and never changes the panel's height.
+
+Built: tray icon with live bars and a tooltip, open and close by click or a global shortcut, Processor and Memory tiles with sparklines, Top apps with real icons sorted by memory or processor, the WSL breakdown with coding agents marked, Graphics, Drive, Network and Battery tiles, Settings, a low memory alert (a notification, on at 90 percent by default), start with Windows, a light, dark or system appearance, and a per-user installer (`scripts/build-installer.ps1`).
+
+## Settings
+
+Settings is round 11's, in both panels: the expanded sheet has a muted note under each name and Done at the bottom, the compact one a line per row with no notes (a shortcut that did not register still says why).
+Its header keeps the view button, the gear (drawn pressed in) and the x, in that order for Tab too: the view button stays there, working, while Settings is open (it switches the panel and Settings stays open), although round 11 hid it.
+The rows, in round 11's order (with a View row added), with what `settings.json` keeps:
+
+- Appearance: System, Light or Dark (`appearance`).
+- Keep open when I click away (`keep_open`) and Start with Windows (`autostart`).
+- Open or close Pulse: the keys as caps; click the row and press the new keys together (Esc cancels); Reset, beside the keys once they differ, goes back to Alt, Shift, P (`hotkey`).
+  Round 11 has no way to switch the shortcut off, so the switch is gone; a shortcut switched off in an older Pulse stays off (its keys dimmed, "Off. Click to set new keys, or Reset.") until new keys or Reset.
+- Refresh while hidden: 2, 5 or 10 s, 5 s on a new install (`hidden_refresh_s`; a saved value stays).
+- Detail cards: Full or Compact, how much an open tile shows; Compact is the compact panel's short card in the expanded panel too (`card_detail`, `full` or `compact`).
+  A file from before it has the old switch `detail_cards`: on becomes Full, and off, which made the tiles open nothing (round 11 has no such choice), becomes Compact.
+- Long cards: Essentials, or Everything, which opens every card with its More open (`long_cards`, `essentials` or `everything`).
+- View: Expanded or Compact, the same choice as the header's view button and saved the same way (`view`); round 11 has no such row.
+  Changing either one switches the panel at once and keeps Settings open, in that panel's form (notes under each name in the expanded sheet, a line per row in the compact one), scrolled about the same share of the way down.
+- Compact panel taps: Open there, or Expand, where a tap in the compact panel shows the expanded panel with that card open, and closing the card goes back (`compact_taps`, `open` or `expand`; the view itself is not saved by it).
+- Task Manager link: Header (an icon left of the view button that names itself in a tip, "Open Task Manager"; the alert line ends sooner), Cards (the default: "Open Task Manager" in the Processor and Memory cards, the second icon in the Graphics card) or Hidden (`task_manager`).
+  Without it the Graphics card has one link, "Graphics settings", named.
+- History opens on: 3 min, 1 hour or 24 hours (`history_range`).
+- Graphics cards, with more than one card: a star (the same as in the Graphics card) and a small Show switch per card.
+  A card switched off leaves the Graphics tile, its turns and the Graphics card (`cards_hidden`, saved by name and order as the stars are); its star fades; the last card shown keeps its switch on, with the tip "At least one card stays shown".
+- Graphics temperature: on the Graphics tile and in its card, on by default (`gpu_temp`); off, neither shows a temperature or "N/A".
+- Show battery: always listed, dimmed with "No battery found on this PC." on a PC without one (`tiles.battery`).
+
+Pulse's own rows follow, which round 11 does not have: Low memory alert, Show (the Graphics, Drive and Network tiles), Updates (Install automatically, Ask me or Off, `updates`; the choices under the name in the expanded sheet), Update notifications (`update_notices`) and, in the copy that updates itself, where the update stands with Check now, Install, Install now or Try again (see [Updates](RELEASING.md#updates)).
+At the very bottom: "Pulse <version> · GitHub" (a link to the repository), whose version names where the licenses are in its tip, and Slint's "Made with Slint" badge (see [the Slint license](DEVELOPMENT.md#the-slint-license-and-badge)).
+Switches are round 7's: blue, Traybay's accent (`#2563eb` light, `#3b82f6` dark), with a white knob at the right when on, a muted track and knob at the left when off.
+
+## Low memory alert
+
+Pulse shows a Windows notification when memory in use stays at or above a level you pick, for example "Memory is 92% full" with "Google Chrome is using the most: 6.1 GB" (the top app by memory, or "WSL (Linux)" when that is the top).
+It works while the panel is hidden, and clicking the notification opens the panel.
+Settings has one row, "Low memory alert", with a switch and a level of 80, 85, 90 or 95 percent.
+The default is on at 90 percent; a `settings.json` from before the alert loads with that default (the saved fields are `low_mem_alert` and `low_mem_level`).
+The alert line on the title row ("Memory nearly full") and the tray icon's warning color turn at the same level, with the same rounding, so they never disagree with the alert; with the alert switched off they turn at 90 percent.
+
+Rules (the logic is `apps/native/src/alert.rs`, tested with an injected clock):
+
+- Memory must stay at or above the level for 30 seconds before the first notification.
+- Nothing is shown in the first minute after Pulse starts.
+- After a notification the next one waits until memory has dropped at least 3 points below the level and risen to it again, and is never sooner than 10 minutes after the last one.
+- Switching the alert on or changing the level starts the wait afresh.
+
+The notification is the tray icon's own (`Shell_NotifyIconW`, shown by Windows 10 and 11 as a toast, silenced by Do Not Disturb), so it carries Pulse's name and icon and needs nothing from the installer.
+The alert runs on the reader that already refreshes while the panel is hidden; the per-process scan for the top app happens once, when a notification is due.
+The Windows call lives in `apps/native/src/notice.rs`.
+
+## Alert line
+
+Current problems show on the title row, right of "Pulse", in both panels (preview round 11); the expanded header is one row, and with nothing wrong the title row shows only "Pulse" and its buttons.
+The problems are, in this order: "Memory nearly full", then for each drive "Drive D: almost full" (under 5 percent free, round 11) and "Drive D: has errors" (an NVMe drive that reports a health warning, read while the panel is open).
+The line shows one problem in the warning color with its dot; with several it adds "2/3" and takes them in turn, fading to the next every 5 seconds while the panel is shown, Settings and the list are closed and the pointer is not on the line.
+It ends in "..." before it would reach the header buttons.
+A click (or Enter or Space) opens the list of problems, a layer of its own over the panel: the rest of the panel is dimmed under a scrim, the line is drawn above it in its open look (the list's surface and edge, the chevron up), and the list hangs under it across the panel's width with a clear edge and a strong shadow.
+The list has a header ("2 problems", "1 problem") with a close button, then one row per problem: a mark for its level, its title, a link to its card ("Open Memory ›", "Open Drives ›") and its detail in the muted color on up to two lines (longer, it ends in "..." and shows whole in a tip).
+A row's mark comes from the problem's own level: a warning (memory or a drive nearly full) is a triangle in the warning color (the line's), an error (a drive reporting errors) a red circled cross, each on a tint of its color; every row has the same background at rest.
+All of a row opens its card and closes the list: it lights under the pointer, darkens while pressed and shows a focus ring only for the keyboard (Tab, then Enter or Space); the link is the visible cue.
+More rows than fit (four in the compact panel) scroll inside the list.
+Clicking the line again, the close button, anywhere on the dimmed panel (that click does nothing more, also on the title row's other buttons) or Esc closes the list.
+A busy processor is not an alert (round 11 has none), but it still turns the tray icon to the warning color (`view::warns`).
+The logic is `view::alerts` in `apps/native/src/view.rs`; the line and the list are `AlertLine`, `AlertList` and `AlertRow` in `apps/native/ui/panel.slint`, in the layer `AlertLayer`.
+
+## Detail cards
+
+Tapping a tile opens its detail card under it: a chart over 3 minutes, 1 hour or 24 hours, rows of figures, a More row for the rest (Graphics, Drives and Network have none), and one or two links into Windows at the top right (one as words, two as icons that name themselves in a tip).
+The tile takes the open look (`Theme.sel`) and a joiner ties it to the card; tapping it again, Esc or hiding the panel closes the card.
+Every card opens on the range chosen in Settings with More closed, and opens whole with no scrollbar in both panels at their full height.
+Settings has four rows for the cards, in both panels (see "Settings"): "Detail cards" (Full, or Compact, the compact panel's short cards in the expanded panel too), "Long cards" (Essentials, or Everything, which opens More with the card), "Compact panel taps" (Open there, or Expand) and "History opens on" (3 min, 1 hour or 24 hours; 1 hour by default).
+A file from before them loads with the defaults.
+The open card, the "Top apps" heading and the list scroll as one area under the Processor and Memory tiles, which stay in place; the thumb sits in the side margin.
+A card opened from the bottom row (Graphics, Drives, Network) opens above that row instead, standing on its tile with the joiner under it (8 px; 6 px over the compact panel's small tiles, as round 11).
+It takes its room from the list above and never grows past the room left under the Processor and Memory tiles; past that its own content scrolls inside it, and when less than the "Top apps" line would be left of the list, the card takes the whole room.
+The compact panel is as tall as round 11 makes it: its small tiles start low enough for the Memory and Processor cards to open whole under their tiles with 12 px to spare, for the tallest bottom card on this PC (its height grows with the cards, drives and adapters, `detail::dense_low_heights`) to open whole 6 px over its small tile with the header and 84 px above it in view, and never above y 254; the list fills that room with whole rows (`view::compact_tiles_top`).
+With WSL running, its small tiles also start low enough for the WSL row (the first of the list) and its whole compact card to show, with 12 px to spare (see [The WSL card](#the-wsl-card)).
+There are six cards: one per tile, Memory, Processor, Graphics, Drives and Network (the battery strip has none), and the WSL card, which the WSL row of "Top apps" opens under it.
+The hooks that picture them (`PULSE_OPEN`, `PULSE_RANGE`, `PULSE_GPUS`, `PULSE_DRIVES`, `PULSE_NET`, `PULSE_WARN`, `PULSE_STRESS`) are described in one place, the list under [Test switches](DEVELOPMENT.md#test-switches).
+
+### The Graphics card
+
+The Graphics card shows one chart with a line per graphics card (the first in the Graphics color with its area, the others dashed in a darker or paler shade), scaled to round 11's 50% (100% when a line passes 50% over the range, so no line is cut at the top), with a legend naming the cards ("RX 7800 XT", "Built-in") when there are several.
+Under it each card has a row: its name (muted, 12.5 px, as round 11), "built in" when it is part of the processor, its use and the kind of work leading ("compute", "video", "copying", "3D" for drawing; the tile no longer shows it), a bar, its video memory (for a built-in card, the system memory it shares) and its temperature, or "Temp not available" when the driver gives none.
+Round 11's line has no hotspot: the hotspot is the temperature's tip ("Hotspot 67 °C").
+A card switched off in Settings ("Graphics cards") has no line, row or star; with "Graphics temperature" off no temperature shows at all.
+The compact card has one line per card: name, use, video memory and temperature (blank when there is none).
+With several cards each row starts with a star (round 11): a filled star in the Graphics color puts the card on the Graphics tile, and the legend ends in "★ on the tile", with ", taking turns" when more than one is starred (see "Graphics").
+Its two links are icons that name themselves in a tip: "Graphics settings" (Windows' per-app graphics page, `ms-settings:display-advancedgraphics`) and "Open Task Manager".
+It shows only what is read (see `GpuDetail` in `crates/pulse-readings` and [HARDWARE-READINGS.md](HARDWARE-READINGS.md)):
+
+- Use, the kind of work and video memory: the same counters as the tile (see "Graphics"); the history is each card's use, kept per card by name and which of that name it is.
+- Temperature and hotspot: AMD's own library (ADLX), only on AMD cards and only where it answers; any other card says "Temp not available" in the full card and "N/A" on the tile (round 8 and 11).
+- "Built in" and the shared memory: from the same library, so only an AMD card says it is built in.
+- No power figure: the built-in Radeon's is the whole chip's, so none is shown for any card.
+
+The chart has a line for up to 4 cards (the store keeps no more); every card has its row.
+
+### The Processor card
+
+The Processor card shows processor use over the range (scaled to 100%), a bar for each logical processor ("Each core"), the process and thread counts, and under More the top apps by processor, the model, its cores and logical processors, and its speed now against its base speed.
+Its link is "Open Task Manager", as on Memory.
+Every figure is one Windows gives without administrator rights, and all of them are read only while the panel is open:
+
+- Each core: `NtQuerySystemInformation(SystemProcessorPerformanceInformation)`, the idle and busy time of each logical processor between two readings, the same way the tile's figure comes from `GetSystemTimes`.
+  Right after the panel opens there is one reading, not two, so the bars keep their place empty until the next one.
+  Windows lists one processor group (at most 64 logical processors) this way; on a PC with more, the bars are left out.
+- The model: `ProcessorNameString` under `HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0`, without "(R)" and "(TM)", read once.
+  Physical cores: `GetLogicalProcessorInformationEx(RelationProcessorCore)`, read once; the Processor tile's "8 cores" counts these too (the logical processors only before the open panel has read them).
+- Speed: the `\Processor Information(_Total)\% Processor Performance` counter times `\Processor Information(_Total)\Processor Frequency` (the base speed), as Task Manager works it out.
+  Some virtual machines have no such counter; the line then says what is known or is left out.
+- Processes and threads: `GetPerformanceInfo`, as on the Memory card.
+
+The processor's temperature is not shown: Windows gives it only through a kernel driver.
+
+### The Drives card
+
+The Drives card opens from the Drives tile (in the compact panel, from its small tile).
+It charts one drive's read speed (the line with the area) and write speed (the muted line) over the range, on a scale of 1, 2 or 5 times a power of ten in MB/s, and in whole GB/s from 1 GB/s.
+The legend under the chart names the charted drive and its speeds now; when the speeds were not measured it says "Speed not measured" instead of showing 0 as if the drive were idle.
+Under it is one line per drive: its letter and label, a bar of the space used and the space free (sizes of 1,000 GB or more in TB with one decimal, in the warning color when under 5 percent is free).
+With more than one drive each line has two controls side by side: a star that puts the drive on the Drives tile (a filled star in the Drives color; several can be starred, and the tile takes turns between them), and the line itself, a button that charts that drive and marks its line.
+The card opens charting the first starred drive.
+Five lines show before the list scrolls inside the card.
+The card has no More row (round 11): pointing at a drive's line shows its kind, model, size, speeds and health in a tip ("C: Windows, NVMe SSD, Samsung SSD 990 PRO 1TB. 296 GB free of 931 GB. Read 3.2 MB/s, write 1.1 MB/s. Reported by the drive: 6% of its life used, 38 °C, no warnings."), and pointing at a health line what the drive reports ("Reported by the drive: 6% of its life used, 38 °C, no warnings").
+A star's tip says "Show on the tile", "Shown on the tile. Click to stop" on a starred drive, or "The tile always shows at least one" on the last one, which a click does not change (round 11; the Graphics card's stars say the same).
+Its two links are icons at the top right that name themselves in a tip, as on the Graphics card: "Open This PC" (`shell:MyComputerFolder`) and "Disks & volumes" in Settings (`ms-settings:disks-and-volumes`).
+Past five lines the list's edges fade in the card's color while it scrolls; it has no thumb of its own beside the card's.
+Where the figures come from (no administrator rights; `crates/pulse-readings/src/drives.rs` and `health.rs`, read only while the panel is open, except the speeds and free space):
+
+- Speeds: the drive's `\LogicalDisk(<letter>:)` counters, as on the tile, kept in the history while they are measured (only while the Drive tile is shown).
+- Kind and model: `IOCTL_STORAGE_QUERY_PROPERTY` (the bus and the model) and the seek penalty (solid state or a spinning disk) of the disk under the drive.
+  Kinds: NVMe SSD, SATA SSD, hard disk, USB drive, memory card, Storage Spaces or RAID, virtual disk.
+- Health, NVMe drives only: the drive's own health log, read on a handle that asks for no access.
+  The line under the label shows life used as a small bar and in percent (it can pass 100), the drive's temperature, and "Good" or what the drive warns about (read-only, reliability degraded, spare blocks low, backup failed, media errors, temperature).
+  An NVMe drive that does not answer (for example behind a RAID controller) says "Health not available"; any other kind of drive gets no health line, since it reports nothing without administrator rights.
+
+### The Network card
+
+The Network card opens from the Network tile (expanded) or its small tile (compact), above the bottom row.
+It shows download speed (an area) and upload speed (a muted line) over the range on one scale, which steps through 100, 200, 500 KB/s, 1, 2, 5, 10 MB/s and on to fit the busier of the two, and under it each Ethernet and Wi-Fi adapter: an icon (a small monitor with a plug for Ethernet, a Wi-Fi fan whose lit arcs show the signal), its name in Windows, in the full card its model after the name, and at the right what it moves now, all on one line (round 11).
+The model is cut with an ellipsis when it does not fit, and pointing at the name shows the whole of it in a tip ("Wi-Fi: Intel Wi-Fi 6E AX211 160MHz · strong signal").
+A connected Wi-Fi adapter ends the model with its signal ("· strong signal"): Windows' 0 to 100 signal quality from the received strength in dBm, strong from 67, fair from 34, weak below, with three, two or one arcs lit.
+An adapter that is not connected ends it with "· not connected" and moves "0 MB/s" and "0 KB/s", as round 11 shows it.
+When Windows gives no signal, nothing is said and all three arcs are drawn: the icon claims only that it is connected.
+Its link is "Network settings", Windows' Network & internet page (`ms-settings:network`).
+The card has no More: the one thing past what it shows, the programs using the network, needs a network event trace that only an administrator can start, and Pulse never asks for administrator rights.
+Where the figures come from, all without administrator rights:
+
+- The history: the same per-adapter counters as the tile (`GetIfTable2`, physical Ethernet and Wi-Fi adapters only), summed and kept in `history::Store`, read hidden or not.
+- The adapters (name, model, kind, connected, speeds): the same table, listed only while the panel is open; right after it opens, before the first such reading, the card says "Reading the adapters".
+- The Wi-Fi signal: `WlanQueryInterface(wlan_intf_opcode_rssi)` from Windows' Wi-Fi service.
+  It has not yet been tried on a PC connected over Wi-Fi.
+
+The Network tile (expanded) shows the same icon after its title for the connection in use: the connected adapter moving the most, Ethernet on a tie (`NetDetail::in_use`); with nothing connected it shows none.
+The icons are drawn for Pulse in `NetIcon` in `ui/panel.slint`; they are not taken from any icon set.
+
+### The Memory card
+
+The Memory card shows memory in use over the range (scaled to the RAM, with the low memory alert's level as a dashed line when the alert is on), a bar of in use, cache and free with their figures (the part of in use that the compression store takes hatched), round 11's line "Compressed 355 MB, holding 1.3 GB of app memory", the program whose memory grew the most in the last hour, and under More ("apps in and out of RAM, processes") the one that grew the second most (only when it also grew at least 100 MB), the top apps by memory with what each has in RAM and not in RAM, and the process and thread counts.
+Its link, "Open Task Manager", starts Task Manager through the shell (Windows cannot open it on a chosen page; its own shortcut is Ctrl+Shift+Esc).
+Every figure is one Windows gives without administrator rights:
+
+- In use and available: `GlobalMemoryStatusEx`; the commit charge and limit come from the same call (its page file fields).
+- Free: the `\Memory\Free & Zero Page List Bytes` counter; cache is available minus free (the standby list).
+  Without the counter, the bar shows in use only and the legend says "Available".
+- Compressed: the private working set of the Memory Compression process, from the same process scan as the app list: the store's part of RAM.
+- Holding: the store manager's own figures (`NtQuerySystemInformation(SystemStoreInformation)`, `MemCompressionInfoRequest`), which a standard user can read (tried on Windows 11): app memory taken in and the store's whole compressed size, most of which can be paged out (for example a 3.7 GB store with 351 MB of it in RAM, holding 13.7 GB).
+  The line gives that ratio applied to the part in RAM, the estimate Task Manager's "In use (Compressed)" tip gives; without the store's figures it says the size alone.
+- Not in RAM, per app: each process's private commit (`PagefileUsage`) less its private working set, from the same process scan, summed per app; pages paged out to disk or held compressed count, "-" for none.
+- Processes and threads: `GetPerformanceInfo`.
+- "Grew most": a scan of every process's private working set once a minute (one `NtQuerySystemInformation` call, no paths, icons or Linux query), kept for an hour; the program with the biggest climb from its lowest point, when it is at least 100 MB.
+  Before Pulse has run an hour the heading is "Grew most since Pulse started" (round 11); when nothing grew that much, one line says so ("No app grew by more than 100 MB since Pulse started", or "in the last hour").
+
+The free counter, the counts and the compressed figure are read only while the panel is open.
+
+### History
+
+The charts come from `apps/native/src/history.rs`, fed by the reader thread on every reading, hidden or not, and kept for as long as Pulse runs (not saved; before a range is full, the chart says how long ago Pulse started).
+Each reading goes into three rings of time buckets at once: 2 s buckets for 3 minutes (90), 30 s for an hour (120) and 10 minutes for 24 hours (144).
+A bucket holds the mean and the peak of the readings in it, 16 bytes, so a series is a fixed 5.7 KB however long Pulse runs.
+The store (memory and processor series and an hour of program scans) is at most 40 KB; a unit test proves it after two simulated days with programs coming and going.
+A push is a few additions; the chart paths are only built while a card is open.
+
+## Drives
+
+The reader lists every fixed local drive with a letter, for example C: and D:.
+Network drives, removable drives (USB sticks, card readers), optical and RAM drives are left out, since asking a sleeping or disconnected one for its size can stall the reader: `GetDriveTypeW` decides, and no size is asked of a drive that is not fixed.
+Volumes without a letter are left out, and so is a drive whose size cannot be read (for example a locked BitLocker drive); it is skipped, never shown as an empty drive.
+The list and the free space are read again every 30 seconds (a volume label once, when its drive shows up), so a drive that is plugged in or removed shows up or goes away within 30 seconds, without a restart.
+The speed of each drive comes from its own `\LogicalDisk(<letter>:)\Disk Read Bytes/sec` and `Disk Write Bytes/sec` counters, read on every refresh; a drive that goes away has its counters closed.
+
+The Drives tile shows a starred drive with its own free space and speed ("idle" when it moves nothing), titled with its letter, for example "Drive D: free" ("D: free" on the compact panel's small tile).
+Free space of 1,000 GB or more is in TB with one decimal ("1.1 TB"), on both tiles and in the Drives card alike (`view::drive_size`).
+Which drives it shows is chosen with the stars in the Drives card (round 11, see "Detail cards"): with no star, the drive Windows runs from (the `SystemDrive` variable, normally C:).
+Several drives can be starred: the tile then takes turns between them, in the list's order, every 5 seconds with a fade (the same clock as the alert line's turns), only while the panel is shown and Settings is closed, so a hidden Pulse runs no timer for it.
+The last star cannot be taken away (its tip says "The tile always shows at least one"), so the tile always shows something.
+The stars are saved by the drives' names (`drive_stars` in `settings.json`, for example `["C:", "D:"]`); a starred drive that is not there (removed) is left out of the turns and stays saved, so it comes back with the drive, and with none of the starred drives there the tile shows the system drive.
+A file from before the stars has `favorite_drive` (Settings' old "Drive" picker and the single star): that drive becomes the one star, and Automatic (no favorite) the default; the picker is gone, as round 11 has none.
+The tile shows the starred drives also when another drive is nearly full, and keeps the Drives color: the alert line is what reports a nearly full drive (round 11).
+The tile opens the Drives card on every PC, also with one drive.
+"Drive D: almost full" (the alert line and the warning color of the tray icon) shows for each drive under 5 percent free (round 11; it was 8), one alert per drive (see "Alert line").
+With every drive above the line nothing is said.
+The alert does not depend on the Drive tile: it still shows when that tile is hidden (its list row then has no link, as the Drives card stands on that tile).
+Processor and memory warnings still come first.
+
+## Graphics
+
+The Graphics tile shows how busy the graphics card is, the way Task Manager's GPU page does: each engine's use is summed over the processes, and the busiest engine of any kind is the figure.
+A card running a local model is busy on its compute engines while its 3D engine idles, so reading only 3D (as Pulse used to) showed about 1% on a card that was really working.
+As round 11: the title is "Graphics", or with several cards the shown card's own ("RX 7800 XT", or "Built-in" for the processor's graphics, as in the Graphics card's legend), ending in "..." with the whole name in a tip when it does not fit; then the percent with the card's temperature small beside it ("17%" "54 °C", or "N/A" when the driver gives none); then dedicated video memory in use and the card's total, for example "2.7 of 16 GB".
+The kind of work leading ("compute") is only in the Graphics card (round 9).
+The compact panel's small tile has the title and the percent with the temperature.
+
+Where the figures come from (Windows, `crates/pulse-readings/src/cards.rs`, the pure rules in `gpu.rs`):
+
+- `\GPU Engine(*)\Utilization Percentage` for use, one instance per process and engine, keyed by the adapter's LUID.
+- `\GPU Adapter Memory(*)\Dedicated Usage` for memory in use, matched to the card by LUID.
+- DXGI for each card's name, total dedicated memory and whether it is a software adapter.
+  `dxgi.dll` is loaded once at start and released, and again only when the counters name a card the list does not have (a new card, or a driver restart that gave a card a new LUID), at most once a minute.
+- Software adapters (such as "Microsoft Basic Render Driver") are left out; the processor's integrated graphics is a card like any other.
+
+`Snapshot::gpus` lists every card and `Snapshot::gpu_pct` stays the busiest card's figure.
+With several cards, the stars in the Graphics card choose what the tile shows, as the Drives tile's stars do: several starred take turns every 5 seconds, the last star stays.
+With no star the tile shows the card with the most dedicated video memory (a tie goes to the busier one, then to the first listed), so the processor's built-in graphics, which sits near 0 percent and has little memory of its own, never takes the tile from the discrete card.
+The stars are saved by the card's name and which of that name it is (`card_stars`, `[{"name": "AMD Radeon RX 7800 XT", "nth": 0}]`; two identical cards are told apart by their order): the adapter id changes between boots, so it is never saved.
+A starred card that is not there is left out of the turns and stays saved.
+A file from before the stars has `favorite_card` (Settings' old "Graphics card" picker), which becomes the one star; the picker is gone, as round 11 has none; Settings' "Graphics cards" row shows the same stars, and a Show switch per card (see "Settings").
+No reading at all stays "Not reported", never 0%.
+
+## Tips
+
+A tip is a small label that names an icon, explains a line, or shows a cut name in full, in round 11's look: dark on the light panel and light on the dark one, 12.5 px, at most 300 px wide (a longer text wraps), centered over what it names, under it when there is no room above, and never closer than 8 px to the panel's edges.
+Slint has no tip of its own, and the panel is a small borderless window, so a tip is drawn inside the panel, never as a window of its own.
+The parts, in `ui/panel.slint`:
+
+- `Tips`, a global: the one tip on show (its text and the place of what it names), and `hide()`.
+- `TipLayer`: draws that tip over everything, the last element of `PanelWindow`; nothing exists while no tip is on show.
+- `Tip`: put it over the element (its place and size, by default its parent's) and give it the element's `hover`, `focused` and `pressed` (from the element's own `TouchArea` and `FocusScope`), its `text` and a `key` for `PULSE_TIP`.
+  It shows after 400 ms of pointing (`at-once` for a cut name, as round 11), at once on keyboard focus, hides when the pointer leaves or the focus goes, and stays away after a press until the pointer has left.
+  It takes no clicks and no focus; the element sets its `accessible-description` to the same text.
+  An element inside a bigger button (a part of a row) passes the button's pointer for its own place (see `AppRow`'s `over` and the drive lines).
+- `TipText`: a one-line text that ends in an ellipsis and shows its whole text in a tip, only while it is actually cut.
+
+A click anywhere, a turn of the wheel, scrolling, Esc (before it closes anything else) and hiding the panel take the tip away (`app.rs` hides it on the window's mouse and wheel events).
+The tips round 11 has: the header buttons ("Compact view" or "Expanded view", "Settings", "Hide Pulse"), the footer's shortcut ("Press Alt, Shift and P together, from anywhere in Windows"), the Network tile's icon ("Ethernet", "Wi-Fi, strong signal", in both panels), a cut title on the Graphics tile, the cards' icon links, the Drives and Graphics cards' stars, the Drives card's lines and health lines, the Network card's adapters, every cut name in the list and the cards' tables, and in Settings Reset ("Back to Alt, Shift, P"), the last shown card's switch ("At least one card stays shown") and the header's Task Manager icon ("Open Task Manager").
+The Graphics tile's title (and the compact small tile's) is a `TipText` made anew for each title (an element over a one-title list): a measured text that began empty, before the first reading, kept that width in the built app, so the tip of a cut card name never showed.
+
+## Footer and battery strip
+
+The footer shows the shortcut as key caps ("Alt", "Shift", "P") followed by "open or close Pulse", or "Click the tray icon to open Pulse" with the shortcut off.
+The expanded panel's battery strip is one line, 32 px tall ("Battery", the percent, then "plugged in", "on battery" or with Windows' estimate "on battery, 3 h left" (`BatteryLifeTime` of `GetSystemPowerStatus`; whole hours from an hour on, minutes under it), and a bar), so the cards still open whole with a battery shown.
+
+## Tile choices
+
+Settings has a "Show" row with three toggles (a circuit board for Graphics, a hard drive and a network); the battery is round 11's "Show battery" row.
+The expanded sheet shows them as labeled pills on a line of their own (a filled pill is on, an outlined muted one is off); the compact sheet keeps small icon toggles.
+They are all on by default, and a settings file from before this keeps every tile (`tiles` in `settings.json`: `graphics`, `drive`, `network`, `battery`).
+In the expanded view the tiles that are shown share the row's width evenly (114 px each for three, 175 for two, the whole 358 for one); with none shown the row is gone and the apps list takes the space, and the battery strip under it goes the same way.
+The compact panel's small tiles do the same: the ones shown share the 362 px row evenly, 6 px apart; the battery's tile has a row of its own under them; with nothing shown the rows are gone and the panel is that much shorter.
+
+The Graphics tile opens the Graphics card and the Drives tile the Drives card (see "Detail cards"), whose stars choose what the tiles show.
+
+A hidden tile's reading is skipped where that is cheap and safe (`pulse_readings::Wanted`): with Graphics hidden the card counters (both PDH queries, which expand over every process) are not read; with Drive hidden the drives' speed counters are closed.
+The drives' free space is always read (the alert line reports a nearly full drive whether or not the tile is shown), and the network and battery readings are one cheap call each, kept, so the tray tooltip and the Settings row for a battery stay right.
+
+## The WSL card
+
+The "WSL (Linux)" row of Top apps opens the WSL card under it (round 11), in both panels: one click opens it, a second click or Esc closes it, and Space or Enter does the same while the row has the keyboard focus.
+In the expanded panel the row sits where its sort puts it and reads "Linux VM · 3 dev servers · 4 agents" (parts that are zero, or a count that could not be read, are left out; with neither it reads "Linux virtual machine").
+In the compact panel it is always the first row, with a short word after its name: "3 servers", or with no dev servers the agents ("4 agents"), else the programs.
+Opened, the row takes the open look and the card hangs from it; the list moves down with the card, and the area scrolls just enough to show the whole card, never past the WSL row.
+The compact panel is tall enough for the WSL row and its whole compact card under the tiles.
+
+The card shows, from the top:
+
+- Memory: the VM's memory in use (the `vmmemWSL` process, the same figure as the row) against the VM's memory limit, as a bar and "11.8 GB of 16 GB".
+- Processors: how many of the PC's logical processors the VM keeps busy (its share of the whole PC times their number, "3.1 busy") against the VM's processor limit ("of 14").
+- Swap: the VM's swap in use against its swap limit, as a bar and "1.2 GB of 4 GB" ("Off" with `swap=0`).
+  The figure in use is `SwapTotal` less `SwapFree` from the VM's `/proc/meminfo`, read by the same single Linux query that lists the programs (see "Coding-agent sessions in the WSL card"): no second call, and only while the default distro runs, so it never starts or wakes the VM.
+  Until that query has answered (or when it fails), the row shows the limit alone, "up to 4 GB", with no bar.
+- Where the limits come from: "Limits set in .wslconfig", "No .wslconfig: WSL's defaults for this PC", ".wslconfig sets no limits: WSL's defaults for this PC", or, with some keys set, "Memory from .wslconfig, WSL's defaults for the rest".
+  When the file is there but cannot be read, the bars and the limits are left out ("... could not be read: limits not known") and only the figures in use show.
+- The Linux programs (see below): the first five, then "More" with how many more; the compact card ("Detail cards" on Compact, and the compact panel) lists them all under More ("8 Linux programs").
+  "Long cards" on Everything opens More from the start.
+  With nothing to list, the card says "No Linux programs to list right now".
+- "Open Task Manager" in the More row, or on a line of its own when there is no More, following the "Task Manager link" setting.
+
+The limits come from `%UserProfile%\.wslconfig`, its `[wsl2]` keys `memory`, `processors` and `swap` (`crates/pulse-readings/src/wslconfig.rs`).
+Reading it needs no administrator rights and never starts or wakes WSL; it is read again each time the open card is drawn, so an edit shows at once (WSL itself applies it only at its next start).
+Section names and keys are matched in any case, `#` and `;` start a comment, sizes are bytes or have a unit (`8GB`, `512MB`, binary units, as WSL reads them), the last of a repeated key wins, and a value that cannot be used counts as not set.
+A key that is not set takes WSL's documented default ("Advanced settings configuration in WSL" on learn.microsoft.com, updated 2026-10-16): memory 50% of the PC's memory, processors every logical processor of the PC, swap 25% of the PC's memory rounded up to the nearest GB.
+
+The card's program list is what the WSL row used to open in place: every coding-agent session, the idle ones folded, and every program the reader keeps (at most 12), each with its mark or letter, its dot, run time, port and the value of the active sort.
+A program of several processes says how many after its name ("VS Code server ×6", as round 11).
+
+### Coding-agent sessions in the WSL card
+
+Inside the WSL card, each coding-agent session (Claude Code, Codex CLI, Gemini CLI, Cursor Agent, Aider, opencode and the other agents the labeller marks) is one row: the product mark, the agent, "·" and the name of the folder it runs in, a dot (green when busy, grey when idle) and the value of the active sort (memory in Memory sort, percent in Processor sort).
+Programs that are not agents stay grouped by name, as before.
+Pulse reads this from outside, so it shows only what it can know: which sessions exist, the folder name (never the full path, `~` for the home folder), busy or idle, processor, memory and how long the session has run.
+It cannot know what an agent is thinking or which step it is on, and shows nothing that implies it.
+
+What a session is:
+
+- The root process of an agent plus its helpers: agent processes whose direct parent is an agent of the same kind (Claude Code's spare process, a native binary under a script wrapper).
+- Programs the agent started (a dev server, a test run, a headless browser) are no part of it.
+  They keep their own rows and are not counted in the session's memory or processor.
+  Another agent started by an agent is a session of its own.
+- `Wsl::sessions` replaces the agent groups that used to be in `Wsl::procs`, so the number of agents is `Wsl::agent_count()` (the number of sessions); `procs` holds only non-agent programs and `WslProc::agent` is always false there.
+
+Busy and idle:
+
+- A session is busy when it and everything it started (all descendants, except other agents' sessions) used at least 10 percent of one processor core since the last query, and stays busy until that falls under 4 percent of a core.
+A waiting session with its helper servers measured 0 to 6 percent of a core on one PC, a working one far more.
+- The gap between 10 and 4 percent is the hysteresis that keeps the dot from flickering.
+  The first query after WSL starts has nothing to compare with, so all sessions read idle for one round.
+
+Which lines are shown:
+
+1. Sessions are ordered busy first, then by the value of the active sort, then by name, folder and process id.
+2. Up to 4 sessions are one line each.
+3. With more than 4, the first 3 are lines and all the others fold into one line: "Claude Code · 9 idle" with their memory or processor summed ("9 idle agents" when they are not all one agent, "more" in place of "idle" when one of them is busy; the dot is green then).
+4. Every program follows, by the value of the active sort.
+
+The agents are counted once each however many helper processes they have; the WSL row's "4 agents" is the number of sessions.
+Before round 11 the WSL row opened in place, with a saved open state per view (`groups_open` in `settings.json`); that row and the `PULSE_WSL_OPEN` hook are gone, and an old file's `groups_open` is kept but no longer read.
+
+Two sessions of the same agent in the same folder show how long each has run ("2h 10m", "14m"), small, after the name.
+Long folder names end in an ellipsis.
+Without a readable folder, the row shows the agent alone.
+
+How it is read: the same single `wsl.exe -e sh -c "..."` call as before (WSL is never started by Pulse), now also printing the parent and start of every process (`/proc/<pid>/stat`), the working folder of every process (`ls -l /proc/[0-9]*/cwd`, at most 400 lines), the home folder, the uptime and the swap lines of `/proc/meminfo`.
+The `ps` part is cut to the 120 biggest processes by memory with each line cut to 240 characters, so the output stays bounded and an agent, being big, is not cut off.
+
+### Dev servers in the WSL card
+
+Many agents leave dev servers running, so the WSL row counts them ("3 dev servers", "3 servers" in the compact panel) and the WSL card's line of a program that is a dev server shows its port, small and muted, after the name: ":3000", or the lowest port and how many more (":8000 +1").
+A dev server that is not among the programs the reader keeps (at most 12) is still counted.
+
+#### What counts
+
+A dev server is a Linux process that
+
+1. listens on a TCP port and belongs to the user running the query (the sockets of other users, and of the system's services, come without a process and are never counted), and
+2. is a development program: Node, Bun, Deno, Python, Ruby or PHP running code from a project folder; a dev tool known by name wherever it runs (`next-server`, `next`, `vite`, `webpack`, `wrangler`, `workerd`, `esbuild`, `storybook`, `uvicorn`, `gunicorn`, `rails`, `puma`, `hugo` and a few more, the list is `DEV_TOOLS` in `crates/pulse-readings/src/wsl/servers.rs`); or a compiled program (Go, Rust and others) run from a project folder (a path under the working folder, `./name`, a Cargo `target/debug` or `target/release` folder, `go run`'s temporary build folder).
+   A project folder is any working folder that is not `/`, not the home folder itself and not a system folder (`/usr`, `/var`, `/etc`, `/snap`, `/run`, `/lib` and so on), and
+3. is not a coding agent, not an editor's server (VS Code server and the like), not Docker or Ollama, and not a tool installed on the machine: a script under a global `lib/node_modules`, `.nvm/versions`, an `npx` download (`.npm/_npx`), `.cache`, pnpm or pipx folders, `/usr/lib` or `/usr/share` is a tool, not the project's server (this is what keeps an agent's own helper bridge or an MCP server run through `npx` out of the count).
+
+Not counted on purpose: databases (`postgres`, `redis-server`, `mysqld`, `mongod`), because they are services that stay up by design and not what agents leave behind; Java programs, because language servers and build daemons listen on ports; `sshd`, `systemd-resolved`, the WSL relay and every other system service (no project folder, and they belong to root).
+A plain script run by Node or Python needs its working folder to be known (it is read for every listening process); if it cannot be read, the whole count is dropped instead of guessing.
+
+Processes of one server count once: the same port (several workers, IPv4 and IPv6), or a parent and its child that both listen.
+Ports are attached to the Linux program line of the same label as the process that holds them.
+
+The table below is the one used to check the definition (program, folder, result).
+The first rows are what one PC's live list looked like when the rule was built; the folder names are made up.
+The rest are the unit-test cases in `servers.rs`.
+
+| Program | Port | Working folder | Counted | Why |
+| --- | --- | --- | --- | --- |
+| `node src/serve-dashboards.js` | 7665 | `~/projects/reports` | yes | Node, script in a project folder |
+| `python3 -m http.server 18731` | 18731 | `/tmp/site-a` | yes | Python in a project folder |
+| `node serve.js` | 18732 | `/tmp/site-b` | yes | Node, script in a project folder |
+| `node .../lib/node_modules/chrome-bridge/dist/bridge.js` | 9224 | `/tmp/prev` | no | script of a globally installed tool (an agent's helper) |
+| `sccache` | 4226 | `/` | no | not a dev program, no project folder |
+| systemd-resolved, tailscaled | 53, 443 | n/a | no | other users' sockets: no process to count |
+| `next-server (v16.4.6)` | 3000 | `~/projects/shop-site` | yes | dev tool by name |
+| `node .../node_modules/.bin/vite` | 5173 | `~/projects/shop-site` | yes | dev tool by name |
+| `wrangler dev` / `workerd` | 8787 | `~/projects/edge` | yes (once) | dev tool by name, wrapper and worker share a port |
+| `uvicorn main:app` | 8000 | `~/projects/api` | yes | dev tool by name |
+| `bun --hot server.ts`, `deno run -A server.ts`, `ruby bin/rails server`, `php -S` | any | project folder | yes | runtimes running project code |
+| `api-server` (Cargo `target/debug`), `./main`, `go run` build | any | project folder | yes | compiled program run from a project |
+| `claude`, other coding agents | any | any | no | coding agent |
+| VS Code server | any | any | no | editor server |
+| `dockerd`, `ollama` | any | any | no | Docker, Ollama |
+| `node .../.npm/_npx/.../mcp-server` | any | project folder | no | `npx` download, a tool |
+| `python3 /usr/bin/unattended-upgrade-shutdown` | any | project folder | no | system script |
+| `python3 worker.py` | any | `~` | no | home folder is not a project |
+| `node server.js` | any | `/var/lib/x` | no | system folder |
+| `postgres`, `redis-server`, `java -jar` | any | any | no | databases and Java are not counted (see above) |
+
+#### How the ports are read
+
+The same single `wsl.exe -e sh -c "..."` call (no extra spawn, WSL never started by Pulse) also runs `ss -ltnpH` once (at most 300 lines), then `ps -p` and `pwdx` for the processes that own the sockets (at most 100), because a small dev server is not among the 120 biggest processes that the main `ps` lists.
+`ss` was chosen over reading `/proc/net/tcp` and the socket links under `/proc/<pid>/fd`: one program, IPv4 and IPv6 in one list, the process of every socket of the user in one answer.
+The `/proc` route needs the fd listing of every process (about 75 KB here) and a second pass to match socket numbers, and its output is not bounded without a filter that cannot be written without quote characters (which `wsl.exe` mangles).
+Without `ss` (or when it fails) the part says so and no count is shown; so is it when listening processes cannot be read, or when a script's working folder is unknown.
+Another user's server (run with `sudo`, say) has no visible process and is not counted: the count is of the user's own servers.
+The coding-agent session rows do not show "1 server": that would need each server tied to the session that started it, and it is left out.
+
+`ss` itself takes most of the time the ports add to the query.
+The query runs on its own thread every 6 seconds and never blocks the panel.

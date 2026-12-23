@@ -6,7 +6,7 @@
 #   npm ci --ignore-scripts --prefix scripts/signer   # first, without the key
 #   scripts/sign-setup.sh <setup> <x.y.z>
 #
-# The signer is the Tauri CLI of scripts/signer's lockfile, so what runs with
+# The signer is the one in scripts/signer's lockfile, so what runs with
 # the key is pinned by hash. Nothing is downloaded here.
 set -euo pipefail
 
@@ -14,7 +14,7 @@ setup="${1:?usage: scripts/sign-setup.sh <setup> <version>}"
 version="${2:?usage: scripts/sign-setup.sh <setup> <version>}"
 cli="$(cd "$(dirname "$0")" && pwd)/signer/node_modules/.bin/tauri"
 if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
-  echo "::error::TAURI_SIGNING_PRIVATE_KEY is not set: the environment 'release' needs the secret (README, \"Release\"), or run through pass-env."
+  echo "::error::TAURI_SIGNING_PRIVATE_KEY is not set: the environment 'release' needs the secret (docs/RELEASING.md, \"One-time setup\"), or run through pass-env."
   exit 1
 fi
 # An unset password would make the CLI ask for one and wait.

@@ -73,7 +73,7 @@ struct Config {
     /// shortcut field without any key press (for screenshots).
     demo_shortcut: Option<String>,
     /// PULSE_TIP=<key>: show that tip without a pointer, once the panel has
-    /// settled (for screenshots; the keys are listed in the README).
+    /// settled (for screenshots; the keys are listed in docs/DEVELOPMENT.md).
     tip: Option<String>,
     /// PULSE_ALERT_HOVER=<n>: draw the alert list's row n (from 1) as if the
     /// pointer were on it, with no pointer (for screenshots).

@@ -1,4 +1,4 @@
-# NSIS 3.11, the version Tauri's bundler uses, whatever the runner image ships.
+# NSIS 3.11, whatever the runner image ships.
 # The image's own copy is used when it is already 3.11. Otherwise Chocolatey
 # installs it, retried with growing waits, because chocolatey.org answers 503
 # now and then. Sets MAKENSIS (for later steps) and the output `makensis`.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Refuses to go on unless the GitHub environment `release` is set up the way
-# README "Release" describes, so a run that would sign with the updater key
+# docs/RELEASING.md "One-time setup" describes, so a run that would sign with the updater key
 # never meets an environment GitHub made on the spot (GitHub creates a missing
 # environment, with no rules, the first time a job names it) or one whose
 # rules were loosened:
@@ -24,7 +24,7 @@ set -euo pipefail
 repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is not set}"
 owner="${OWNER:?OWNER is not set}"
 allowed="branch:main"
-how='README.md, "Release"'
+how='docs/RELEASING.md, "One-time setup"'
 
 if ! env_json="$(gh api "repos/$repo/environments/release" 2>&1)"; then
   echo "::error::$repo has no readable environment 'release' ($env_json). Nothing that signs runs until it exists with $owner as its only required reviewer: see $how."

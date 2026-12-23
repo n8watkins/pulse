@@ -10,7 +10,7 @@
   # so it never touches a real Pulse install:
   ... -File scripts\build-installer.ps1 -Exe <exe> -Out <folder> -TestName "Pulse Test"
 
-  -Makensis  path to makensis.exe (default: the NSIS that Tauri downloaded, or one on PATH)
+  -Makensis  path to makensis.exe (default: %LOCALAPPDATA%\tauri\NSIS, an installed NSIS, or one on PATH)
   -TestVersion  test installers only (with -TestName): the version the installer claims, instead
              of the workspace version (CI's update test offers the same exe as a newer version)
 
@@ -61,7 +61,7 @@ if ($TestVersion) {
 if (-not $TestName) {
     $text = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes($Exe))
     $refusals = [ordered]@{
-        "pulse-update: no updater key compiled in"          = "it has no updater key (set PULSE_KEY in apps/native/src/update.rs, see README 'Release')"
+        "pulse-update: no updater key compiled in"          = "it has no updater key (set PULSE_KEY in apps/native/src/update.rs, see docs/RELEASING.md 'Updates')"
         "n8-update: loopback-http test feature compiled in" = "it was built with the test-updates feature"
     }
     foreach ($marker in $refusals.Keys) {

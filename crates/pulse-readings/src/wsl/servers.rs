@@ -334,7 +334,7 @@ mod tests {
         is_dev_server(&row, cwd, HOME)
     }
 
-    /// The table of the README: program, folder, counted.
+    /// The table of docs/FEATURES.md: program, folder, counted.
     #[test]
     fn the_definition_on_a_calibration_table() {
         let app = Some("/home/u/projects/shop-site");

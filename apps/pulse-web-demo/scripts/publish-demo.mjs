@@ -1,5 +1,5 @@
 // Publishes a packed web demo (package-demo.mjs) to the R2 bucket every
-// desktop app's demo goes to (README, "Web demo"; the same script as
+// desktop app's demo goes to (docs/RELEASING.md, "Web demo"; the same script as
 // Traybay's native-web-demo/scripts/publish-demo.mjs, its D62):
 //
 //   node scripts/publish-demo.mjs --app pulse --version 0.9.0 \

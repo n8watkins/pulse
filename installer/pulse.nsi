@@ -10,8 +10,7 @@
 ;   OUT_FILE       path of the installer to write
 ;   REPO_ROOT      the repository root (notices and font licences are read from there)
 ;
-; Command line (the first four are what Pulse's updater passes, as Tauri's NSIS template reads them;
-; see apps/native/src/update.rs):
+; Command line (the first four are what Pulse's updater passes; see apps/native/src/update.rs):
 ;   /P        passive: a progress bar, no questions, no finish page
 ;   /S        silent: no window at all (NSIS's own flag)
 ;   /UPDATE   an update: Pulse starts again only when /R asks for it

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The manual fallback when GitHub cannot release (README, "Release"): signs a
+# The manual fallback when GitHub cannot release (docs/RELEASING.md, "By hand"): signs a
 # release setup with Pulse's updater key, checks the signature with the app's
 # own code, and writes the update feed next to the setup. Run from the
 # repository root, in WSL, through pass-env so the key comes from the password

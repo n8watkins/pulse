@@ -1,7 +1,7 @@
 //! Coding-agent sessions as rows of the Linux list: which come first, which
 //! fold into one line, and how a run time is written. Plain code, no toolkit.
 //!
-//! The rule (also in the README):
+//! The rule (also in docs/FEATURES.md):
 //! 1. Order: busy sessions first, then by the value of the active sort
 //!    (memory, or processor), then by name, folder and process id.
 //! 2. Up to [`SESSION_LINES`] sessions are one row each.

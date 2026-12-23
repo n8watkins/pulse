@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Makes Pulse's updater key pair, once (README, "Updates"). The private half
+# Makes Pulse's updater key pair, once (docs/RELEASING.md, "Updates"). The private half
 # goes straight into the password store and is never printed; only the public
 # half is printed, for PULSE_KEY in apps/native/src/update.rs.
 #
