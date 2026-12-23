@@ -10,7 +10,7 @@ Every installed Pulse 0.7.0 or later offers whatever is published as the latest 
 
 Every installer that is handed out has its own version number, so two builds are never told apart by date alone.
 
-1. In a pull request, raise the version (the middle number for a round with new features, the last number for a round of fixes only), run `cargo update --workspace` so `Cargo.lock` follows, and add `release-notes/<version>.md` ([format](../release-notes/README.md)).
+1. In a pull request, raise the version (the middle number for a round with new features, the last number for a round of fixes only), run `cargo update --workspace` in the root and in `apps/pulse-web-demo` so both `Cargo.lock` files follow, and add `release-notes/<version>.md` ([format](../release-notes/README.md)).
 2. Merge it.
 3. On GitHub: Actions, "Release", "Run workflow", branch `main`, the version without a `v`, and `dry_run` unticked.
 4. The run checks the request and builds the installer, then waits at "Sign with the updater key".

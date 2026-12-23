@@ -21,7 +21,7 @@ Nothing releases by itself: a merged update ships with the next release.
 
 ## Shipping a release
 
-1. In a pull request, raise the version in the root `Cargo.toml`, run `cargo update --workspace`, and add `release-notes/<version>.md`.
+1. In a pull request, raise the version in the root `Cargo.toml`, run `cargo update --workspace` in the root and in `apps/pulse-web-demo`, and add `release-notes/<version>.md`.
 2. Merge it once CI is green.
 3. On GitHub, run the "Release" workflow on `main` with the version and `dry_run` unticked.
 4. When the run waits at "Sign with the updater key", check the version and commit, then approve it.
