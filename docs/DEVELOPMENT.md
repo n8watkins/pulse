@@ -17,10 +17,7 @@ What the panel does is in [FEATURES.md](FEATURES.md), releases are in [RELEASING
 
 ## Why Pulse is native
 
-The panel is drawn natively with Slint (software Skia renderer), with no webview, because it uses much less memory that way.
-Measured on version 0.4.1 with the real reader (private working set, `scripts/measure.ps1`): about 7 MB while hidden in the tray, using about 0.3 percent of one processor core, and about 12 MB while the panel is open.
-The Tauri webview shell it was compared with measured about 28 MB hidden at best and about 100 MB open.
-Measure hidden memory with the real reader: a run on sample readings gives the low point right after the panel hides, not what an installed copy holds.
+The panel is drawn natively with Slint (software Skia renderer) because that takes much less memory than a webview build.
 
 The webview shell is parked, not deleted: branch `spike/webview`, tag `parked/webview`.
 
@@ -58,6 +55,7 @@ From WSL:
 ## Measure
 
 `scripts/measure.ps1` measures memory and open time and takes screenshots.
+Judge hidden memory by the real reader: a run on sample readings gives the low point right after the panel hides, not what an installed copy holds.
 Run it with `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\measure.ps1 -Exe <exe> -Out <folder>`.
 It sends no keys, makes no clicks, does not touch the clipboard and never takes focus.
 Its hidden figures (`hidden`, `hiddenNoTrim` in `report.json`) use the real reader and include the processor time over the wait; `hiddenSample` and `hiddenSampleNoTrim` use the sample reader and are only for comparing two builds.

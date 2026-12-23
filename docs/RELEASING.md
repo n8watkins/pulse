@@ -62,11 +62,13 @@ The web demo keeps its own environment, `demo-publish`, with no reviewer and one
 - `THIRD-PARTY-NOTICES.md` is generated from `cargo metadata` for the Windows target: `python3 scripts/gen-notices.py` (hand-written part in `scripts/notices-head.md`).
   Regenerate it after dependency changes; the script prints any crate whose license is copyleft-only or unclear.
 - `scripts\build-installer.ps1` writes `Pulse-<version>-setup.exe`.
-  It uses the `makensis.exe` of the NSIS that Tauri downloaded (`%LOCALAPPDATA%\tauri\NSIS`), of an installed NSIS in `Program Files (x86)`, or one on PATH, or `-Makensis <path>`.
+  It uses the `makensis.exe` of the NSIS in `%LOCALAPPDATA%\tauri\NSIS`, of an installed NSIS in `Program Files (x86)`, or one on PATH, or `-Makensis <path>`.
   The release workflow installs NSIS 3.11 itself (`.github/actions/nsis`).
   `-TestName "Pulse Test"` builds an installer that uses that name for the folder, shortcut, uninstall entry, Run-key value and settings folder, so it never touches a real Pulse install.
   Without `-TestName` it refuses an exe that has no updater key or was built with the `test-updates` feature (see [Updates](#updates) below), so a release can never ship either.
-- The signer is the Tauri CLI locked in `scripts/signer` (`npm ci --ignore-scripts`), run by `scripts/sign-setup.sh`; CI tests the same version (`TAURI_CLI` in `update.yml`), and `scripts/test_release.py` keeps the two equal.
+- The update signer is the package `@tauri-apps/cli`, pinned by version and hash in `scripts/signer` (`npm ci --ignore-scripts`) and run by `scripts/sign-setup.sh`.
+  Do not remove it: releases cannot be signed without it.
+  CI tests the same version (set in `.github/workflows/update.yml`), and `scripts/test_release.py` keeps the two equal.
 
 ## What the installer does
 
@@ -122,7 +124,7 @@ The rest, in every mode:
 - Every release from 0.7.0 on must carry `pulse-windows.json`; a latest release without one means installed copies see no update (they say nothing and look again later).
   A draft or pre-release is never "latest", so it is never offered.
 - The updater key is permanent: every installed copy trusts only the public key it was built with, so a new key pair means a hand install for everyone.
-  The public half is `PULSE_KEY` in `apps/native/src/update.rs` (base64 of minisign's public key file, as `tauri signer generate` writes the `.pub` file); the private half and its password live in the password store and, for releases, as secrets of the GitHub environment `release`.
+  The public half is `PULSE_KEY` in `apps/native/src/update.rs` (the minisign key format: base64 of minisign's public key file); the private half and its password live in the password store and, for releases, as secrets of the GitHub environment `release`.
   The pair was made once with `scripts/make-updater-key.sh`, which refuses to run again while the entry exists; back up the password store, because a lost private key cannot be replaced.
 - `.github/workflows/update.yml` tests all of this on GitHub's runners with a throwaway key made in the run: the signing steps above, and on Windows a test build (`--features test-updates`, which trusts the throwaway key and a feed on `127.0.0.1`, and reads the test switches `--install-update` and `--check-now`) installed as "Pulse Test", with the same code built as a newer version (`PULSE_TEST_VERSION` at compile time, test builds only).
   `scripts/update-e2e.ps1` then runs every case: a bad signature installs nothing; Off makes no request and Check now looks once; Ask me only shows; Install automatically keeps the newer setup without installing while Pulse runs and asks for the "ready" notice; a kept setup changed on disk is discarded; an install at start that fails (the installed exe held open) brings the old Pulse back and is never tried again, at that start or the next; a click installs with a progress bar; and the install at the next start is silent, comes before the panel shows (checked with `PULSE_SHOW=1`), brings Pulse back with its arguments and asks for the "updated" notice once.

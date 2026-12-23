@@ -34,7 +34,8 @@ Installed copies depend on each of these; changing one strands them.
 
 - **The updater key.** Installed copies accept updates only from it.
   A new key means every user installs by hand again.
-  It is in the password store (`pulse/TAURI_SIGNING_PRIVATE_KEY` and its password, listed in `.env.pass`) and in the GitHub environment `release`; back up the password store.
+  It and its password are in the password store (the entries under `pulse/` that `.env.pass` lists) and in the GitHub environment `release`; back up the password store.
+- **The update signer** pinned in `scripts/signer`: releases cannot be signed without it, so do not remove it, even if it looks unused ([its name](RELEASING.md#building-the-installer)).
 - **The feed's name and address:** `pulse-windows.json` at `https://github.com/n8watkins/pulse/releases/latest/download/`.
   So the repository keeps its owner and name, stays public, and every latest release carries the file.
 - **The installer's identity:** the name "Pulse", the exe `Pulse.exe`, the install folder `%LOCALAPPDATA%\Programs\Pulse`, the uninstall entry `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Pulse` and the Run value "Pulse" (`installer/pulse.nsi`).
