@@ -79,6 +79,7 @@ The updater adds `/UPDATE /R /ARGS <arguments>`: an update starts Pulse again on
 The exe is replaced by renaming (the old one is set aside as `Pulse.exe.old` until the new one is in place), so a locked file never raises a dialog; a passive or silent install that cannot close Pulse or replace it leaves with exit code 2 and, with `/R`, starts the Pulse that was there again.
 Every run appends what it did to `%TEMP%\Pulse setup.log`.
 Uninstall keeps the settings in `%APPDATA%\Pulse` unless you answer yes (a silent uninstall always keeps them).
+It always removes the updater's folder, `%LOCALAPPDATA%\Pulse\update`.
 "Start with Windows" is owned by the app; the uninstaller only removes its Run value when it points into the install folder.
 
 The installer and the exe are not code signed, so Windows SmartScreen will warn ("Windows protected your PC") on first run; choose "More info", then "Run anyway".

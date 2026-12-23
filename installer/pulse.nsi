@@ -3,7 +3,8 @@
 ; Built by scripts/build-installer.ps1, which passes the defines below with /D.
 ; Everything that names the product comes from this block, so a test build can use another name:
 ;   PRODUCT_NAME   shown name, install folder, shortcut, uninstall key, Run-key value ("Pulse")
-;   SETTINGS_DIR   folder under %APPDATA% that holds settings (defaults to the product name)
+;   SETTINGS_DIR   folder under %APPDATA% that holds settings, and under %LOCALAPPDATA% the updater's
+;                  own (defaults to the product name)
 ;   VERSION        x.y.z
 ;   VERSION_4      x.y.z.0, for the installer's own file version
 ;   EXE_SRC        the built pulse-native.exe
@@ -355,6 +356,12 @@ Section "Uninstall"
   ${EndIf}
 
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
+
+  ; The updater's own folder (apps/native/src/update/stage.rs): its log, what it remembers and a
+  ; setup kept for the next start. Nothing in it is the user's, so it always goes; its parent goes
+  ; only when that leaves it empty.
+  RMDir /r "$LOCALAPPDATA\${SETTINGS_DIR}\update"
+  RMDir "$LOCALAPPDATA\${SETTINGS_DIR}"
 
   ; Settings stay unless asked for; a silent uninstall keeps them.
   IfFileExists "$APPDATA\${SETTINGS_DIR}\*.*" 0 done
