@@ -92,8 +92,10 @@ jobs:
 
   # On a push to main it runs only when the cache above is missing, to save a
   # new one: the pull request already ran it. The Windows and Linux jobs do run
-  # again there: they fill the caches pull requests read, and they are what
-  # notices two pull requests that only break together.
+  # again there: they fill the caches pull requests read, and they notice two
+  # pull requests that only break the app together. They don't build the demo
+  # (a workspace of its own, which compiles files of apps/native), so a break
+  # in the demo alone shows on the next pull request or on "Run workflow".
   web-demo:
     name: Web demo (the real panel in headless Chromium)
     needs: web-demo-cache
