@@ -6,7 +6,7 @@ For the owner or a new maintainer coming back after a long break.
 
 - Dependabot looks every week for newer crates, npm packages and GitHub Actions, and opens a pull request for a security fix as soon as an alert appears (`.github/dependabot.yml`).
 - Patch and minor updates merge on their own once every check has passed; a minor update first waits 3 days (`.github/workflows/auto-merge.yml`).
-- CI runs on every pull request and on `main`; changes to the app also get pictures, click checks, memory figures and the updater's end-to-end test.
+- CI runs on every pull request and on `main` (there without the web demo, unless its cache needs refilling); changes to the app also get pictures, click checks, memory figures and the updater's end-to-end test.
 - After a release, its web demo is built, tested and published with no further approval.
 
 Nothing releases by itself: a merged update ships with the next release.

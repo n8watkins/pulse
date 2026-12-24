@@ -4,6 +4,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  # "Run workflow": every job, on any branch.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -60,8 +62,42 @@ jobs:
       - name: No em dash in tracked text files
         run: scripts/check-dashes.sh
 
+  # On a push to main only: is the web demo's Rust cache there for the crates
+  # and the toolchain main has now? Pull requests start from main's cache, and
+  # without one the job below takes about 3 minutes longer. It asks GitHub
+  # rather than looking at what changed, so a cache GitHub threw away and an
+  # update merged without a push run (auto-merge.yml) are noticed too.
+  web-demo-cache:
+    name: Web demo cache (is main's still good)
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      hit: ${{ steps.cache.outputs.cache-hit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      # The same inputs as the job below, or the two look at different caches.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        id: cache
+        with:
+          shared-key: web-demo
+          workspaces: apps/pulse-web-demo
+          cache-bin: true
+          lookup-only: true
+          save-if: false
+
+  # On a push to main it runs only when the cache above is missing, to save a
+  # new one: the pull request already ran it. The Windows and Linux jobs do run
+  # again there: they fill the caches pull requests read, and they are what
+  # notices two pull requests that only break together.
   web-demo:
     name: Web demo (the real panel in headless Chromium)
+    needs: web-demo-cache
+    if: ${{ !cancelled() && (github.event_name != 'push' || needs.web-demo-cache.outputs.hit != 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     defaults:
@@ -81,7 +117,7 @@ jobs:
       - run: rustup target add wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: web-demo
+          shared-key: web-demo
           workspaces: apps/pulse-web-demo
           cache-bin: true
       # wasm-bindgen's CLI must be the version of the wasm-bindgen crate in
