@@ -20,7 +20,6 @@ env:
 
 jobs:
   windows:
-    if: github.event_name != 'pull_request'
     name: Windows (fmt, clippy, test, release build)
     runs-on: windows-latest
     timeout-minutes: 45
@@ -48,7 +47,6 @@ jobs:
           retention-days: 14
 
   linux:
-    if: github.event_name != 'pull_request'
     name: Linux (pure logic tests, text checks)
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -71,7 +69,7 @@ jobs:
   # update merged without a push run (auto-merge.yml) are noticed too.
   web-demo-cache:
     name: Web demo cache (is main's still good)
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -99,7 +97,7 @@ jobs:
   web-demo:
     name: Web demo (the real panel in headless Chromium)
     needs: web-demo-cache
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.web-demo-cache.outputs.hit != 'true') }}
+    if: ${{ !cancelled() && (github.event_name != 'push' || needs.web-demo-cache.outputs.hit != 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     defaults:
