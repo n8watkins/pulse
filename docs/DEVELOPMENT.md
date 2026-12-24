@@ -44,6 +44,7 @@ From WSL:
 ## Lint, tests and CI
 
 - CI (`.github/workflows/ci.yml`, GitHub-hosted runners only) runs fmt, clippy with `-D warnings`, the tests and a release build on Windows, the pure-logic tests on Linux and `scripts/check-dashes.sh` (no em dash in tracked text files), and builds, tests and packs the [web demo](RELEASING.md#web-demo).
+  After a merge, the web demo job runs again on `main` only when its Rust cache there is missing, because the pull request already ran it; "Run workflow" runs every job by hand.
 - A pull request that changes the native app also gets `.github/workflows/pictures.yml` on a GitHub-hosted Windows runner: the pictures in `scripts/shots-cards.json` (both panels, both themes, the detail cards) taken with `scripts/shots.ps1`, and `scripts/measure.ps1` for the branch and for its base (`-Open memory`, so the shown runs have the Memory card open), side by side in the log.
   The same run clicks the tiles with real mouse input (`scripts/clicks.ps1`, GitHub runners only) and fails when a click on the branch does not do what a user expects.
   The pictures and both reports are in the run's artifact `pulse-pictures-and-memory`.
